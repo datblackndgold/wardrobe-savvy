@@ -9,7 +9,9 @@ import WardrobeScreen from './src/screens/WardrobeScreen';
 import ProfileSetupScreen from './src/screens/ProfileSetupScreen';
 import OutfitSuggestionsScreen from './src/screens/OutfitSuggestionsScreen';
 import FavoritesScreen from './src/screens/FavoritesScreen';
+import EditItemScreen from './src/screens/EditItemScreen'; // ✅ Import EditItem
 import { RootStackParamList } from './src/navigation/types';
+import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen';
 
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -19,19 +21,21 @@ function RootNavigator() {
 
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
-      {!user ? (
-        <Stack.Screen name="Auth" component={AuthStack} />
-      ) : (
-        <>
-          <Stack.Screen name="Home" component={HomeScreen} />
-          <Stack.Screen name="AddItem" component={AddItemScreen} />
-          <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
-          <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
-          <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
-          <Stack.Screen name="Favorites" component={FavoritesScreen} />
-        </>
-      )}
-    </Stack.Navigator>
+  {!user ? (
+    <Stack.Screen name="Auth" component={AuthStack} />
+  ) : (
+    <React.Fragment>
+      <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="AddItem" component={AddItemScreen} />
+      <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
+      <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+      <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
+      <Stack.Screen name="Favorites" component={FavoritesScreen} />
+      <Stack.Screen name="EditItem" component={EditItemScreen} />
+      <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
+    </React.Fragment>
+  )}
+</Stack.Navigator>
   );
 }
 

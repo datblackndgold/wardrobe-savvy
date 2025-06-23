@@ -1,5 +1,3 @@
-// src/screens/WardrobeScreen.tsx
-
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -10,10 +8,13 @@ import {
   TouchableOpacity,
   Alert,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { collection, getDocs, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { Picker } from '@react-native-picker/picker';
 import { MaterialIcons } from '@expo/vector-icons';
+import { RootStackParamList } from '../navigation/types';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 type WardrobeItem = {
   id: string;
@@ -26,6 +27,8 @@ type WardrobeItem = {
 export default function WardrobeScreen() {
   const [items, setItems] = useState<WardrobeItem[]>([]);
   const [filterCategory, setFilterCategory] = useState('All');
+
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const categories = ['All', 'T-shirt', 'Shirt', 'Pants', 'Shorts', 'Dress', 'Jacket'];
 
@@ -120,6 +123,9 @@ export default function WardrobeScreen() {
                   size={28}
                   color={item.isFavorite ? 'gold' : 'gray'}
                 />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => navigation.navigate('EditItem', { item })}>
+                <MaterialIcons name="edit" size={28} color="blue" style={{ marginLeft: 20 }} />
               </TouchableOpacity>
               <TouchableOpacity onPress={() => deleteItem(item.id)}>
                 <MaterialIcons name="delete" size={28} color="red" style={{ marginLeft: 20 }} />

@@ -2,154 +2,165 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  TextInput,
   Button,
   Image,
+  TextInput,
   StyleSheet,
+  ScrollView,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection } from 'firebase/firestore';
 import { storage, db, auth } from '../firebase';
 import { analyzeImage } from '../utils/analyzeImage';
+import { uriToBlob } from '../utils/uriToBlob';
 
-export default function AddItemScreen() {
-  const [image, setImage] = useState<string | null>(null);
+const CLOTHING_CATEGORIES = [
+  'shirt', 't-shirt', 'jeans', 'pants', 'dress', 'jacket',
+  'hoodie', 'sweater', 'coat', 'shorts', 'skirt', 'blouse', 'suit'
+];
+
+const AddItemScreen = () => {
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [category, setCategory] = useState('');
   const [color, setColor] = useState('');
-  const [confidence, setConfidence] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [confidence, setConfidence] = useState(0);
 
-  const pickImage = async () => {
+  const handleImagePick = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      base64: true,
-      quality: 0.7,
     });
 
-    if (!result.canceled && result.assets[0]) {
-      const selected = result.assets[0];
-      setImage(selected.uri);
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      setImageUri(uri);
+      await analyze(uri);
+    }
+  };
 
-      try {
-        setLoading(true);
-        const analysis = await analyzeImage(selected.base64!);
-        setCategory(analysis.category);
-        setColor(analysis.color);
-        setConfidence(analysis.confidence);
-      } catch (error) {
-        console.error('Error analyzing image:', error);
-        Alert.alert('Failed to analyze image');
-      } finally {
-        setLoading(false);
+  const handleTakePicture = async () => {
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+    });
+
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      setImageUri(uri);
+      await analyze(uri);
+    }
+  };
+
+  const analyze = async (uri: string) => {
+    try {
+      const result = await analyzeImage(uri);
+      const detectedCategory = result.category?.toLowerCase();
+
+      if (!detectedCategory || !CLOTHING_CATEGORIES.includes(detectedCategory)) {
+        Alert.alert('Invalid Item', 'No clothing detected. Please select a wardrobe item.');
+        setImageUri(null);
+        setCategory('');
+        setColor('');
+        setConfidence(0);
+        return;
       }
+
+      setCategory(result.category);
+      setColor(result.color);
+      setConfidence(result.confidence);
+    } catch (error) {
+      console.error('AI analysis failed:', error);
+      Alert.alert('AI Error', 'Failed to analyze image. Try another.');
     }
   };
 
   const uploadItem = async () => {
-    if (!image || !category || !color) {
-      Alert.alert('Please fill all fields and select an image.');
+    if (!imageUri || !auth.currentUser) return;
+
+    if (!category || !color) {
+      Alert.alert('Missing Info', 'Please confirm the category and color before uploading.');
       return;
     }
 
+    setUploading(true);
     try {
-      setLoading(true);
-      const response = await FileSystem.readAsStringAsync(image, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      const uid = auth.currentUser.uid;
+      const imageBlob = await uriToBlob(imageUri);
+      const imageRef = ref(storage, `clothing/${uid}/${Date.now()}`);
+      await uploadBytes(imageRef, imageBlob);
+      const imageUrl = await getDownloadURL(imageRef);
 
-      const blob = await fetch(`data:image/jpeg;base64,${response}`).then((res) => res.blob());
-
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not authenticated');
-
-      const fileRef = ref(storage, `clothing/${uid}/${Date.now()}.jpg`);
-      await uploadBytes(fileRef, blob);
-      const imageUrl = await getDownloadURL(fileRef);
-
-      await addDoc(collection(db, 'clothes'), {
-        uid,
+      await addDoc(collection(db, 'users', uid, 'wardrobe'), {
         imageUrl,
         category,
         color,
-        createdAt: serverTimestamp(),
-        isFavorite: false,
+        confidence,
       });
 
-      Alert.alert('Item added successfully!');
-      setImage(null);
+      Alert.alert('Success', 'Wardrobe item uploaded!');
+      setImageUri(null);
       setCategory('');
       setColor('');
-      setConfidence(null);
+      setConfidence(0);
     } catch (error) {
-      console.error('Upload error:', error);
-      Alert.alert('Failed to upload item');
+      console.error('Upload failed:', error);
+      Alert.alert('Upload Error', 'Could not upload item.');
     } finally {
-      setLoading(false);
+      setUploading(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.header}>Add Wardrobe Item</Text>
-      <Button title="Pick an Image" onPress={pickImage} />
+    <ScrollView contentContainerStyle={styles.container}>
+      <Text style={styles.title}>Add New Wardrobe Item</Text>
+      <Button title="Pick from Gallery" onPress={handleImagePick} />
+      <Button title="Take a Picture" onPress={handleTakePicture} />
 
-      {image && <Image source={{ uri: image }} style={styles.image} />}
+      {imageUri && <Image source={{ uri: imageUri }} style={styles.image} />}
 
-      <Text style={styles.label}>Category</Text>
       <TextInput
-        style={styles.input}
+        placeholder="Category"
         value={category}
         onChangeText={setCategory}
-        placeholder="e.g. T-shirt"
-      />
-
-      <Text style={styles.label}>Color</Text>
-      <TextInput
         style={styles.input}
+      />
+      <TextInput
+        placeholder="Color"
         value={color}
         onChangeText={setColor}
-        placeholder="e.g. Black"
+        style={styles.input}
       />
-
-      {confidence !== null && (
-        <Text style={styles.confidence}>
-          AI Confidence: {(confidence * 100).toFixed(1)}%
-        </Text>
-      )}
-
-      {loading ? (
-        <ActivityIndicator size="large" color="#000" style={{ marginTop: 16 }} />
-      ) : (
-        <Button title="Upload Item" onPress={uploadItem} />
-      )}
-    </View>
+      <Text>Confidence: {confidence.toFixed(2)}</Text>
+      <Button
+        title={uploading ? 'Uploading...' : 'Upload'}
+        onPress={uploadItem}
+        disabled={uploading}
+      />
+    </ScrollView>
   );
-}
+};
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 20 },
-  header: { fontSize: 24, marginBottom: 20, textAlign: 'center' },
-  label: { marginTop: 16, fontWeight: 'bold' },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    padding: 10,
-    marginTop: 4,
-    borderRadius: 4,
+  container: {
+    padding: 20,
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 20,
+    marginVertical: 10,
   },
   image: {
-    width: '100%',
-    height: 250,
-    marginVertical: 12,
-    borderRadius: 8,
+    width: 200,
+    height: 300,
+    marginVertical: 20,
   },
-  confidence: {
-    marginTop: 10,
-    fontStyle: 'italic',
-    color: '#666',
+  input: {
+    borderBottomWidth: 1,
+    width: '100%',
+    marginBottom: 10,
+    padding: 5,
   },
 });
+
+export default AddItemScreen;

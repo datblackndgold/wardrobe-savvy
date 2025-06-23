@@ -5,5 +5,17 @@ export type RootStackParamList = {
   Wardrobe: undefined;
   ProfileSetup: undefined;
   OutfitSuggestions: undefined;
-  Favorites: undefined; // 👈 ADD THIS LINE
+  Favorites: undefined;
+  EditItem: { item: any }; // or more precise type if available
+  WardrobeInsights: undefined;
+
+};
+
+
+export type WardrobeItem = {
+  id: string;
+  imageUrl: string;
+  category: string;
+  color: string;
+  isFavorite?: boolean;
 };
