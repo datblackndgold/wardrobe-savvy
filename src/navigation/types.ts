@@ -8,7 +8,7 @@ export type RootStackParamList = {
   Favorites: undefined;
   EditItem: { item: any }; // or more precise type if available
   WardrobeInsights: undefined;
-
+SavedOutfits: undefined; // 
 };
 
 

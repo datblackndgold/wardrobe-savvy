@@ -50,3 +50,7 @@ Thumbs.db
 
 # Firebase emulator artifacts (if used)
 firebase-debug.log
+
+# Firebase admin service account (private!)
+/scripts/serviceAccountKey.json
+

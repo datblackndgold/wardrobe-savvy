@@ -1,6 +1,36 @@
+// tsconfig.json
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "strict": true
-  }
+    // keep full type safety but skip node_modules
+    "strict": true,
+    "skipLibCheck": true,
+
+    // allow importing JSON (for your seeder / service account key)
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+
+    // allow importing JS from Expo packages
+    "allowJs": true,
+
+    // don't emit output (Babel/Metro handle the build)
+    "noEmit": true,
+
+    // JSX pragma for React Native
+    "jsx": "react-native",
+
+    // make sure React, React Native, and Node types are picked up
+    "types": ["react", "react-native", "node"]
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "declarations.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "babel.config.js",
+    "metro.config.js",
+    "jest.config.js"
+  ]
 }

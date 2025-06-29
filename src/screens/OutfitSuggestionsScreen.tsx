@@ -1,133 +1,180 @@
-import React, { useEffect, useState } from 'react';
+// src/screens/OutfitSuggestionsScreen.tsx
+
+import React, { useState, useEffect } from 'react';
+import { View, Text, Button, FlatList, ActivityIndicator, StyleSheet } from 'react-native';
+import { Picker } from '@react-native-picker/picker';
+import { getAuth } from 'firebase/auth';
 import {
-  View,
-  Text,
-  Image,
-  Button,
-  ScrollView,
-  ActivityIndicator,
-  StyleSheet,
-} from 'react-native';
-import { collection, getDocs, addDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase';
-import { suggestOutfits, WardrobeItem, WardrobeItemWithConfidence } from '../utils/matching';
-import { generateOutfitExplanation } from '../utils/explanation';
+  getFirestore,
+  collection,
+  getDocs,
+  addDoc,
+  doc,
+  getDoc,
+} from 'firebase/firestore';
+import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching';
+import { generateOutfitExplanation, OutfitItem } from '../utils/explanation';
+import GamificationBanner from '../components/GamificationBanner';  // ← imported banner
 
 export default function OutfitSuggestionsScreen() {
+  const auth = getAuth();
+  const db = getFirestore();
+  const userId = auth.currentUser?.uid;
+
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [outfits, setOutfits] = useState<WardrobeItemWithConfidence[][]>([]);
-  const [loading, setLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
+  const [occasion, setOccasion] = useState<string>();
+  const [weather, setWeather] = useState<string>();
+  const [skinTone, setSkinTone] = useState<string>('');
+  const [bodyType, setBodyType] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
 
-  const fetchWardrobe = async () => {
-    try {
-      setLoading(true);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
-      const snapshot = await getDocs(collection(db, 'users', uid, 'wardrobe'));
-      const items: WardrobeItem[] = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        category: doc.data().category,
-        color: doc.data().color,
-        imageUrl: doc.data().imageUrl,
-      }));
-      setWardrobe(items);
-    } catch (e) {
-      console.error('Fetch wardrobe failed', e);
-    } finally {
+  // Load profile and wardrobe items
+  useEffect(() => {
+    if (!userId) return;
+
+    (async () => {
+      const profileSnap = await getDoc(doc(db, 'users', userId));
+      if (profileSnap.exists()) {
+        const data = profileSnap.data();
+        setSkinTone(data.skinTone || '');
+        setBodyType(data.bodyType || '');
+      }
+
+      const wardSnap = await getDocs(collection(db, 'users', userId, 'wardrobeItems'));
+      setWardrobe(wardSnap.docs.map(d => d.data() as WardrobeItem));
+    })();
+  }, [userId]);
+
+  // Regenerate suggestions whenever inputs change
+  useEffect(() => {
+    if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
       setLoading(false);
+      return;
     }
-  };
 
-  const generateSuggestions = () => {
-    const skinTone = 'Medium'; // use stored value if available
-    const bodyType = 'Athletic'; // use stored value if available
-    const occasion = 'Casual';
-    const weather = 'Warm';
+    setLoading(true);
+    (async () => {
+      try {
+        const results = await suggestOutfits(
+          wardrobe,
+          skinTone,
+          bodyType,
+          occasion,
+          weather
+        );
+        setSuggestions(results);
+      } catch (err) {
+        console.error('Error generating suggestions:', err);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [wardrobe, skinTone, bodyType, occasion, weather, userId]);
 
-    const outfitSuggestions = suggestOutfits(
-      wardrobe,
-      skinTone,
-      bodyType,
-      occasion,
-      weather
-    );
-    setOutfits(outfitSuggestions);
-  };
-
-  const saveFavorite = async (outfit: WardrobeItemWithConfidence[]) => {
+  // Save an outfit to Firestore favorites
+  const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
+    if (!userId) return;
+    const favRef = collection(db, 'users', userId, 'favorites', 'outfits');
     try {
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('No UID');
-      await addDoc(collection(db, 'users', uid, 'favorites'), {
-        items: outfit.map((item) => ({
+      await addDoc(favRef, {
+        items: outfit.map(item => ({
           id: item.id,
           category: item.category,
           color: item.color,
           imageUrl: item.imageUrl,
-          confidence: item.confidence,
+          score: item.score,
         })),
-        savedAt: Date.now(),
+        createdAt: new Date(),
       });
-      alert('Outfit saved!');
-    } catch (e) {
-      console.error('Save failed', e);
+    } catch (err) {
+      console.error('Error saving outfit:', err);
     }
   };
 
-  useEffect(() => {
-    fetchWardrobe();
-  }, []);
-
-  useEffect(() => {
-    if (wardrobe.length > 0) {
-      generateSuggestions();
-    }
-  }, [wardrobe]);
-
-  if (loading) return <ActivityIndicator size="large" />;
-
   return (
-    <ScrollView style={styles.container}>
-      {outfits.length === 0 ? (
-        <Text>No outfit suggestions found.</Text>
+    <View style={styles.container}>
+      <GamificationBanner />  {/* ← added banner here */}
+
+      {/* Filters */}
+      <View style={styles.pickerRow}>
+        <Picker
+          selectedValue={occasion}
+          style={styles.picker}
+          onValueChange={val => setOccasion(val)}
+        >
+          <Picker.Item label="Any Occasion" value={undefined} />
+          <Picker.Item label="Casual" value="Casual" />
+          <Picker.Item label="Formal" value="Formal" />
+          <Picker.Item label="Business" value="Business" />
+          <Picker.Item label="Athletic" value="Athletic" />
+          <Picker.Item label="Party" value="Party" />
+        </Picker>
+        <Picker
+          selectedValue={weather}
+          style={styles.picker}
+          onValueChange={val => setWeather(val)}
+        >
+          <Picker.Item label="Any Weather" value={undefined} />
+          <Picker.Item label="Warm" value="Warm" />
+          <Picker.Item label="Cold" value="Cold" />
+          <Picker.Item label="Rainy" value="Rainy" />
+          <Picker.Item label="Hot" value="Hot" />
+          <Picker.Item label="Cool" value="Cool" />
+        </Picker>
+      </View>
+
+      {/* Suggestions */}
+      {loading ? (
+        <ActivityIndicator size="large" style={styles.loader} />
       ) : (
-        outfits.map((outfit: WardrobeItemWithConfidence[], i: number) => (
-          <View key={i} style={styles.outfitBlock}>
-            {outfit.map((item: WardrobeItemWithConfidence, j: number) => (
-              <View key={j} style={styles.item}>
-                <Image source={{ uri: item.imageUrl }} style={styles.image} />
-                <Text>{item.category} - {item.color}</Text>
-                <Text>Confidence: {(item.confidence * 100).toFixed(1)}%</Text>
+        <FlatList
+          data={suggestions}
+          keyExtractor={(outfit, idx) =>
+            outfit.map(i => i.id).join('-') + '-' + idx
+          }
+          renderItem={({ item: outfit }) => {
+            const explanationItems: OutfitItem[] = outfit.map(i => ({
+              category: i.category,
+              color: i.color,
+              score: i.score,
+            }));
+
+            const explanation = generateOutfitExplanation(
+              explanationItems,
+              skinTone,
+              bodyType,
+              occasion,
+              weather
+            );
+
+            return (
+              <View style={styles.outfitCard}>
+                <Text style={styles.explanationText}>{explanation}</Text>
+                <Button
+                  title="Save to Favorites"
+                  onPress={() => saveOutfit(outfit)}
+                />
               </View>
-            ))}
-            <Text style={styles.explanation}>
-              {generateOutfitExplanation(
-                outfit,
-                'Medium',
-                'Athletic',
-                'Casual',
-                'Warm'
-              )}
-            </Text>
-            <Button title="Save to Favorites" onPress={() => saveFavorite(outfit)} />
-          </View>
-        ))
+            );
+          }}
+        />
       )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16 },
-  outfitBlock: {
+  container: { flex: 1, padding: 16 },
+  pickerRow: { flexDirection: 'row', marginBottom: 12 },
+  picker: { flex: 1, height: 50 },
+  loader: { marginTop: 40 },
+  outfitCard: {
     marginBottom: 20,
-    padding: 10,
-    borderColor: '#ccc',
-    borderWidth: 1,
+    padding: 16,
     borderRadius: 8,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: '#fafafa',
+    elevation: 2,
   },
-  item: { marginBottom: 8 },
-  image: { width: '100%', height: 200, resizeMode: 'cover', borderRadius: 6 },
-  explanation: { marginTop: 8, fontStyle: 'italic' },
+  explanationText: { marginBottom: 12, lineHeight: 20 },
 });

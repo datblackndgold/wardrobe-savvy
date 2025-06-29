@@ -1,8 +1,10 @@
+// src/utils/analyzeImage.ts
+
 import * as FileSystem from 'expo-file-system';
 import Constants from 'expo-constants';
 
 interface VisionResponse {
-  responses: Array<{
+  responses?: Array<{
     labelAnnotations?: Array<{
       description: string;
       score: number;
@@ -22,39 +24,115 @@ interface VisionResponse {
   }>;
 }
 
-function rgbToColorName(rgb: { red?: number; green?: number; blue?: number }): string {
-  if (!rgb || rgb.red === undefined || rgb.green === undefined || rgb.blue === undefined) {
-    return 'unknown';
-  }
+export type AnalyzeResult = {
+  category: string;
+  color: string;
+  confidence: number;
+};
 
-  const red = rgb.red;
-  const green = rgb.green;
-  const blue = rgb.blue;
+/**
+ * Map of standard CSS color names to hex codes.
+ * Source: https://www.w3.org/TR/css-color-4/#named-colors
+ */
+const CSS_COLOR_HEX: Record<string, string> = {
+  AliceBlue: '#F0F8FF', AntiqueWhite: '#FAEBD7', Aqua: '#00FFFF', Aquamarine: '#7FFFD4',
+  Azure: '#F0FFFF', Beige: '#F5F5DC', Bisque: '#FFE4C4', Black: '#000000',
+  BlanchedAlmond: '#FFEBCD', Blue: '#0000FF', BlueViolet: '#8A2BE2', Brown: '#A52A2A',
+  BurlyWood: '#DEB887', CadetBlue: '#5F9EA0', Chartreuse: '#7FFF00', Chocolate: '#D2691E',
+  Coral: '#FF7F50', CornflowerBlue: '#6495ED', Cornsilk: '#FFF8DC', Crimson: '#DC143C',
+  Cyan: '#00FFFF', DarkBlue: '#00008B', DarkCyan: '#008B8B', DarkGoldenRod: '#B8860B',
+  DarkGray: '#A9A9A9', DarkGrey: '#A9A9A9', DarkGreen: '#006400', DarkKhaki: '#BDB76B',
+  DarkMagenta: '#8B008B', DarkOliveGreen: '#556B2F', DarkOrange: '#FF8C00', DarkOrchid: '#9932CC',
+  DarkRed: '#8B0000', DarkSalmon: '#E9967A', DarkSeaGreen: '#8FBC8F', DarkSlateBlue: '#483D8B',
+  DarkSlateGray: '#2F4F4F', DarkSlateGrey: '#2F4F4F', DarkTurquoise: '#00CED1', DarkViolet: '#9400D3',
+  DeepPink: '#FF1493', DeepSkyBlue: '#00BFFF', DimGray: '#696969', DimGrey: '#696969',
+  DodgerBlue: '#1E90FF', FireBrick: '#B22222', FloralWhite: '#FFFAF0', ForestGreen: '#228B22',
+  Fuchsia: '#FF00FF', Gainsboro: '#DCDCDC', GhostWhite: '#F8F8FF', Gold: '#FFD700',
+  GoldenRod: '#DAA520', Gray: '#808080', Grey: '#808080', Green: '#008000',
+  GreenYellow: '#ADFF2F', HoneyDew: '#F0FFF0', HotPink: '#FF69B4', IndianRed: '#CD5C5C',
+  Indigo: '#4B0082', Ivory: '#FFFFF0', Khaki: '#F0E68C', Lavender: '#E6E6FA',
+  LavenderBlush: '#FFF0F5', LawnGreen: '#7CFC00', LemonChiffon: '#FFFACD', LightBlue: '#ADD8E6',
+  LightCoral: '#F08080', LightCyan: '#E0FFFF', LightGoldenRodYellow: '#FAFAD2', LightGray: '#D3D3D3',
+  LightGrey: '#D3D3D3', LightGreen: '#90EE90', LightPink: '#FFB6C1', LightSalmon: '#FFA07A',
+  LightSeaGreen: '#20B2AA', LightSkyBlue: '#87CEFA', LightSlateGray: '#778899', LightSlateGrey: '#778899',
+  LightSteelBlue: '#B0C4DE', LightYellow: '#FFFFE0', Lime: '#00FF00', LimeGreen: '#32CD32',
+  Linen: '#FAF0E6', Magenta: '#FF00FF', Maroon: '#800000', MediumAquaMarine: '#66CDAA',
+  MediumBlue: '#0000CD', MediumOrchid: '#BA55D3', MediumPurple: '#9370DB', MediumSeaGreen: '#3CB371',
+  MediumSlateBlue: '#7B68EE', MediumSpringGreen: '#00FA9A', MediumTurquoise: '#48D1CC', MediumVioletRed: '#C71585',
+  MidnightBlue: '#191970', MintCream: '#F5FFFA', MistyRose: '#FFE4E1', Moccasin: '#FFE4B5',
+  NavajoWhite: '#FFDEAD', Navy: '#000080', OldLace: '#FDF5E6', Olive: '#808000',
+  OliveDrab: '#6B8E23', Orange: '#FFA500', OrangeRed: '#FF4500', Orchid: '#DA70D6',
+  PaleGoldenRod: '#EEE8AA', PaleGreen: '#98FB98', PaleTurquoise: '#AFEEEE', PaleVioletRed: '#DB7093',
+  PapayaWhip: '#FFEFD5', PeachPuff: '#FFDAB9', Peru: '#CD853F', Pink: '#FFC0CB',
+  Plum: '#DDA0DD', PowderBlue: '#B0E0E6', Purple: '#800080', RebeccaPurple: '#663399',
+  Red: '#FF0000', RosyBrown: '#BC8F8F', RoyalBlue: '#4169E1', SaddleBrown: '#8B4513',
+  Salmon: '#FA8072', SandyBrown: '#F4A460', SeaGreen: '#2E8B57', SeaShell: '#FFF5EE',
+  Sienna: '#A0522D', Silver: '#C0C0C0', SkyBlue: '#87CEEB', SlateBlue: '#6A5ACD',
+  SlateGray: '#708090', SlateGrey: '#708090', Snow: '#FFFAFA', SpringGreen: '#00FF7F',
+  SteelBlue: '#4682B4', Tan: '#D2B48C', Teal: '#008080', Thistle: '#D8BFD8',
+  Tomato: '#FF6347', Turquoise: '#40E0D0', Violet: '#EE82EE', Wheat: '#F5DEB3',
+  White: '#FFFFFF', WhiteSmoke: '#F5F5F5', Yellow: '#FFFF00', YellowGreen: '#9ACD32',
+};
 
-  if (red > 200 && green > 200 && blue > 200) return 'white';
-  if (red > 200 && green < 100 && blue < 100) return 'red';
-  if (green > 200 && red < 100 && blue < 100) return 'green';
-  if (blue > 200 && red < 100 && green < 100) return 'blue';
-  if (red > 200 && green > 200 && blue < 100) return 'yellow';
-  if (red < 50 && green < 50 && blue < 50) return 'black';
-
-  return 'unknown';
+/**
+ * Convert hex string (“#RRGGBB”) to [r, g, b]
+ */
+function hexToRgb(hex: string): [number, number, number] {
+  const parsed = /^#?([a-f\d]{6})$/i.exec(hex);
+  if (!parsed) return [0, 0, 0];
+  const int = parseInt(parsed[1], 16);
+  return [(int >> 16) & 255, (int >> 8) & 255, int & 255];
 }
 
-export async function analyzeImage(uri: string): Promise<{ category: string; color: string; confidence: number }> {
-  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-  const apiKey = Constants.expoConfig?.extra?.GOOGLE_VISION_API_KEY;
+/**
+ * Compute squared Euclidean distance between two RGB triples.
+ */
+function colorDistance(a: [number, number, number], b: [number, number, number]): number {
+  return ((a[0] - b[0]) ** 2) + ((a[1] - b[1]) ** 2) + ((a[2] - b[2]) ** 2);
+}
 
-  if (!apiKey) {
-    throw new Error('Google Vision API key not found.');
+/**
+ * Given an { red, green, blue }, find the nearest CSS color name.
+ */
+function rgbToColorName(rgb: { red: number; green: number; blue: number }): string {
+  const input: [number, number, number] = [rgb.red, rgb.green, rgb.blue];
+  let closestName = 'Unknown';
+  let minDist = Infinity;
+
+  for (const [name, hex] of Object.entries(CSS_COLOR_HEX)) {
+    const candidateRgb = hexToRgb(hex);
+    const dist = colorDistance(input, candidateRgb);
+    if (dist < minDist) {
+      minDist = dist;
+      closestName = name;
+    }
   }
 
+  return closestName;
+}
+
+/**
+ * Analyze an image URI with Google Vision, extract top label and dominant color name.
+ */
+export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
+  // 1. Read file as base64
+  const base64 = await FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+
+  // 2. Grab API key from Expo config or manifest
+  const constantsAny = Constants as any;
+  const expoCfg = constantsAny.expoConfig ?? constantsAny.manifest;
+  const apiKey: string | undefined = expoCfg?.extra?.GOOGLE_VISION_API_KEY;
+  if (!apiKey) {
+    throw new Error('Google Vision API key not found in Constants.');
+  }
+
+  // 3. Prepare Vision API request
   const body = {
     requests: [
       {
-        image: {
-          content: base64,
-        },
+        image: { content: base64 },
         features: [
           { type: 'LABEL_DETECTION', maxResults: 5 },
           { type: 'IMAGE_PROPERTIES', maxResults: 1 },
@@ -63,27 +141,33 @@ export async function analyzeImage(uri: string): Promise<{ category: string; col
     ],
   };
 
-  const response = await fetch(`https://vision.googleapis.com/v1/images:annotate?key=${apiKey}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+  // 4. Call Vision API
+  const resp = await fetch(
+    `https://vision.googleapis.com/v1/images:annotate?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  );
+  const data: VisionResponse = await resp.json();
+  const first = data.responses?.[0] ?? {};
 
-  const data: VisionResponse = await response.json();
+  // 5. Extract top label + confidence
+  const labelAnn = first.labelAnnotations ?? [];
+  const category = labelAnn[0]?.description?.toLowerCase() || 'unknown';
+  const confidence = labelAnn[0]?.score ?? 0;
 
-  const labels = data.responses?.[0]?.labelAnnotations || [];
-  const topLabel = labels[0]?.description || 'unknown';
-  const confidence = labels[0]?.score || 0;
+  // 6. Extract dominant color and map to nearest name
+  const colors = first.imagePropertiesAnnotation?.dominantColors.colors ?? [];
+  const topRgb = colors[0]?.color;
+  const color = topRgb
+    ? rgbToColorName({
+        red: topRgb.red ?? 0,
+        green: topRgb.green ?? 0,
+        blue: topRgb.blue ?? 0,
+      })
+    : 'unknown';
 
-  const colorData = data.responses?.[0]?.imagePropertiesAnnotation?.dominantColors?.colors || [];
-  const topRgb = colorData[0]?.color || {};
-  const colorName = rgbToColorName(topRgb);
-
-  return {
-    category: topLabel.toLowerCase(),
-    color: colorName.toLowerCase(),
-    confidence,
-  };
+  return { category, color, confidence };
 }

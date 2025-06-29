@@ -1,3 +1,8 @@
+// src/utils/matching.ts
+
+import computeCosineSimilarity from 'compute-cosine-similarity';
+import { embedText } from './openai';
+
 export type WardrobeItem = {
   id: string;
   category: string;
@@ -5,17 +10,36 @@ export type WardrobeItem = {
   imageUrl: string;
 };
 
-export type WardrobeItemWithConfidence = WardrobeItem & {
-  confidence: number;
+export type WardrobeItemWithScore = WardrobeItem & {
+  /** Combined score: 0–1 */
+  score: number;
 };
 
-export function suggestOutfits(
+function avg(arr: number[]): number {
+  return arr.reduce((a, b) => a + b, 0) / arr.length;
+}
+
+/**
+ * Suggest outfits by combining rule-based preferences with
+ * OpenAI embedding vector similarity.
+ */
+export async function suggestOutfits(
   wardrobe: WardrobeItem[],
   skinTone: string,
   bodyType: string,
   occasion?: string,
   weather?: string
-): WardrobeItemWithConfidence[][] {
+): Promise<WardrobeItemWithScore[][]> {
+  // 1️⃣ Embed user profile into a vector
+  const userText = `${skinTone} ${bodyType} ${occasion ?? ''} ${weather ?? ''}`.trim();
+  let userVector: number[] = [];
+  try {
+    userVector = await embedText(userText);
+  } catch (err) {
+    console.error('Failed to embed user profile:', err);
+  }
+
+  // 2️⃣ Rule-based preference maps
   const toneMap: Record<string, string[]> = {
     Fair: ['light blue', 'pastel pink', 'lavender', 'gray', 'white'],
     Light: ['sky blue', 'mint green', 'beige', 'camel'],
@@ -26,9 +50,8 @@ export function suggestOutfits(
     Dark: ['gold', 'red', 'emerald', 'yellow'],
     Deep: ['white', 'bright red', 'royal blue', 'silver'],
   };
-
   const bodyMap: Record<string, string[]> = {
-    'Ectomorph (Lean)': ['jacket', 'layered', 'slim'],
+    'Ectomorph (Lean)': ['jacket', 'layered'],
     'Mesomorph (Muscular)': ['t-shirt', 'slim'],
     'Endomorph (Curvy)': ['dress', 'high-waisted'],
     Athletic: ['crop', 'fitted'],
@@ -42,107 +65,82 @@ export function suggestOutfits(
     Rectangle: ['ruffled', 'layered'],
     'Inverted Triangle': ['a-line', 'bootcut'],
   };
-
   const occasionMap: Record<string, string[]> = {
-    Casual: ['t-shirt', 'jeans', 'hoodie', 'cropped'],
-    Formal: ['blazer', 'shirt', 'slacks', 'suit', 'dress'],
-    Business: ['blazer', 'button-up', 'skirt', 'heels'],
-    Athletic: ['tank', 'shorts', 'leggings', 'sportswear'],
-    Party: ['dress', 'heels', 'jacket', 'glitter'],
+    Casual: ['t-shirt', 'jeans', 'hoodie'],
+    Formal: ['blazer', 'shirt', 'slacks', 'suit'],
+    Business: ['blazer', 'button-up', 'skirt'],
+    Athletic: ['tank', 'shorts', 'leggings'],
+    Party: ['dress', 'heels', 'jacket'],
   };
-
   const weatherMap: Record<string, string[]> = {
-    Warm: ['t-shirt', 'shorts', 'tank'],
-    Cold: ['jacket', 'sweater', 'hoodie'],
-    Rainy: ['raincoat', 'hoodie', 'boots'],
+    Warm: ['t-shirt', 'shorts'],
+    Cold: ['jacket', 'sweater'],
+    Rainy: ['raincoat', 'hoodie'],
     Hot: ['tank', 'shorts'],
-    Cool: ['light sweater', 'jeans', 'hoodie'],
+    Cool: ['light sweater', 'jeans'],
   };
 
-  const flatteringColors = toneMap[skinTone] || [];
-  const bodyPrefs = bodyMap[bodyType] || [];
-  const occasionPrefs = occasion ? occasionMap[occasion] || [] : [];
-  const weatherPrefs = weather ? weatherMap[weather] || [] : [];
+  const flatteringColors = toneMap[skinTone] ?? [];
+  const bodyPrefs = bodyMap[bodyType] ?? [];
+  const occasionPrefs = occasion ? (occasionMap[occasion] ?? []) : [];
+  const weatherPrefs = weather ? (weatherMap[weather] ?? []) : [];
 
-  console.log(`→ Flattering Colors for ${skinTone}`, flatteringColors);
-  console.log(`→ Body Prefs for ${bodyType}`, bodyPrefs);
-  console.log(`→ Occasion Prefs:`, occasionPrefs);
-  console.log(`→ Weather Prefs:`, weatherPrefs);
-
-  function normalize(value: string): string {
-    return value.trim().toLowerCase();
+  // 3️⃣ Rule-based scoring (0–1)
+  function baseScore(item: WardrobeItem): number {
+    let s = 0;
+    if (flatteringColors.some(c => item.color.toLowerCase().includes(c))) s++;
+    if (bodyPrefs.some(c => item.category.toLowerCase().includes(c))) s++;
+    if (occasionPrefs.some(c => item.category.toLowerCase().includes(c))) s++;
+    if (weatherPrefs.some(c => item.category.toLowerCase().includes(c))) s++;
+    return s / 4;
   }
 
-  function scoreItem(item: WardrobeItem): number {
-    const color = normalize(item.color);
-    const category = normalize(item.category);
-
-    const colorMatch = flatteringColors.some(c => color.includes(normalize(c)));
-    const bodyMatch = bodyPrefs.some(c => category.includes(normalize(c)));
-    const occasionMatch = occasionPrefs.some(c => category.includes(normalize(c)));
-    const weatherMatch = weatherPrefs.some(c => category.includes(normalize(c)));
-
-    const matches = [colorMatch, bodyMatch, occasionMatch, weatherMatch];
-    const score = matches.filter(Boolean).length / 4;
-
-    console.log(`Scoring item: ${category}, ${color}`);
-    console.log(`→ Matches: color=${colorMatch}, body=${bodyMatch}, occasion=${occasionMatch}, weather=${weatherMatch}`);
-    console.log(`→ Confidence Score: ${score}`);
-
-    return score;
-  }
-
-  const suggestions: WardrobeItemWithConfidence[][] = [];
-
-  // Brute force loop for all 3-item combinations (can extend to 4 or 5 if needed)
+  // 4️⃣ Build combinations and compute blended score
+  const suggestions: WardrobeItemWithScore[][] = [];
   for (let i = 0; i < wardrobe.length; i++) {
-    for (let j = i + 1; j < wardrobe.length; j++) {
-      for (let k = j + 1; k < wardrobe.length; k++) {
-        const items = [wardrobe[i], wardrobe[j], wardrobe[k]];
+    const first = wardrobe[i];
+    const second = wardrobe.find(
+      x => x.id !== first.id && x.category !== first.category && x.color !== first.color
+    );
+    const third = wardrobe.find(
+      x =>
+        x.id !== first.id &&
+        x.id !== second?.id &&
+        x.category !== first.category &&
+        x.category !== second?.category &&
+        x.color !== first.color &&
+        x.color !== second?.color
+    );
+    const outfit = [first, second, third].filter(Boolean) as WardrobeItem[];
+    if (outfit.length < 2) continue;
 
-        // Must have distinct categories and colors
-        const categories = new Set(items.map(i => normalize(i.category)));
-        const colors = new Set(items.map(i => normalize(i.color)));
-        if (categories.size < items.length || colors.size < items.length) continue;
+    const scored = await Promise.all(
+      outfit.map(async item => {
+        const bs = baseScore(item);
 
-        const withConfidence = items.map(item => ({
-          ...item,
-          confidence: scoreItem(item),
-        }));
+        // 🚧 Handle potential null from computeCosineSimilarity
+        let vs = 0;
+        try {
+          const itemVector = await embedText(`${item.category} ${item.color}`);
+          const rawVs = computeCosineSimilarity(userVector, itemVector);
+          vs = rawVs ?? 0;
+        } catch (err) {
+          console.error(`Embedding or similarity error for ${item.id}:`, err);
+        }
 
-        const avgConfidence =
-          withConfidence.reduce((sum, item) => sum + item.confidence, 0) /
-          withConfidence.length;
+        const combined = bs * 0.7 + vs * 0.3;
+        console.log(
+          `Item ${item.id}: baseScore=${bs.toFixed(2)}, vectorSim=${vs.toFixed(2)}, combined=${combined.toFixed(2)}`
+        );
+        return { ...item, score: combined };
+      })
+    );
 
-        console.log(`Outfit avg confidence: ${avgConfidence}`);
-        suggestions.push(withConfidence);
-      }
-    }
+    suggestions.push(scored);
   }
 
-  const highConfidence = suggestions
-    .filter(group => {
-      const avg =
-        group.reduce((sum, item) => sum + item.confidence, 0) / group.length;
-      return avg >= 0.5;
-    })
-    .sort((a, b) => {
-      const aAvg = a.reduce((acc, cur) => acc + cur.confidence, 0) / a.length;
-      const bAvg = b.reduce((acc, cur) => acc + cur.confidence, 0) / b.length;
-      return bAvg - aAvg;
-    });
-
-  if (highConfidence.length > 0) {
-    return highConfidence.slice(0, 5);
-  }
-
-  // Fallback: return top 3 by confidence even if below 0.5 threshold
-  console.warn('⚠️ No high-confidence outfits found. Returning fallback options...');
+  // 5️⃣ Sort by average score and return top 5
   return suggestions
-    .sort((a, b) => {
-      const aAvg = a.reduce((acc, cur) => acc + cur.confidence, 0) / a.length;
-      const bAvg = b.reduce((acc, cur) => acc + cur.confidence, 0) / b.length;
-      return bAvg - aAvg;
-    })
-    .slice(0, 3);
+    .sort((a, b) => avg(b.map(x => x.score)) - avg(a.map(x => x.score)))
+    .slice(0, 5);
 }

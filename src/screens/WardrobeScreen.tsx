@@ -2,162 +2,93 @@ import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
-  FlatList,
   Image,
-  StyleSheet,
+  FlatList,
   TouchableOpacity,
-  Alert,
+  StyleSheet,
+  ActivityIndicator,
 } from 'react-native';
+import { collection, getDocs } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import { useNavigation } from '@react-navigation/native';
-import { collection, getDocs, updateDoc, deleteDoc, doc } from 'firebase/firestore';
-import { db, auth } from '../firebase';
-import { Picker } from '@react-native-picker/picker';
-import { MaterialIcons } from '@expo/vector-icons';
-import { RootStackParamList } from '../navigation/types';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-
-type WardrobeItem = {
-  id: string;
-  category: string;
-  color: string;
-  imageUrl: string;
-  isFavorite?: boolean;
-};
+import { RootStackParamList } from '../navigation/types';
 
 export default function WardrobeScreen() {
-  const [items, setItems] = useState<WardrobeItem[]>([]);
-  const [filterCategory, setFilterCategory] = useState('All');
-
+  const [wardrobe, setWardrobe] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
-  const categories = ['All', 'T-shirt', 'Shirt', 'Pants', 'Shorts', 'Dress', 'Jacket'];
-
-  useEffect(() => {
-    fetchItems();
-  }, []);
-
-  const fetchItems = async () => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
-
-    const querySnapshot = await getDocs(collection(db, 'clothes'));
-    const data: WardrobeItem[] = [];
-
-    querySnapshot.forEach((docSnap) => {
-      const d = docSnap.data();
-      if (d.uid === uid) {
-        data.push({
-          id: docSnap.id,
-          category: d.category,
-          color: d.color,
-          imageUrl: d.imageUrl,
-          isFavorite: d.isFavorite || false,
-        });
-      }
-    });
-
-    setItems(data);
-  };
-
-  const toggleFavorite = async (item: WardrobeItem) => {
-    const itemRef = doc(db, 'clothes', item.id);
+  const fetchWardrobe = async () => {
     try {
-      await updateDoc(itemRef, {
-        isFavorite: !item.isFavorite,
-      });
-      fetchItems();
-    } catch (error) {
-      Alert.alert('Failed to update favorite');
+      setLoading(true);
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error('User not logged in');
+      const snapshot = await getDocs(collection(db, 'users', uid, 'wardrobe'));
+      const items = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+      setWardrobe(items);
+    } catch (e) {
+      console.error('Error fetching wardrobe:', e);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const deleteItem = async (itemId: string) => {
-    Alert.alert('Delete Item', 'Are you sure you want to delete this item?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, 'clothes', itemId));
-            fetchItems();
-          } catch (error) {
-            Alert.alert('Failed to delete item');
-          }
-        },
-      },
-    ]);
-  };
+  useEffect(() => {
+    fetchWardrobe();
+  }, []);
 
-  const filteredItems =
-    filterCategory === 'All'
-      ? items
-      : items.filter((item) => item.category === filterCategory);
+  if (loading) return <ActivityIndicator size="large" />;
+
+  const renderItem = ({ item }: { item: any }) => (
+    <TouchableOpacity
+      style={styles.item}
+      onPress={() => navigation.navigate('EditItem', { item })}
+    >
+      <Image source={{ uri: item.imageUrl }} style={styles.image} />
+      <Text style={styles.text}>{item.category} - {item.color}</Text>
+    </TouchableOpacity>
+  );
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.header}>Your Wardrobe</Text>
-
-      <Picker
-        selectedValue={filterCategory}
-        onValueChange={(val) => setFilterCategory(val)}
-        style={styles.picker}
-      >
-        {categories.map((cat) => (
-          <Picker.Item label={cat} value={cat} key={cat} />
-        ))}
-      </Picker>
-
-      <FlatList
-        data={filteredItems}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <View style={styles.itemCard}>
-            <Image source={{ uri: item.imageUrl }} style={styles.image} />
-            <Text style={styles.label}>{item.category}</Text>
-            <Text style={styles.label}>{item.color}</Text>
-            <View style={styles.iconRow}>
-              <TouchableOpacity onPress={() => toggleFavorite(item)}>
-                <MaterialIcons
-                  name={item.isFavorite ? 'star' : 'star-border'}
-                  size={28}
-                  color={item.isFavorite ? 'gold' : 'gray'}
-                />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => navigation.navigate('EditItem', { item })}>
-                <MaterialIcons name="edit" size={28} color="blue" style={{ marginLeft: 20 }} />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => deleteItem(item.id)}>
-                <MaterialIcons name="delete" size={28} color="red" style={{ marginLeft: 20 }} />
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-      />
-    </View>
+    <FlatList
+      contentContainerStyle={styles.container}
+      data={wardrobe}
+      renderItem={renderItem}
+      keyExtractor={(item) => item.id}
+      ListEmptyComponent={<Text style={styles.empty}>No items found.</Text>}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16 },
-  header: { fontSize: 24, fontWeight: 'bold', marginBottom: 10 },
-  picker: {
-    backgroundColor: '#eee',
-    marginBottom: 10,
+  container: {
+    padding: 16,
   },
-  itemCard: {
-    marginBottom: 15,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#ddd',
+  item: {
+    marginBottom: 16,
+    backgroundColor: '#f2f2f2',
     borderRadius: 8,
-    backgroundColor: '#fff',
+    padding: 12,
   },
-  image: { width: '100%', height: 200, borderRadius: 8, marginBottom: 8 },
-  label: { fontSize: 16, marginBottom: 2 },
-  iconRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    marginTop: 6,
+  image: {
+    width: '100%',
+    height: 200,
+    resizeMode: 'cover',
+    borderRadius: 6,
+  },
+  text: {
+    marginTop: 8,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  empty: {
+    textAlign: 'center',
+    marginTop: 50,
+    fontSize: 18,
+    color: '#888',
   },
 });

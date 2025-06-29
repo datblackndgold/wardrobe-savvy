@@ -1,21 +1,32 @@
+// src/utils/saveOutfit.ts
 import { db, auth } from '../firebase';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { WardrobeItem } from './matching';
+import { addDoc, collection } from 'firebase/firestore';
 
-export async function saveOutfitToFavorites(
-  outfit: WardrobeItem[],
-  explanation: string,
-  aiConfidence: number
-) {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error("User not authenticated");
+export type WardrobeItem = {
+  id: string;
+  imageUrl: string;
+  category: string;
+  color: string;
+  confidence?: number; // Optional to allow fallback if missing
+};
+
+export async function saveOutfitToFavorites(outfit: WardrobeItem[]) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('User not authenticated.');
+
+  const uid = user.uid;
+
+  // Calculate average confidence if available
+  const averageConfidence =
+    outfit.length > 0
+      ? outfit.reduce((sum, item) => sum + (item.confidence ?? 0), 0) / outfit.length
+      : 0;
 
   const outfitData = {
-    outfit,
-    explanation,
-    aiConfidence,
-    createdAt: serverTimestamp(),
+    items: outfit,
+    savedAt: new Date().toISOString(),
+    averageConfidence: averageConfidence,
   };
 
-  await addDoc(collection(db, `users/${uid}/savedOutfits`), outfitData);
+  await addDoc(collection(db, 'users', uid, 'savedOutfits'), outfitData);
 }
