@@ -21,7 +21,7 @@ import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScre
 import { RootStackParamList } from './src/navigation/types.ts';
 
 // ✅ Import your wrapper instead of the Toast component directly
-import ToastWrapper from './src/components/ToastWrapper';
+import ToastWrapper from './src/components/ToastWrapper.tsx';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
