@@ -2,7 +2,7 @@
 
 import React, { useContext } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { GamificationContext } from '../context/GamificationContext';
+import { GamificationContext } from '../context/GamificationContext.tsx';
 
 export default function GamificationBanner() {
   const { streakCount, badges } = useContext(GamificationContext);

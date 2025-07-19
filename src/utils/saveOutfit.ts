@@ -1,5 +1,5 @@
 // src/utils/saveOutfit.ts
-import { db, auth } from '../firebase';
+import { db, auth } from '../firebase.ts';
 import { addDoc, collection } from 'firebase/firestore';
 
 export type WardrobeItem = {

@@ -1,5 +1,3 @@
-// src/screens/OfflineOutfitPlannerScreen.tsx
-
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -10,14 +8,15 @@ import {
   StyleSheet,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { getAuth } from 'firebase/auth';
-import { getFirestore, collection, getDocs } from 'firebase/firestore';
-import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching';
-import { saveWardrobeCache, loadWardrobeCache } from '../utils/localCache';
+import { auth, db } from '../firebase.ts';
+import {
+  collection,
+  getDocs,
+} from 'firebase/firestore';
+import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching.ts';
+import { saveWardrobeCache, loadWardrobeCache } from '../utils/localCache.ts';
 
 export default function OfflineOutfitPlannerScreen() {
-  const auth = getAuth();
-  const db = getFirestore();
   const uid = auth.currentUser?.uid;
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
@@ -42,7 +41,7 @@ export default function OfflineOutfitPlannerScreen() {
       if (isConnected && uid) {
         // fetch fresh
         const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
-        items = snap.docs.map(d => d.data() as WardrobeItem);
+        items = snap.docs.map((d: any) => d.data() as WardrobeItem);
         // update local cache
         await saveWardrobeCache(items);
       } else {

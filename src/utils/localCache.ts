@@ -1,7 +1,9 @@
 // src/utils/localCache.ts
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { WardrobeItem } from './matching';
+import AsyncStorageModule from '@react-native-async-storage/async-storage';
+// @ts-ignore
+const AsyncStorage = AsyncStorageModule.default ?? AsyncStorageModule;
+import { WardrobeItem } from './matching.js';
 
 const CACHE_KEY = 'WARDROBE_CACHE';
 

@@ -10,10 +10,9 @@ import {
   Alert,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome';
-import { auth, db } from '../firebase';
+import { auth, db } from '../firebase.ts';
 import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
 
-// Shape of each saved‐outfit document
 type SavedOutfit = {
   id: string;
   items: {
@@ -21,8 +20,8 @@ type SavedOutfit = {
     category: string;
     color: string;
     imageUrl: string;
-    confidence?: number;  // if you used "confidence"
-    score?: number;       // if you used "score"
+    confidence?: number;
+    score?: number;
   }[];
   savedAt: string;
   averageConfidence?: number;
@@ -63,9 +62,7 @@ export default function SavedOutfitsScreen() {
           onPress: async () => {
             try {
               const uid = auth.currentUser!.uid;
-              await deleteDoc(
-                doc(db, 'users', uid, 'savedOutfits', outfitId)
-              );
+              await deleteDoc(doc(db, 'users', uid, 'savedOutfits', outfitId));
               fetchSavedOutfits();
             } catch (err) {
               console.error('Delete failed', err);
@@ -84,7 +81,7 @@ export default function SavedOutfitsScreen() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
   }
@@ -92,7 +89,7 @@ export default function SavedOutfitsScreen() {
   if (savedOutfits.length === 0) {
     return (
       <View style={styles.center}>
-        <Text>You haven’t saved any outfits yet.</Text>
+        <Text style={styles.emptyText}>You haven’t saved any outfits yet.</Text>
       </View>
     );
   }
@@ -105,30 +102,34 @@ export default function SavedOutfitsScreen() {
             style={styles.deleteBtn}
             onPress={() => deleteOutfit(outfit.id)}
           >
-            <Icon name="trash" size={20} color="red" />
+            <Icon name="trash" size={18} color="#d32f2f" />
           </TouchableOpacity>
 
           <Text style={styles.savedAt}>
             Saved: {new Date(outfit.savedAt).toLocaleString()}
           </Text>
 
-          {outfit.items.map((item, i) => (
-            <View key={i} style={styles.itemRow}>
-              <Image source={{ uri: item.imageUrl }} style={styles.image} />
-              <View style={styles.info}>
-                <Text>{item.category}</Text>
-                <Text>{item.color}</Text>
-                {item.confidence != null && (
-                  <Text>
-                    Confidence: {(item.confidence * 100).toFixed(1)}%
-                  </Text>
-                )}
-                {item.score != null && (
-                  <Text>Score: {(item.score * 100).toFixed(1)}%</Text>
-                )}
+          <View style={styles.itemGrid}>
+            {outfit.items.map((item, i) => (
+              <View key={i} style={styles.itemCard}>
+                <Image source={{ uri: item.imageUrl }} style={styles.image} />
+                <View style={styles.info}>
+                  <Text style={styles.label}>{item.category}</Text>
+                  <Text style={styles.subLabel}>{item.color}</Text>
+                  {item.confidence != null && (
+                    <Text style={styles.meta}>
+                      Confidence: {(item.confidence * 100).toFixed(1)}%
+                    </Text>
+                  )}
+                  {item.score != null && (
+                    <Text style={styles.meta}>
+                      Score: {(item.score * 100).toFixed(1)}%
+                    </Text>
+                  )}
+                </View>
               </View>
-            </View>
-          ))}
+            ))}
+          </View>
 
           {outfit.averageConfidence != null && (
             <Text style={styles.avg}>
@@ -146,6 +147,7 @@ const styles = StyleSheet.create({
   container: {
     padding: 16,
     paddingBottom: 40,
+    backgroundColor: '#f9f9f9',
   },
   center: {
     flex: 1,
@@ -153,41 +155,76 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 20,
   },
+  emptyText: {
+    fontSize: 16,
+    color: '#666',
+  },
   outfitBlock: {
     marginBottom: 24,
-    padding: 12,
+    padding: 16,
     backgroundColor: '#fff',
-    borderRadius: 8,
+    borderRadius: 12,
     borderColor: '#ddd',
     borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 2,
     position: 'relative',
   },
   deleteBtn: {
     position: 'absolute',
-    top: 8,
-    right: 8,
+    top: 10,
+    right: 10,
+    padding: 8,
     zIndex: 10,
   },
   savedAt: {
     fontSize: 12,
-    color: '#555',
-    marginBottom: 8,
-  },
-  itemRow: {
-    flexDirection: 'row',
+    color: '#888',
     marginBottom: 10,
+    textAlign: 'right',
+  },
+  itemGrid: {
+    flexDirection: 'column',
+    gap: 12,
+  },
+  itemCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    backgroundColor: '#f4f4f4',
+    borderRadius: 8,
+    padding: 8,
   },
   image: {
     width: 80,
     height: 80,
-    borderRadius: 6,
-    marginRight: 10,
+    borderRadius: 8,
+    marginRight: 12,
+    backgroundColor: '#eee',
   },
   info: {
-    justifyContent: 'center',
+    flex: 1,
+  },
+  label: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  subLabel: {
+    fontSize: 14,
+    color: '#555',
+    marginTop: 2,
+  },
+  meta: {
+    fontSize: 12,
+    color: '#999',
   },
   avg: {
-    marginTop: 8,
+    marginTop: 12,
+    textAlign: 'right',
     fontStyle: 'italic',
+    color: '#3887fd',
   },
 });

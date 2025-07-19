@@ -1,0 +1,62 @@
+{
+  "cli": {
+    "version": ">= 3.0.0"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": true
+      },
+      "env": {
+        "ENV": "development",
+        "OPENAI_API_KEY": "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",
+"GOOGLE_VISION_API_KEY": "AIzaSyBNtlKqkAoSSWnZaC9lMcn3MRNUb0FKxj4",
+"NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": false
+      },
+      "env": {
+        "ENV": "preview",
+        "OPENAI_API_KEY": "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",
+"GOOGLE_VISION_API_KEY": "AIzaSyBNtlKqkAoSSWnZaC9lMcn3MRNUb0FKxj4",
+"NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "ios": {
+        "simulator": false
+      },
+      "env": {
+        "ENV": "production",
+        "OPENAI_API_KEY": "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",
+"GOOGLE_VISION_API_KEY": "AIzaSyBNtlKqkAoSSWnZaC9lMcn3MRNUb0FKxj4",
+"NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "production"
+      },
+      "ios": {
+        "appleId": "your-apple-id@example.com"
+      }
+    }
+  }
+}

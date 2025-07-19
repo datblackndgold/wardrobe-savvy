@@ -1,24 +1,40 @@
-// src/utils/openai.ts
-import OpenAI from "openai";
+import Constants from 'expo-constants';
+import OpenAI from 'openai';
+import { Alert } from 'react-native';
 
-// Instantiate the client. Make sure your OPENAI_API_KEY is available at runtime,
-// e.g. via process.env.OPENAI_API_KEY or Expo Constants + expo-constants / react-native-dotenv.
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY!,
+function getOpenAIApiKey(): string | undefined {
+  const extra = (Constants as any)?.extra;
+  return extra?.OPENAI_API_KEY;
+}
+
+const openaiKey = getOpenAIApiKey();
+
+if (!openaiKey) {
+  throw new Error(
+    '❌ Missing OPENAI_API_KEY. Make sure it’s defined under "extra" in app.config.js and restart with `expo start -c`.'
+  );
+}
+
+export const openai = new OpenAI({
+  apiKey: openaiKey,
 });
 
-/**
- * Embed a single string into a vector using the text-embedding-ada-002 model.
- */
 export async function embedText(text: string): Promise<number[]> {
-  const response = await openai.embeddings.create({
-    model: "text-embedding-ada-002",
-    input: text,
-  });
-
-  // v4 returns an object with data: Array<{ embedding: number[] }>
-  if (!response.data || response.data.length === 0) {
-    throw new Error("No embedding returned from OpenAI");
+  try {
+    const response = await openai.embeddings.create({
+      model: 'text-embedding-ada-002',
+      input: text,
+    });
+    return response.data[0].embedding;
+  } catch (err: any) {
+    if (err?.message?.includes('429')) {
+      Alert.alert(
+        'Outfit AI Unavailable',
+        'OpenAI quota exceeded. Try again later.'
+      );
+      return [];
+    }
+    console.error('OpenAI embedding error:', err);
+    throw err;
   }
-  return response.data[0].embedding;
 }

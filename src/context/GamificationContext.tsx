@@ -1,5 +1,3 @@
-// src/context/GamificationContext.tsx
-
 import React, {
   createContext,
   useState,
@@ -7,7 +5,10 @@ import React, {
   ReactNode,
   useCallback,
 } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+// --- Hybrid import (fix for all TypeScript/Expo/Node16 setups):
+import AsyncStorageModule from '@react-native-async-storage/async-storage';
+// @ts-ignore
+const AsyncStorage = AsyncStorageModule.default ?? AsyncStorageModule;
 
 type GamificationData = {
   streakCount: number;
@@ -47,12 +48,16 @@ export function GamificationProvider({ children }: { children: ReactNode }) {
   // Load persisted data on mount
   useEffect(() => {
     (async () => {
-      const json = await AsyncStorage.getItem(STORAGE_KEY);
-      if (json) {
-        const data: GamificationData = JSON.parse(json);
-        setStreakCount(data.streakCount);
-        setLastLoginDate(data.lastLoginDate);
-        setBadges(data.badges);
+      try {
+        const json = await AsyncStorage.getItem(STORAGE_KEY);
+        if (json) {
+          const data: GamificationData = JSON.parse(json);
+          setStreakCount(data.streakCount);
+          setLastLoginDate(data.lastLoginDate);
+          setBadges(data.badges);
+        }
+      } catch (err) {
+        console.warn('Failed to load gamification data:', err);
       }
     })();
   }, []);
@@ -80,7 +85,7 @@ export function GamificationProvider({ children }: { children: ReactNode }) {
       STORAGE_KEY,
       JSON.stringify({ streakCount: newStreak, lastLoginDate: today, badges })
     );
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastLoginDate]);
 
   // Award a badge if not already earned

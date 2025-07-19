@@ -1,38 +1,169 @@
-import React from 'react';
-import { View, Text, Button, StyleSheet } from 'react-native';
-import { signOut } from 'firebase/auth';
-import { auth } from '../firebase';
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { auth } from '../firebase.ts';
+import { signOut } from 'firebase/auth/cordova';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../types/navigation';
+import { RootStackParamList } from '../navigation/types.ts';
+import { images } from '../../assets/images.ts'; 
 
 type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, 'Home'>;
 
 export default function HomeScreen() {
   const navigation = useNavigation<HomeScreenNav>();
+  const [loading, setLoading] = useState(false);
 
-  const handleLogout = async () => {
-    try {
-      await signOut(auth);
-    } catch (error: any) {
-      alert(error.message);
-    }
+  const handleLogout = () => {
+    Alert.alert('Confirm Logout', 'Are you sure you want to log out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Logout',
+        style: 'destructive',
+        onPress: async () => {
+          setLoading(true);
+          try {
+            await signOut(auth);
+          } catch (error: any) {
+            Alert.alert('Logout Failed', error.message);
+          } finally {
+            setLoading(false);
+          }
+        },
+      },
+    ]);
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.header}>Welcome to Wardrobe Savvy</Text>
-      <Button title="Add New Item" onPress={() => navigation.navigate('AddItem')} />
-      <Button title="View Wardrobe" onPress={() => navigation.navigate('Wardrobe')} />
-      <Button title="Suggested Outfits" onPress={() => navigation.navigate('OutfitSuggestions')} />
-      <Button title="Profile Setup" onPress={() => navigation.navigate('ProfileSetup')} />
-       <Button title="Favorites" onPress={() => navigation.navigate('Favorites' as never)} />
-      <Button title="Logout" onPress={handleLogout} color="red" />
-    </View>
+    <SafeAreaView style={{ flex: 1 }}>
+      <StatusBar style="dark" />
+      <ScrollView contentContainerStyle={styles.container}>
+        <Image source={images.logo} style={styles.logo} />
+        <Image source={images.splashArt} style={styles.banner} />
+
+        <Text style={styles.title}>Welcome to Wardrobe Savvy</Text>
+        <Text style={styles.subtitle}>Where AI meets your style ✨</Text>
+
+        <View style={styles.buttonGroup}>
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('AddItem')}
+          >
+            <Text style={styles.buttonText}>👕 Add New Item</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('Wardrobe')}
+          >
+            <Text style={styles.buttonText}>👚 View Wardrobe</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('OutfitSuggestions')}
+          >
+            <Text style={styles.buttonText}>🤖 Suggested Outfits</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('CalendarPlanner')}
+          >
+            <Text style={styles.buttonText}>🗓️ Outfit Calendar</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('Favorites')}
+          >
+            <Text style={styles.buttonText}>❤️ Favorites</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('ProfileSetup')}
+          >
+            <Text style={styles.buttonText}>👤 Profile Setup</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            disabled={loading}
+            style={[
+              styles.actionButton,
+              styles.logoutButton,
+              loading && { opacity: 0.5 },
+            ]}
+            onPress={handleLogout}
+          >
+            <Text style={styles.buttonText}>🚪 Logout</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  header: { fontSize: 24, marginBottom: 20, textAlign: 'center' },
+  container: {
+    flexGrow: 1,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    padding: 20,
+    paddingBottom: 40,
+  },
+  logo: {
+    width: 90,
+    height: 90,
+    resizeMode: 'contain',
+    marginTop: 20,
+    marginBottom: 10,
+  },
+  banner: {
+    width: '100%',
+    height: 150,
+    resizeMode: 'cover',
+    borderRadius: 12,
+    marginBottom: 20,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  subtitle: {
+    fontSize: 15,
+    color: '#666',
+    marginBottom: 20,
+    textAlign: 'center',
+  },
+  buttonGroup: {
+    width: '100%',
+  },
+  actionButton: {
+    backgroundColor: '#3887fd',
+    paddingVertical: 14,
+    borderRadius: 10,
+    marginBottom: 12,
+    alignItems: 'center',
+    elevation: 2,
+  },
+  logoutButton: {
+    backgroundColor: '#D32F2F',
+  },
+  buttonText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 16,
+  },
 });

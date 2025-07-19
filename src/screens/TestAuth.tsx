@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { View, Text } from 'react-native';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '../firebase';
+import { auth } from '../firebase.ts';
+import { onAuthStateChanged } from 'firebase/auth/cordova';
 
 export default function TestAuth() {
   useEffect(() => {

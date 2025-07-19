@@ -9,12 +9,11 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
-import { db, auth } from '../firebase';
+import { db, auth } from '../firebase.ts';
 import { collection, getDocs } from 'firebase/firestore';
 
 const CELL_SIZE = 16;
 const CELL_MARGIN = 2;
-// 0–4+ intensity colors
 const HEAT_COLORS = ['#eeeeee', '#c6e48b', '#7bc96f', '#239a3b', '#196127'];
 
 type UsageLog = {
@@ -31,43 +30,32 @@ type WardrobeItem = {
 };
 
 export default function WardrobeInsightsScreen() {
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState(true);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [logs, setLogs] = useState<UsageLog[]>([]);
 
   useEffect(() => {
-    async function fetchData(): Promise<void> {
+    async function fetchData() {
       const uid = auth.currentUser?.uid;
       if (!uid) return;
 
       setLoading(true);
 
-      // Load clothes for this user
       const clothesSnap = await getDocs(collection(db, 'clothes'));
       const clothes: WardrobeItem[] = [];
       clothesSnap.forEach(doc => {
-        const data = doc.data() as any;
+        const data = doc.data();
         if (data.uid === uid) {
-          clothes.push({
-            id: doc.id,
-            uid: data.uid,
-            category: data.category,
-            color: data.color,
-          });
+          clothes.push({ id: doc.id, uid: data.uid, category: data.category, color: data.color });
         }
       });
 
-      // Load usage logs for this user
       const logsSnap = await getDocs(collection(db, 'usageLogs'));
       const usage: UsageLog[] = [];
       logsSnap.forEach(doc => {
-        const data = doc.data() as any;
+        const data = doc.data();
         if (data.uid === uid) {
-          usage.push({
-            uid: data.uid,
-            itemId: data.itemId,
-            timestamp: data.timestamp,
-          });
+          usage.push({ uid: data.uid, itemId: data.itemId, timestamp: data.timestamp });
         }
       });
 
@@ -82,101 +70,79 @@ export default function WardrobeInsightsScreen() {
   if (loading) {
     return (
       <View style={styles.loaderContainer}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
   }
 
-  // Aggregate daily counts & last-used dates
   const counts: Record<string, number> = {};
   const lastUsed: Record<string, Date> = {};
 
-  logs.forEach((log: UsageLog) => {
-    const dt: Date =
-      typeof (log.timestamp as any).toDate === 'function'
-        ? (log.timestamp as { toDate: () => Date }).toDate()
-        : (log.timestamp as Date);
+  logs.forEach(log => {
+    const dt = typeof log.timestamp === 'object' && 'toDate' in log.timestamp
+      ? log.timestamp.toDate()
+      : new Date(log.timestamp as Date);
 
-    const dayKey: string = dt.toISOString().slice(0, 10);
+    const dayKey = dt.toISOString().slice(0, 10);
     counts[dayKey] = (counts[dayKey] || 0) + 1;
 
-    const prev: Date | undefined = lastUsed[log.itemId];
-    if (!prev || dt > prev) {
+    if (!lastUsed[log.itemId] || dt > lastUsed[log.itemId]) {
       lastUsed[log.itemId] = dt;
     }
   });
 
-  // Build the past-12-months day array and bucket into heat levels
-  const today: Date = new Date();
-  const yearAgo: Date = new Date(today.getTime() - 365 * 24 * 60 * 60 * 1000);
-
+  const today = new Date();
+  const yearAgo = new Date(today.getTime() - 365 * 24 * 60 * 60 * 1000);
   const allDays: Date[] = [];
-  for (
-    let d = new Date(yearAgo);
-    d <= today;
-    d.setDate(d.getDate() + 1)
-  ) {
+
+  for (let d = new Date(yearAgo); d <= today; d.setDate(d.getDate() + 1)) {
     allDays.push(new Date(d));
   }
 
   type DayHeat = { date: Date; heat: number };
-  const dayHeat: DayHeat[] = allDays.map((day: Date) => {
-    const key: string = day.toISOString().slice(0, 10);
-    const c: number = counts[key] || 0;
-    const heat: number =
-      c === 0 ? 0 : c < 2 ? 1 : c < 4 ? 2 : c < 6 ? 3 : 4;
-    return { date: new Date(day), heat };
+  const dayHeat: DayHeat[] = allDays.map(date => {
+    const key = date.toISOString().slice(0, 10);
+    const count = counts[key] || 0;
+    const heat = count === 0 ? 0 : count < 2 ? 1 : count < 4 ? 2 : count < 6 ? 3 : 4;
+    return { date: new Date(date), heat };
   });
 
-  // Group daily entries into weeks for layout
   const weeks: DayHeat[][] = [];
-  dayHeat.forEach(({ date, heat }: DayHeat) => {
-    const weekIndex: number = Math.floor(
-      (date.getTime() - yearAgo.getTime()) /
-        (7 * 24 * 60 * 60 * 1000)
-    );
+  dayHeat.forEach(day => {
+    const weekIndex = Math.floor((day.date.getTime() - yearAgo.getTime()) / (7 * 24 * 60 * 60 * 1000));
     if (!weeks[weekIndex]) weeks[weekIndex] = [];
-    weeks[weekIndex].push({ date, heat });
+    weeks[weekIndex].push(day);
   });
 
-  // Identify under-used items (no log in last 30 days)
-  const threshold: Date = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const underUsed: WardrobeItem[] = wardrobe.filter(
-    (item: WardrobeItem) => {
-      const lu: Date | undefined = lastUsed[item.id];
-      return !lu || lu < threshold;
-    }
-  );
+  const threshold = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const underUsed = wardrobe.filter(item => {
+    const lu = lastUsed[item.id];
+    return !lu || lu < threshold;
+  });
 
   return (
-    <ScrollView style={styles.container}>
-      {/* Usage Heatmap */}
-      <Text style={styles.sectionTitle}>
-        Usage Heatmap (Last 12 Months)
-      </Text>
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
+      <Text style={styles.sectionTitle}>Usage Heatmap (Last 12 Months)</Text>
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={styles.calendar}>
-          {weeks.map((week: DayHeat[], wi: number) => (
+          {weeks.map((week, wi) => (
             <View key={wi} style={styles.weekColumn}>
-              {week.map(({ heat }: DayHeat, di: number) => (
+              {week.map(({ heat }, di) => (
                 <View
                   key={di}
-                  style={[
-                    styles.dayCell,
-                    { backgroundColor: HEAT_COLORS[heat] },
-                  ]}
+                  style={[styles.dayCell, { backgroundColor: HEAT_COLORS[heat] }]}
                 />
               ))}
             </View>
           ))}
         </View>
       </ScrollView>
+
       <View style={styles.legendRow}>
-        {HEAT_COLORS.map((color: string, i: number) => (
+        {HEAT_COLORS.map((color, i) => (
           <View key={i} style={styles.legendItem}>
-            <View
-              style={[styles.legendSwatch, { backgroundColor: color }]}
-            />
+            <View style={[styles.legendSwatch, { backgroundColor: color }]} />
             <Text style={styles.legendLabel}>
               {i === 0 ? '0' : i === HEAT_COLORS.length - 1 ? '4+' : `${i}`}
             </Text>
@@ -184,47 +150,50 @@ export default function WardrobeInsightsScreen() {
         ))}
       </View>
 
-      {/* Under-Use Alerts */}
-      <Text style={styles.sectionTitle}>
-        Items Not Worn in Last 30 Days
-      </Text>
+      <Text style={styles.sectionTitle}>Items Not Worn in Last 30 Days</Text>
       {underUsed.length === 0 ? (
-        <Text style={styles.alertText}>
-          All items have recent use—nice rotation!
-        </Text>
+        <Text style={styles.alertText}>✅ All items have been used recently!</Text>
       ) : (
         <FlatList
           data={underUsed}
-          keyExtractor={(item: WardrobeItem) => item.id}
-          renderItem={({ item }: { item: WardrobeItem }) => (
-            <Text style={styles.alertItem}>
-              • {item.category} ({item.color})
-            </Text>
+          keyExtractor={item => item.id}
+          renderItem={({ item }) => (
+            <View style={styles.alertItemBox}>
+              <Text style={styles.alertItem}>• {item.category} ({item.color})</Text>
+            </View>
           )}
         />
+      )}
+
+      {logs.length === 0 && (
+        <Text style={[styles.alertText, { marginTop: 16 }]}>
+          No outfit usage logs yet — start by saving outfits to track your style!
+        </Text>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16 },
+  container: { flex: 1, backgroundColor: '#fff', padding: 16 },
   loaderContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#fff',
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '600',
     marginTop: 16,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   calendar: { flexDirection: 'row', paddingVertical: 4 },
   weekColumn: { flexDirection: 'column' },
   dayCell: {
     width: CELL_SIZE,
     height: CELL_SIZE,
+    minWidth: 16,
     margin: CELL_MARGIN / 2,
     borderRadius: 2,
   },
@@ -232,7 +201,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 8,
-    marginBottom: 16,
+    marginBottom: 20,
   },
   legendItem: {
     flexDirection: 'row',
@@ -250,6 +219,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontStyle: 'italic',
     paddingVertical: 8,
+    color: '#555',
   },
-  alertItem: { fontSize: 14, paddingVertical: 4 },
+  alertItemBox: {
+    padding: 10,
+    backgroundColor: '#f9f9f9',
+    borderRadius: 6,
+    marginVertical: 4,
+  },
+  alertItem: {
+    fontSize: 15,
+    color: '#333',
+  },
 });

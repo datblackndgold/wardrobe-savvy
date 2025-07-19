@@ -1,7 +1,7 @@
 // src/context/AuthContext.tsx
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth } from '../firebase';
+import { onAuthStateChanged, User } from 'firebase/auth/cordova';
+import { auth } from '../firebase.ts';
 
 interface AuthContextType {
   user: User | null;

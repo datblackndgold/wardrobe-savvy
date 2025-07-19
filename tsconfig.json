@@ -1,25 +1,22 @@
-// tsconfig.json
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    // keep full type safety but skip node_modules
-    "strict": true,
-    "skipLibCheck": true,
+    "target": "esnext",
+    "module": "Node16",                         // ✅ Capital 'N' required here
+    "moduleResolution": "Node16",
+    "allowImportingTsExtensions": true,         // ✅ Required for .ts/.tsx extensions
 
-    // allow importing JSON (for your seeder / service account key)
-    "resolveJsonModule": true,
-    "esModuleInterop": true,
-
-    // allow importing JS from Expo packages
-    "allowJs": true,
-
-    // don't emit output (Babel/Metro handle the build)
-    "noEmit": true,
-
-    // JSX pragma for React Native
+    "lib": ["esnext"],
     "jsx": "react-native",
 
-    // make sure React, React Native, and Node types are picked up
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "allowJs": true,
+    "noEmit": true,
+
     "types": ["react", "react-native", "node"]
   },
   "include": [
