@@ -15,7 +15,7 @@ import { signOut } from 'firebase/auth/cordova';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
-import { images } from '../../assets/images.ts'; 
+import { images } from '../../assets/images.ts';
 
 type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, 'Home'>;
 
@@ -47,7 +47,7 @@ export default function HomeScreen() {
     <SafeAreaView style={{ flex: 1 }}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.container}>
-        <Image source={images.logo} style={styles.logo} />
+        {/* ✅ Logo removed */}
         <Image source={images.splashArt} style={styles.banner} />
 
         <Text style={styles.title}>Welcome to Wardrobe Savvy</Text>
@@ -120,13 +120,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 20,
     paddingBottom: 40,
-  },
-  logo: {
-    width: 90,
-    height: 90,
-    resizeMode: 'contain',
-    marginTop: 20,
-    marginBottom: 10,
   },
   banner: {
     width: '100%',

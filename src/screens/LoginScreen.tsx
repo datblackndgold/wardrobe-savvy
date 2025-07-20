@@ -6,7 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  ImageBackground,
+  Image,
   Alert,
   ScrollView,
 } from 'react-native';
@@ -17,6 +17,7 @@ import { auth } from '../firebase.ts';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
+import { images } from '../../assets/images.ts'; // ✅ Use logo from assets
 
 type LoginScreenNav = NativeStackNavigationProp<RootStackParamList, 'Auth'>;
 
@@ -44,18 +45,14 @@ export default function LoginScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <View style={styles.bannerWrapper}>
-          <ImageBackground
-            source={require('../../assets/splash-art.png')}
-            style={styles.banner}
-            imageStyle={{ borderRadius: 12 }}
-          >
-            <View style={styles.overlay}>
-              <Text style={styles.header}>Welcome Back!</Text>
-            </View>
-          </ImageBackground>
-        </View>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* ✅ Logo image displayed at top */}
+        <Image source={images.logo} style={styles.logo} />
+
+        <Text style={styles.header}>Welcome Back!</Text>
 
         <TextInput
           style={styles.input}
@@ -107,29 +104,19 @@ const styles = StyleSheet.create({
     padding: 24,
     backgroundColor: '#fff',
   },
-  bannerWrapper: {
-    marginBottom: 24,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  banner: {
-    width: '100%',
-    height: 180,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 12,
+  logo: {
+    width: 100,
+    height: 100,
+    resizeMode: 'contain',
+    alignSelf: 'center',
+    marginBottom: 16,
   },
   header: {
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: 'bold',
-    color: '#fff',
+    color: '#333',
     textAlign: 'center',
+    marginBottom: 24,
   },
   input: {
     width: '100%',

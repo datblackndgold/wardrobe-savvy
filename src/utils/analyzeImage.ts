@@ -1,7 +1,7 @@
 // src/utils/analyzeImage.ts
 import * as FileSystem from 'expo-file-system';
 import Constants from 'expo-constants';
-import { askOpenAIVision } from './openaiVisionFallback.js';
+import { askOpenAIVision } from './openaiVisionFallback.ts';
 
 interface VisionResponse {
   responses?: Array<{
@@ -95,7 +95,6 @@ const CSS_COLOR_HEX: Record<string, string> = {
   Turquoise: '#40E0D0', Violet: '#EE82EE', Wheat: '#F5DEB3', White: '#FFFFFF',
   WhiteSmoke: '#F5F5F5', Yellow: '#FFFF00', YellowGreen: '#9ACD32',
 };
-;
 
 function hexToRgb(hex: string): [number, number, number] {
   const parsed = /^#?([a-f\d]{6})$/i.exec(hex);

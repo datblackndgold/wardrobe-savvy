@@ -1,3 +1,8 @@
+# Native folders (Expo Prebuild/Config Plugins)
+/android
+/ios
+
+
 # macOS
 .DS_Store
 

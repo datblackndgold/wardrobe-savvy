@@ -17,6 +17,7 @@ import { createUserWithEmailAndPassword } from 'firebase/auth/cordova';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
+import { images } from '../../assets/images.ts'; // ✅ logo image import
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'Register'>;
 
@@ -46,16 +47,11 @@ export default function RegisterScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.container}>
-        {/* Splash art banner */}
-        <View style={styles.bannerContainer}>
-          <Image source={require('../../assets/splash-art.png')} style={styles.bannerImage} />
-          <View style={styles.overlay}>
-            <Text style={styles.overlayTitle}>Join Wardrobe Savvy</Text>
-            <Text style={styles.overlaySubtitle}>Where AI meets your style ✨</Text>
-          </View>
-        </View>
+        {/* ✅ Logo at top */}
+        <Image source={images.logo} style={styles.logo} />
+        <Text style={styles.header}>Join Wardrobe Savvy</Text>
+        <Text style={styles.subheader}>Where AI meets your style ✨</Text>
 
-        {/* Form */}
         <View style={styles.form}>
           <TextInput
             style={styles.input}
@@ -112,37 +108,31 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     backgroundColor: '#fff',
     paddingBottom: 40,
+    paddingHorizontal: 24,
+    alignItems: 'center',
   },
-  bannerContainer: {
-    width: '100%',
-    height: 180,
-    position: 'relative',
+  logo: {
+    width: 100,
+    height: 100,
+    resizeMode: 'contain',
+    marginTop: 40,
+    marginBottom: 12,
   },
-  bannerImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
-  },
-  overlay: {
-    position: 'absolute',
-    bottom: 14,
-    left: 20,
-  },
-  overlayTitle: {
-    fontSize: 26,
+  header: {
+    fontSize: 24,
     fontWeight: 'bold',
-    color: '#fff',
+    color: '#333',
+    marginBottom: 4,
+    textAlign: 'center',
   },
-  overlaySubtitle: {
+  subheader: {
     fontSize: 14,
-    color: '#fff',
-    marginTop: 4,
+    color: '#666',
+    marginBottom: 24,
+    textAlign: 'center',
   },
   form: {
-    paddingHorizontal: 24,
-    paddingTop: 30,
+    width: '100%',
   },
   input: {
     height: 52,

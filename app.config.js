@@ -1,5 +1,4 @@
-// app.config.js
-import "dotenv/config";
+import 'dotenv/config';
 
 export default {
   expo: {
@@ -10,15 +9,15 @@ export default {
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
     newArchEnabled: true,
-
     runtimeVersion: {
       policy: "appVersion"
     },
 
     extra: {
-      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-      GOOGLE_VISION_API_KEY: process.env.GOOGLE_VISION_API_KEY,
-      ENV: process.env.ENV || "development",
+      // Use ONLY environment variables here!
+      OPENAI_API_KEY: process.env.EXPO_PUBLIC_OPENAI_API_KEY,           // For public API key (if needed in app)
+      GOOGLE_VISION_API_KEY: process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY,
+      ENV: process.env.EXPO_PUBLIC_ENV || "development",
       eas: {
         projectId: "344b8eee-6f5e-428b-b32e-ccf851778539"
       }

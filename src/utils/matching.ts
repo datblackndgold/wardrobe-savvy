@@ -1,7 +1,7 @@
 // src/utils/matching.ts
 
-import computeCosineSimilarity from 'compute-cosine-similarity';
-import { embedText } from './openai.js';
+import { embedText, computeCosineSimilarity } from './openai.ts'; // ✅ correct
+
 
 // ---------- Types ----------
 export type WardrobeItem = {
