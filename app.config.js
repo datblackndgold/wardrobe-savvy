@@ -35,7 +35,8 @@ export default {
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       infoPlist: {
         NSCameraUsageDescription: "This app uses the camera to let you add clothes to your wardrobe.",
-        NSPhotoLibraryUsageDescription: "This app needs access to your photo library to upload outfit photos."
+        NSPhotoLibraryUsageDescription: "This app needs access to your photo library to upload outfit photos.",
+        ITSAppUsesNonExemptEncryption: false   
       }
     },
 
