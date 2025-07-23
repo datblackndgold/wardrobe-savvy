@@ -47,7 +47,6 @@ export default function HomeScreen() {
     <SafeAreaView style={{ flex: 1 }}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.container}>
-        {/* ✅ Logo removed */}
         <Image source={images.splashArt} style={styles.banner} />
 
         <Text style={styles.title}>Welcome to Wardrobe Savvy</Text>

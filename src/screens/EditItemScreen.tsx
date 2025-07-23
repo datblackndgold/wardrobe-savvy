@@ -1,3 +1,5 @@
+// ✅ Fully updated and polished EditItemScreen.tsx
+
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -8,6 +10,7 @@ import {
   Alert,
   Image,
   ScrollView,
+  TouchableOpacity,
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import { useRoute, useNavigation } from '@react-navigation/native';
@@ -15,41 +18,31 @@ import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { deleteObject, ref as storageRef } from 'firebase/storage';
 import { auth, db, storage } from '../firebase.ts';
 
-// Cleaned, alphabetized color list (can be shared with AddItemScreen)
-const colors = [
+const colors: string[] = [
   'Beige', 'Black', 'Blue', 'Brown', 'Burgundy', 'Charcoal', 'Coral', 'Gold',
   'Gray', 'Green', 'Ivory', 'Khaki', 'Maroon', 'Navy', 'Olive', 'Orange',
   'Peach', 'Pink', 'Purple', 'Red', 'Silver', 'Tan', 'Teal', 'Turquoise',
   'White', 'Yellow',
 ];
 
-// Alphabetized category list (shared with AddItemScreen ideally)
-const categories = [
-  'ankle boots', 'apron', 'armband', 'athletic shoes', 'athletic socks',
-  'baby bodysuit', 'backpack', 'bag', 'ballet flats', 'baseball cap',
-  'basketball shoes', 'beanie', 'belt', 'beret', 'bikini', 'blazer', 'blouse',
-  'board shorts', 'boat shoes', 'boots', 'bow tie', 'boxers', 'bracelet',
-  'briefs', 'bucket hat', 'cap', 'cape', 'cargo shorts', 'cardigan',
-  'chelsea boots', 'chukka boots', 'clutch', 'cleats', 'combat boots',
-  'compression socks', 'compression tights', 'costume', 'crew socks',
-  'crop top', 'culottes', 'cycling shorts', 'dashiki', 'denim jacket',
-  'derby shoes', 'dress', 'dress shirt', 'dress shoe', 'duck boots',
-  'earmuffs', 'espadrilles', 'fanny pack', 'flats', 'flip flops', 'gloves',
-  'gown', 'handbag', 'hat', 'headband', 'heels', 'high heels', 'hiking boots',
-  'hosiery', 'hoodie', 'jacket', 'jeans', 'jersey', 'joggers', 'jumper',
-  'jumpsuit', 'kaftan', 'kimono', 'knee high socks', 'kurta', 'lab coat',
-  'leather jacket', 'leotard', 'leggings', 'loafers', 'long sleeve', 'mask',
-  'maxi skirt', 'mini skirt', 'mittens', 'monk strap', 'moccasins',
-  'nightgown', 'onesie', 'overcoat', 'oxfords', 'pajamas', 'pants', 'parka',
-  'peacoat', 'platforms', 'polo shirt', 'poncho', 'pullover', 'rain boots',
-  'raincoat', 'rash guard', 'robe', 'romper', 'rompers', 'running shoes',
-  'sandals', 'sarong', 'scarf', 'scrubs', 'shawl', 'shirt', 'shorts', 'shoes',
-  'singlet', 'skate shoes', 'skirt', 'slides', 'slacks', 'slippers',
-  'snow boots', 'socks', 'sports bra', 'stockings', 'suit', 'sun hat',
-  'suspenders', 'sweater', 'sweatpants', 'sweatshirt', 'swimsuit', 't-shirt',
-  'tank top', 'tan', 'tennis shoes', 'thobe', 'thigh high socks', 'tie',
-  'tights', 'trench coat', 'trousers', 'tube top', 'tutu', 'umbrella',
-  'undershirt', 'uniform', 'vest', 'visor', 'wallet', 'watch', 'wedges',
+const categories: string[] = [
+  'ankle boots', 'apron', 'armband', 'athletic shoes', 'athletic socks', 'baby bodysuit', 'backpack', 'bag',
+  'ballet flats', 'baseball cap', 'basketball shoes', 'beanie', 'belt', 'beret', 'bikini', 'blazer', 'blouse',
+  'board shorts', 'boat shoes', 'boots', 'bow tie', 'boxers', 'bracelet', 'briefs', 'bucket hat', 'cap', 'cape',
+  'cargo shorts', 'cardigan', 'chelsea boots', 'chukka boots', 'clutch', 'cleats', 'combat boots',
+  'compression socks', 'compression tights', 'costume', 'crew socks', 'crop top', 'culottes', 'cycling shorts',
+  'dashiki', 'denim jacket', 'derby shoes', 'dress', 'dress shirt', 'dress shoe', 'duck boots', 'earmuffs',
+  'espadrilles', 'fanny pack', 'flats', 'flip flops', 'gloves', 'gown', 'handbag', 'hat', 'headband', 'heels',
+  'high heels', 'hiking boots', 'hosiery', 'hoodie', 'jacket', 'jeans', 'jersey', 'joggers', 'jumper',
+  'jumpsuit', 'kaftan', 'kimono', 'knee high socks', 'kurta', 'lab coat', 'leather jacket', 'leotard',
+  'leggings', 'loafers', 'long sleeve', 'mask', 'maxi skirt', 'mini skirt', 'mittens', 'monk strap',
+  'moccasins', 'nightgown', 'onesie', 'overcoat', 'oxfords', 'pajamas', 'pants', 'parka', 'peacoat',
+  'platforms', 'polo shirt', 'poncho', 'pullover', 'rain boots', 'raincoat', 'rash guard', 'robe', 'romper',
+  'rompers', 'running shoes', 'sandals', 'sarong', 'scarf', 'scrubs', 'shawl', 'shirt', 'shorts', 'shoes',
+  'singlet', 'skate shoes', 'skirt', 'slides', 'slacks', 'slippers', 'snow boots', 'socks', 'sports bra',
+  'stockings', 'suit', 'sun hat', 'suspenders', 'sweater', 'sweatpants', 'sweatshirt', 'swimsuit', 't-shirt',
+  'tank top', 'tan', 'tennis shoes', 'thobe', 'thigh high socks', 'tie', 'tights', 'trench coat', 'trousers',
+  'tube top', 'tutu', 'umbrella', 'undershirt', 'uniform', 'vest', 'visor', 'wallet', 'watch', 'wedges',
   'wellington boots', 'windbreaker', 'work boots', 'wristband'
 ];
 
@@ -65,10 +58,10 @@ export default function EditItemScreen() {
   const navigation = useNavigation<any>();
   const { item } = route.params as { item: WardrobeItem };
 
-  const [category, setCategory] = useState(item.category);
-  const [color, setColor] = useState(item.color);
-  const [imageUrl, setImageUrl] = useState(item.imageUrl);
-  const [loading, setLoading] = useState(false);
+  const [category, setCategory] = useState<string>(item.category);
+  const [color, setColor] = useState<string>(item.color);
+  const [imageUrl, setImageUrl] = useState<string>(item.imageUrl);
+  const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
     const fetchItem = async () => {
@@ -80,12 +73,11 @@ export default function EditItemScreen() {
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data() as WardrobeItem;
-          setCategory(data.category || '');
-          setColor(data.color || '');
-          setImageUrl(data.imageUrl || '');
+          setCategory(data.category);
+          setColor(data.color);
+          setImageUrl(data.imageUrl);
         }
       } catch (e) {
-        console.error('Error loading item:', e);
         Alert.alert('Error loading item', e instanceof Error ? e.message : String(e));
       } finally {
         setLoading(false);
@@ -107,7 +99,6 @@ export default function EditItemScreen() {
       Alert.alert('Saved', 'Wardrobe item updated successfully.');
       navigation.goBack();
     } catch (e) {
-      console.error('Error updating item:', e);
       Alert.alert('Update Failed', e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
@@ -121,9 +112,7 @@ export default function EditItemScreen() {
       if (!uid) throw new Error('User not logged in');
       await deleteDoc(doc(db, 'users', uid, 'wardrobeItems', item.id));
       if (imageUrl) {
-        const decodePath = decodeURIComponent(
-          imageUrl.split('/o/')[1]?.split('?')[0] || ''
-        );
+        const decodePath = decodeURIComponent(imageUrl.split('/o/')[1]?.split('?')[0] || '');
         if (decodePath) {
           const imageRef = storageRef(storage, decodePath);
           await deleteObject(imageRef);
@@ -132,7 +121,6 @@ export default function EditItemScreen() {
       Alert.alert('Deleted', 'Item and its image have been removed.');
       navigation.goBack();
     } catch (e) {
-      console.error('Error deleting item:', e);
       Alert.alert('Deletion Failed', e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
@@ -149,21 +137,17 @@ export default function EditItemScreen() {
 
       <Text style={styles.label}>Category</Text>
       <View style={styles.pickerWrapper}>
-        <Picker selectedValue={category} onValueChange={setCategory}>
+        <Picker selectedValue={category} onValueChange={setCategory} enabled={!loading}>
           <Picker.Item label="Select Category" value="" />
           {categories.map((cat) => (
-            <Picker.Item
-              key={cat}
-              label={cat.charAt(0).toUpperCase() + cat.slice(1)}
-              value={cat}
-            />
+            <Picker.Item key={cat} label={cat} value={cat} />
           ))}
         </Picker>
       </View>
 
       <Text style={styles.label}>Color</Text>
       <View style={styles.pickerWrapper}>
-        <Picker selectedValue={color} onValueChange={setColor}>
+        <Picker selectedValue={color} onValueChange={setColor} enabled={!loading}>
           <Picker.Item label="Select Color" value="" />
           {colors.map((col) => (
             <Picker.Item key={col} label={col} value={col} />
@@ -172,15 +156,16 @@ export default function EditItemScreen() {
       </View>
 
       {loading ? (
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color="#3887fd" style={{ marginTop: 20 }} />
       ) : (
         <>
-          <Button title="Save Changes" onPress={handleSave} />
-          <View style={{ height: 12 }} />
-          <Button
-            title="Delete Item"
-            color="#d32f2f"
-            onPress={() => {
+          <TouchableOpacity style={styles.button} onPress={handleSave}>
+            <Text style={styles.buttonText}>Save Changes</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.button, styles.deleteButton]}
+            onPress={() =>
               Alert.alert(
                 'Confirm Deletion',
                 'Are you sure you want to permanently delete this item?',
@@ -188,9 +173,11 @@ export default function EditItemScreen() {
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Delete', style: 'destructive', onPress: handleDelete },
                 ]
-              );
-            }}
-          />
+              )
+            }
+          >
+            <Text style={styles.buttonText}>Delete Item</Text>
+          </TouchableOpacity>
         </>
       )}
     </ScrollView>
@@ -212,8 +199,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ccc',
     borderRadius: 6,
-    marginBottom: 12,
+    marginBottom: 16,
     overflow: 'hidden',
-    backgroundColor: '#f8f8f8',
+    backgroundColor: '#f9f9f9',
+  },
+  button: {
+    backgroundColor: '#3887fd',
+    paddingVertical: 14,
+    borderRadius: 8,
+    marginVertical: 8,
+    alignItems: 'center',
+  },
+  deleteButton: {
+    backgroundColor: '#d32f2f',
+  },
+  buttonText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 16,
   },
 });

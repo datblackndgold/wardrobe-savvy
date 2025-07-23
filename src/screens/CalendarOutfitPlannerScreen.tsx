@@ -1,3 +1,5 @@
+// ✅ Fully updated CalendarOutfitPlannerScreen.tsx with clean UI and type-safe logic
+
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -91,7 +93,6 @@ export default function CalendarOutfitPlannerScreen() {
 
   const planned = selectedDate ? plannedOutfits[selectedDate]?.items : null;
 
-  // Type is safe: Record<string, any>
   const markedDates: Record<string, any> = {};
   Object.keys(plannedOutfits).forEach(date => {
     markedDates[date] = { marked: true, dotColor: '#3887fd' };

@@ -17,7 +17,7 @@ import { createUserWithEmailAndPassword } from 'firebase/auth/cordova';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
-import { images } from '../../assets/images.ts'; // ✅ logo image import
+import { images } from '../../assets/images.ts';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'Register'>;
 
@@ -47,7 +47,6 @@ export default function RegisterScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.container}>
-        {/* ✅ Logo at top */}
         <Image source={images.logo} style={styles.logo} />
         <Text style={styles.header}>Join Wardrobe Savvy</Text>
         <Text style={styles.subheader}>Where AI meets your style ✨</Text>

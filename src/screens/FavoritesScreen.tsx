@@ -1,3 +1,5 @@
+// ✅ Fully updated and polished FavoritesScreen.tsx
+
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -21,7 +23,6 @@ import {
 } from 'firebase/firestore';
 import { formatDistanceToNow } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
-// ✅ Toast import fix for Expo/TypeScript modules
 // @ts-ignore
 const Toast = require('react-native-toast-message').default;
 
@@ -50,7 +51,6 @@ export default function FavoritesScreen() {
   useEffect(() => {
     if (!uid) return;
     loadFavorites();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
 
   const loadFavorites = async () => {
@@ -61,9 +61,7 @@ export default function FavoritesScreen() {
         ...(docSnap.data() as WardrobeItem),
         _docId: docSnap.id,
       }));
-      wardrobeItems.sort((a, b) =>
-        (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
-      );
+      wardrobeItems.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setWardrobeFavorites(wardrobeItems);
 
       const outfitsRef = collection(doc(db, 'users', uid!), 'favoritesOutfits');
@@ -72,9 +70,7 @@ export default function FavoritesScreen() {
         ...(docSnap.data() as Outfit),
         _docId: docSnap.id,
       }));
-      outfits.sort((a, b) =>
-        (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
-      );
+      outfits.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setOutfitFavorites(outfits);
     } catch (err) {
       console.error('Failed to load favorites:', err);
@@ -133,7 +129,7 @@ export default function FavoritesScreen() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
   }
@@ -148,7 +144,6 @@ export default function FavoritesScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* Wardrobe Favorites */}
       {wardrobeFavorites.length > 0 && (
         <View style={styles.section}>
           <Text style={styles.heading}>Favorite Items</Text>
@@ -181,7 +176,6 @@ export default function FavoritesScreen() {
         </View>
       )}
 
-      {/* Saved Outfits */}
       {outfitFavorites.length > 0 && (
         <View style={styles.section}>
           <Text style={styles.heading}>Saved Outfits</Text>

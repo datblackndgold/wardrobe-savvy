@@ -122,7 +122,7 @@ export default function WardrobeScreen() {
             <ActivityIndicator style={styles.imageLoader} size="small" color="#555" />
           )}
         </View>
-        <Text style={styles.cardLabel}>
+        <Text style={styles.cardLabel} numberOfLines={1}>
           {selected ? '✅ ' : ''}
           {item.category.charAt(0).toUpperCase() + item.category.slice(1)}
         </Text>

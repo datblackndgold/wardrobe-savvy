@@ -23,8 +23,7 @@ import {
 import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching.ts';
 import { generateOutfitExplanation, OutfitItem } from '../utils/explanation.ts';
 import { fetchWeather } from '../utils/weather.ts';
-// @ts-ignore
-const Toast = require('react-native-toast-message').default; // ✅ Universal Toast fix
+const Toast = require('react-native-toast-message').default;
 
 export default function OutfitSuggestionsScreen() {
   const userId = auth.currentUser?.uid;
@@ -208,6 +207,7 @@ export default function OutfitSuggestionsScreen() {
           setSuggestions([]);
         }}
         disabled={loading}
+        color="#3887fd"
       />
 
       {loading ? (
@@ -254,7 +254,7 @@ export default function OutfitSuggestionsScreen() {
                     <Ionicons name="thumbs-down" size={20} color="#E53935" />
                     <Text style={styles.feedbackText}>Dislike</Text>
                   </TouchableOpacity>
-                  <Button title="Save" onPress={() => saveOutfit(outfit)} />
+                  <Button title="Save" onPress={() => saveOutfit(outfit)} color="#3887fd" />
                 </View>
               </View>
             );

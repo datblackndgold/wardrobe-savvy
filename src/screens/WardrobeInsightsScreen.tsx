@@ -1,5 +1,3 @@
-// src/screens/WardrobeInsightsScreen.tsx
-
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -83,8 +81,8 @@ export default function WardrobeInsightsScreen() {
       ? log.timestamp.toDate()
       : new Date(log.timestamp as Date);
 
-    const dayKey = dt.toISOString().slice(0, 10);
-    counts[dayKey] = (counts[dayKey] || 0) + 1;
+    const key = dt.toISOString().slice(0, 10);
+    counts[key] = (counts[key] || 0) + 1;
 
     if (!lastUsed[log.itemId] || dt > lastUsed[log.itemId]) {
       lastUsed[log.itemId] = dt;
@@ -122,7 +120,7 @@ export default function WardrobeInsightsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Text style={styles.sectionTitle}>Usage Heatmap (Last 12 Months)</Text>
+      <Text style={styles.sectionTitle}>🗓️ Usage Heatmap (Last 12 Months)</Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={styles.calendar}>
@@ -150,7 +148,7 @@ export default function WardrobeInsightsScreen() {
         ))}
       </View>
 
-      <Text style={styles.sectionTitle}>Items Not Worn in Last 30 Days</Text>
+      <Text style={styles.sectionTitle}>🚨 Items Not Worn in Last 30 Days</Text>
       {underUsed.length === 0 ? (
         <Text style={styles.alertText}>✅ All items have been used recently!</Text>
       ) : (
@@ -166,9 +164,7 @@ export default function WardrobeInsightsScreen() {
       )}
 
       {logs.length === 0 && (
-        <Text style={[styles.alertText, { marginTop: 16 }]}>
-          No outfit usage logs yet — start by saving outfits to track your style!
-        </Text>
+        <Text style={[styles.alertText, { marginTop: 16 }]}>No usage logs yet — start saving outfits to track wear patterns!</Text>
       )}
     </ScrollView>
   );
@@ -187,6 +183,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 16,
     marginBottom: 10,
+    color: '#222',
   },
   calendar: { flexDirection: 'row', paddingVertical: 4 },
   weekColumn: { flexDirection: 'column' },
@@ -214,7 +211,7 @@ const styles = StyleSheet.create({
     marginRight: 4,
     borderRadius: 2,
   },
-  legendLabel: { fontSize: 12 },
+  legendLabel: { fontSize: 12, color: '#333' },
   alertText: {
     fontSize: 14,
     fontStyle: 'italic',

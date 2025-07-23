@@ -6,6 +6,7 @@ import {
   FlatList,
   ActivityIndicator,
   StyleSheet,
+  ScrollView,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { auth, db } from '../firebase.ts';
@@ -24,7 +25,6 @@ export default function OfflineOutfitPlannerScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [isConnected, setIsConnected] = useState<boolean>(true);
 
-  // Watch network status
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener(state => {
       setIsConnected(!!state.isConnected);
@@ -32,20 +32,16 @@ export default function OfflineOutfitPlannerScreen() {
     return () => unsubscribe();
   }, []);
 
-  // Load data: online → Firestore & cache; offline → from cache
   useEffect(() => {
     async function loadData() {
       setLoading(true);
       let items: WardrobeItem[] = [];
 
       if (isConnected && uid) {
-        // fetch fresh
         const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
-        items = snap.docs.map((d: any) => d.data() as WardrobeItem);
-        // update local cache
+        items = snap.docs.map(d => d.data() as WardrobeItem);
         await saveWardrobeCache(items);
       } else {
-        // offline fallback
         items = await loadWardrobeCache();
       }
 
@@ -55,7 +51,6 @@ export default function OfflineOutfitPlannerScreen() {
     loadData();
   }, [isConnected, uid]);
 
-  // Compute suggestions once wardrobe is loaded
   useEffect(() => {
     async function compute() {
       if (wardrobe.length === 0) {
@@ -63,7 +58,6 @@ export default function OfflineOutfitPlannerScreen() {
         return;
       }
       setLoading(true);
-      // for demo, use defaults; in a real app you'd pull these from profile or UI
       const skinTone = 'Medium';
       const bodyType = 'Mesomorph (Muscular)';
       const results = await suggestOutfits(wardrobe, skinTone, bodyType);
@@ -74,17 +68,22 @@ export default function OfflineOutfitPlannerScreen() {
   }, [wardrobe]);
 
   if (loading) {
-    return <ActivityIndicator style={styles.loader} size="large" />;
+    return (
+      <View style={styles.loader}>
+        <ActivityIndicator size="large" color="#3887fd" />
+        <Text style={styles.loadingText}>Loading wardrobe and generating outfits...</Text>
+      </View>
+    );
   }
 
   return (
-    <View style={styles.container}>
+    <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.status}>
-        {isConnected ? '🟢 Online mode' : '🔴 Offline mode'}
+        {isConnected ? '🟢 You are online' : '🔴 Offline mode: using cached data'}
       </Text>
 
       {suggestions.length === 0 ? (
-        <Text style={styles.note}>No items to suggest from.</Text>
+        <Text style={styles.note}>No wardrobe items available for suggestions.</Text>
       ) : (
         <FlatList
           data={suggestions}
@@ -93,31 +92,80 @@ export default function OfflineOutfitPlannerScreen() {
             <View style={styles.outfitCard}>
               <Text style={styles.outfitHeader}>Outfit {index + 1}</Text>
               {outfit.map(i => (
-                <Text key={i.id}>
+                <Text key={i.id} style={styles.outfitItem}>
                   • {i.category} — {i.color} ({(i.score * 100).toFixed(0)}%)
                 </Text>
               ))}
             </View>
           )}
+          scrollEnabled={false}
         />
       )}
 
-      <Button title="Refresh Data" onPress={() => {/* triggers useEffect via isConnected or uid */}} />
-    </View>
+      <View style={styles.refreshContainer}>
+        <Button title="Refresh Data" onPress={() => {}} color="#3887fd" />
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16 },
-  loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  status: { textAlign: 'center', marginBottom: 12, fontWeight: '600' },
-  note: { textAlign: 'center', fontStyle: 'italic' },
-  outfitCard: {
-    padding: 12,
-    marginBottom: 12,
-    backgroundColor: '#fafafa',
-    borderRadius: 6,
-    elevation: 1,
+  container: {
+    padding: 16,
+    backgroundColor: '#fff',
+    flexGrow: 1,
   },
-  outfitHeader: { fontWeight: '600', marginBottom: 6 },
+  loader: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: '#555',
+    textAlign: 'center',
+  },
+  status: {
+    textAlign: 'center',
+    marginBottom: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+  note: {
+    textAlign: 'center',
+    fontStyle: 'italic',
+    color: '#888',
+    marginBottom: 24,
+  },
+  outfitCard: {
+    padding: 14,
+    marginBottom: 14,
+    backgroundColor: '#f0f4fc',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#d0dff7',
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  outfitHeader: {
+    fontWeight: 'bold',
+    fontSize: 16,
+    marginBottom: 8,
+    color: '#333',
+  },
+  outfitItem: {
+    fontSize: 14,
+    color: '#444',
+    marginBottom: 4,
+  },
+  refreshContainer: {
+    marginTop: 20,
+    alignItems: 'center',
+  },
 });
+

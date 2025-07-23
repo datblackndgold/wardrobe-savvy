@@ -1,14 +1,16 @@
+// ✅ Fully updated and type-safe AddItemScreen.tsx with camera capture and UI polish
+
 import React, { useState } from 'react';
 import {
   View,
   Text,
-  Button,
   Image,
   ActivityIndicator,
   StyleSheet,
   Alert,
   ScrollView,
   TouchableOpacity,
+  Animated,
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -20,84 +22,73 @@ import { analyzeImage } from '../utils/analyzeImage.ts';
 import { categoryMap } from '../utils/categoryMap.ts';
 import { colors, colorSwatchHex, colorMap } from '../utils/colorMap.ts';
 
-// ✅ Fix for categories reference issue
-export const categories = Object.values(categoryMap);
+const categories: string[] = Object.values(categoryMap);
 
-function fuzzyMap(val: string, map: Record<string, string>) {
+function fuzzyMap(val: string, map: Record<string, string>): string {
   if (!val) return '';
-  let key = val.replace(/[\s\-]/g, '').toLowerCase();
+  const key = val.replace(/[\s\-]/g, '').toLowerCase();
   if (map[key]) return map[key];
-  for (const k in map) {
-    if (key.includes(k)) return map[k];
-  }
-  for (const v of Object.values(map)) {
-    if (v.toLowerCase() === key) return v;
-  }
+  for (const k in map) if (key.includes(k)) return map[k];
+  for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v;
   return '';
 }
 
-function suggestLikely(val: string, pool: string[]) {
-  if (!val) return [];
+function getEditDistance(a: string, b: string): number {
+  if (!a || !b) return 99;
+  const matrix = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) matrix[i][0] = i;
+  for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      matrix[i][j] = a[i - 1] === b[j - 1]
+        ? matrix[i - 1][j - 1]
+        : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
+    }
+  }
+  return matrix[a.length][b.length];
+}
+
+function suggestLikely(val: string, pool: string[]): string[] {
   const valL = val.toLowerCase();
   return pool.filter(
-    (c) =>
+    (c: string) =>
       c.toLowerCase().includes(valL) ||
       valL.includes(c.toLowerCase()) ||
       getEditDistance(valL, c.toLowerCase()) <= 2
   );
 }
 
-function getEditDistance(a: string, b: string) {
-  if (!a || !b) return 99;
-  const matrix = Array(a.length + 1)
-    .fill(0)
-    .map(() => Array(b.length + 1).fill(0));
-  for (let i = 0; i <= a.length; i++) matrix[i][0] = i;
-  for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++)
-      matrix[i][j] =
-        a[i - 1] === b[j - 1]
-          ? matrix[i - 1][j - 1]
-          : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
-  return matrix[a.length][b.length];
+function ambiguousCategory(raw: string, mapped: string, conf: number | null): boolean {
+  return !mapped || (conf !== null && conf < 0.7) || ['balance', 'sleeve', 'clothing', 'textile'].includes(raw?.toLowerCase?.());
 }
 
-function ambiguousCategory(aiRawCategory: string, mapped: string, confidence: number | null) {
-  if (
-    !mapped ||
-    mapped === '' ||
-    (confidence !== null && confidence < 0.7) ||
-    ['balance', 'sleeve', 'clothing', 'textile'].includes(aiRawCategory?.toLowerCase?.())
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function ambiguousColor(aiRawColor: string, mapped: string, confidence: number | null) {
-  if (
-    !mapped ||
-    mapped === '' ||
-    (confidence !== null && confidence < 0.7) ||
-    ['textile', 'linen', 'material'].includes(aiRawColor?.toLowerCase?.())
-  ) {
-    return true;
-  }
-  return false;
+function ambiguousColor(raw: string, mapped: string, conf: number | null): boolean {
+  return !mapped || (conf !== null && conf < 0.7) || ['textile', 'linen', 'material'].includes(raw?.toLowerCase?.());
 }
 
 export default function AddItemScreen() {
   const [image, setImage] = useState<string | null>(null);
-  const [category, setCategory] = useState('');
-  const [color, setColor] = useState('');
+  const [category, setCategory] = useState<string>('');
+  const [color, setColor] = useState<string>('');
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [aiRawColor, setAiRawColor] = useState('');
-  const [aiRawCategory, setAiRawCategory] = useState('');
-  const [analyzing, setAnalyzing] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [addSuccess, setAddSuccess] = useState(false);
-  const [savePressed, setSavePressed] = useState(false);
+  const [aiRawColor, setAiRawColor] = useState<string>('');
+  const [aiRawCategory, setAiRawCategory] = useState<string>('');
+  const [analyzing, setAnalyzing] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
+  const [addSuccess, setAddSuccess] = useState<boolean>(false);
+
+  const fadeAnim = useState(new Animated.Value(0))[0];
+
+  const resetForm = () => {
+    setImage(null);
+    setCategory('');
+    setColor('');
+    setAiRawColor('');
+    setAiRawCategory('');
+    setConfidence(null);
+    setAddSuccess(false);
+    fadeAnim.setValue(0);
+  };
 
   const runAnalysis = async (uri: string) => {
     setAnalyzing(true);
@@ -107,7 +98,7 @@ export default function AddItemScreen() {
       setAiRawColor(ai.color || '');
       setCategory(fuzzyMap(ai.category, categoryMap));
       setColor(fuzzyMap(ai.color, colorMap));
-      if (ai.confidence !== undefined) setConfidence(ai.confidence);
+      setConfidence(ai.confidence ?? null);
     } catch (e: any) {
       Alert.alert('Image analysis failed', e.message || String(e));
     }
@@ -115,290 +106,203 @@ export default function AddItemScreen() {
   };
 
   const pickImage = async () => {
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Permission required', 'Please allow access to your photos.');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        quality: 0.8,
-      });
-      if (!result.canceled) {
-        setImage(result.assets[0].uri);
-        setCategory('');
-        setColor('');
-        setConfidence(null);
-        setAiRawColor('');
-        setAiRawCategory('');
-        await runAnalysis(result.assets[0].uri);
-      }
-    } catch (e: any) {
-      Alert.alert('Image picker error', e.message || String(e));
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission required', 'Please allow access to your photos.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      quality: 0.8,
+    });
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      resetForm();
+      setImage(uri);
+      await runAnalysis(uri);
     }
   };
 
   const takePhoto = async () => {
-    try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Permission required', 'Please allow access to your camera.');
-        return;
-      }
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        quality: 0.8,
-      });
-      if (!result.canceled) {
-        setImage(result.assets[0].uri);
-        setCategory('');
-        setColor('');
-        setConfidence(null);
-        setAiRawColor('');
-        setAiRawCategory('');
-        await runAnalysis(result.assets[0].uri);
-      }
-    } catch (e: any) {
-      Alert.alert('Camera error', e.message || String(e));
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission required', 'Please allow camera access.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      allowsEditing: true,
+      quality: 0.8,
+    });
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      resetForm();
+      setImage(uri);
+      await runAnalysis(uri);
     }
   };
 
   const handleSave = async () => {
     if (!image || !category || !color) {
-      Alert.alert('Missing Data', 'Please pick an image, category, and color!');
+      Alert.alert('Missing Info', 'Please complete all required fields.');
       return;
     }
-    if (savePressed) return;
-    setSavePressed(true);
     setUploading(true);
     try {
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('No user');
+      if (!uid) throw new Error('User not authenticated.');
       const net = await NetInfo.fetch();
-      if (!net.isConnected) throw new Error('No network connection!');
-      let response = await fetch(image);
-      let blob = await response.blob();
-      const storageRef = ref(storage, `wardrobeItems/${uid}/${Date.now()}`);
-      await uploadBytes(storageRef, blob);
-      const imageUrl = await getDownloadURL(storageRef);
+      if (!net.isConnected) throw new Error('No network connection.');
+      const blob = await (await fetch(image)).blob();
+      const refPath = ref(storage, `wardrobeItems/${uid}/${Date.now()}`);
+      await uploadBytes(refPath, blob);
+      const imageUrl = await getDownloadURL(refPath);
 
       const docRef = await addDoc(collection(db, 'users', uid, 'wardrobeItems'), {
         category,
         color,
         imageUrl,
-        confidence: confidence ?? undefined,
+        confidence,
         aiRawColor,
         aiRawCategory,
         createdAt: new Date(),
       });
-
       await setDoc(docRef, { id: docRef.id }, { merge: true });
-
       setAddSuccess(true);
-      setImage(null);
-      setCategory('');
-      setColor('');
-      setAiRawColor('');
-      setAiRawCategory('');
-      setConfidence(null);
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+      }).start();
     } catch (e: any) {
-      Alert.alert('Error', e.message || 'Failed to add item');
-    } finally {
-      setUploading(false);
-      setSavePressed(false);
+      Alert.alert('Error', e.message);
     }
-  };
-
-  const handleAddAnother = () => {
-    setAddSuccess(false);
-    setImage(null);
-    setCategory('');
-    setColor('');
-    setAiRawColor('');
-    setAiRawCategory('');
-    setConfidence(null);
+    setUploading(false);
   };
 
   const suggestedCat = ambiguousCategory(aiRawCategory, category, confidence)
     ? suggestLikely(aiRawCategory, categories)
     : [];
-
   const suggestedCol = ambiguousColor(aiRawColor, color, confidence)
     ? suggestLikely(aiRawColor, colors)
     : [];
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Add a New Wardrobe Item</Text>
-      <Button title="Pick Image From Gallery" onPress={pickImage} />
-      <View style={{ height: 12 }} />
-      <Button title="Take Photo" onPress={takePhoto} />
-      {image && <Image source={{ uri: image }} style={styles.imgPreview} />}
-      {analyzing && (
-        <View style={{ alignItems: 'center', marginVertical: 10 }}>
-          <ActivityIndicator />
-          <Text style={{ color: '#3887fd' }}>Analyzing image...</Text>
+      <Text style={styles.title}>Add New Wardrobe Item</Text>
+
+      <View style={styles.buttonGroup}>
+        <TouchableOpacity style={styles.button} onPress={pickImage}>
+          <Text style={styles.buttonText}>Pick from Gallery</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.button} onPress={takePhoto}>
+          <Text style={styles.buttonText}>Take a Photo</Text>
+        </TouchableOpacity>
+      </View>
+
+      {image && (
+        <View style={styles.card}>
+          <Image source={{ uri: image }} style={styles.image} />
+          {confidence !== null && (
+            <Text style={styles.meta}>AI Confidence: {(confidence * 100).toFixed(1)}%</Text>
+          )}
         </View>
       )}
-      {confidence !== null && (
-        <Text style={{ color: '#888', marginBottom: 4 }}>
-          AI confidence: {(confidence * 100).toFixed(1)}%
-        </Text>
-      )}
+
       {aiRawColor !== '' && (
-        <Text style={styles.aiColorNote}>
-          <Text style={{ fontWeight: 'bold' }}>AI detected color: </Text>
-          <Text style={{ color: '#3887fd' }}>{aiRawColor}</Text>
-          {color && color !== aiRawColor && (
-            <Text style={{ color: '#888' }}> (mapped: {color})</Text>
-          )}
-        </Text>
+        <Text style={styles.meta}>AI Detected Color: <Text style={styles.metaValue}>{aiRawColor}</Text></Text>
       )}
       {suggestedCol.length > 0 && (
-        <View style={styles.quickFixContainer}>
-          <Text style={{ color: '#b22', fontWeight: 'bold', marginBottom: 4 }}>
-            Uncertain color. Quick-pick:
-          </Text>
-          {suggestedCol.map((col: string) => (
+        <View style={styles.suggestionRow}>
+          {suggestedCol.map((col) => (
             <TouchableOpacity
               key={col}
-              style={[
-                styles.quickFixBtn,
-                { backgroundColor: colorSwatchHex[col] || '#ddd' },
-              ]}
-              onPress={() => setColor(col)}
-            >
-              <Text style={{ color: col === 'White' ? '#333' : '#fff', fontWeight: 'bold' }}>
-                {col}
-              </Text>
+              style={[styles.tag, { backgroundColor: colorSwatchHex[col] || '#ccc' }]}
+              onPress={() => setColor(col)}>
+              <Text style={styles.tagText}>{col}</Text>
             </TouchableOpacity>
           ))}
         </View>
       )}
+
       {aiRawCategory !== '' && (
-        <Text style={styles.aiColorNote}>
-          <Text style={{ fontWeight: 'bold' }}>AI detected category: </Text>
-          <Text style={{ color: '#3887fd' }}>{aiRawCategory}</Text>
-          {category && category !== aiRawCategory && (
-            <Text style={{ color: '#888' }}> (mapped: {category})</Text>
-          )}
-        </Text>
+        <Text style={styles.meta}>AI Detected Category: <Text style={styles.metaValue}>{aiRawCategory}</Text></Text>
       )}
       {suggestedCat.length > 0 && (
-        <View style={styles.quickFixContainer}>
-          <Text style={{ color: '#b22', fontWeight: 'bold', marginBottom: 4 }}>
-            Uncertain category. Quick-pick:
-          </Text>
-          {suggestedCat.map((cat: string) => (
+        <View style={styles.suggestionRow}>
+          {suggestedCat.map((cat) => (
             <TouchableOpacity
               key={cat}
-              style={[
-                styles.quickFixBtn,
-                { backgroundColor: '#f0f0f0', borderWidth: 1, borderColor: '#3887fd' },
-              ]}
-              onPress={() => setCategory(cat)}
-            >
-              <Text style={{ color: '#3887fd', fontWeight: 'bold' }}>
-                {cat.charAt(0).toUpperCase() + cat.slice(1)}
-              </Text>
+              style={styles.tag}
+              onPress={() => setCategory(cat)}>
+              <Text style={styles.tagText}>{cat}</Text>
             </TouchableOpacity>
           ))}
         </View>
       )}
-      <Text style={styles.label}>Category:</Text>
-      <Picker
-        selectedValue={category}
-        onValueChange={setCategory}
-        style={styles.picker}
-        enabled={!analyzing && !!image}
-      >
-        <Picker.Item label="Select Category" value="" />
-        {categories.map((cat: string) => (
-          <Picker.Item key={cat} label={cat.charAt(0).toUpperCase() + cat.slice(1)} value={cat} />
-        ))}
-      </Picker>
-      <Text style={styles.label}>Color:</Text>
+
+      <Text style={styles.label}>Category</Text>
+      <View style={styles.pickerWrapper}>
+        <Picker selectedValue={category} onValueChange={setCategory} enabled={!!image}>
+          <Picker.Item label="Select Category" value="" />
+          {categories.map((cat) => (
+            <Picker.Item key={cat} label={cat} value={cat} />
+          ))}
+        </Picker>
+      </View>
+
+      <Text style={styles.label}>Color</Text>
       <View style={styles.swatchRow}>
-        {colors.map((col: string) => (
+        {colors.map((col) => (
           <TouchableOpacity
             key={col}
             style={[
               styles.swatch,
               { backgroundColor: colorSwatchHex[col] },
-              color === col && styles.selectedSwatch,
+              color === col && styles.selectedSwatch
             ]}
-            onPress={() => setColor(col)}
-            disabled={analyzing || !image}
-          >
-            {color === col && <Text style={styles.swatchCheck}>✓</Text>}
+            onPress={() => setColor(col)}>
+            {color === col && <Text style={styles.check}>✓</Text>}
           </TouchableOpacity>
         ))}
       </View>
-      <Picker
-        selectedValue={color}
-        onValueChange={setColor}
-        style={styles.picker}
-        enabled={!analyzing && !!image}
-      >
-        <Picker.Item label="Select Color" value="" />
-        {colors.map((col: string) => (
-          <Picker.Item key={col} label={col} value={col} />
-        ))}
-      </Picker>
-      <View style={{ height: 16 }} />
-      <Button
-        title={uploading ? 'Uploading...' : 'Save Item'}
-        onPress={handleSave}
-        disabled={uploading || analyzing}
-      />
-      {(uploading || analyzing) && <ActivityIndicator style={{ marginTop: 12 }} />}
+
+      <TouchableOpacity style={[styles.button, uploading && { backgroundColor: '#aaa' }]} onPress={handleSave} disabled={uploading}>
+        <Text style={styles.buttonText}>{uploading ? 'Saving...' : 'Save Item'}</Text>
+      </TouchableOpacity>
+
       {addSuccess && (
-        <View style={{ alignItems: 'center', marginTop: 24 }}>
-          <Text style={{ color: 'green', fontWeight: 'bold' }}>Item Added!</Text>
-          <Button title="Add Another" onPress={handleAddAnother} />
-        </View>
+        <Animated.View style={[styles.successWrap, { opacity: fadeAnim }]}>
+          <Text style={styles.successText}>Item added!</Text>
+          <TouchableOpacity onPress={resetForm}>
+            <Text style={styles.resetText}>Add Another</Text>
+          </TouchableOpacity>
+        </Animated.View>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, padding: 20, backgroundColor: '#fff' },
-  title: { fontSize: 22, fontWeight: 'bold', marginBottom: 20, textAlign: 'center' },
-  label: { marginTop: 16, marginBottom: 6, fontWeight: '500' },
-  picker: { marginBottom: 12, backgroundColor: '#f0f0f0', borderRadius: 6 },
-  imgPreview: { width: '100%', height: 220, borderRadius: 12, marginTop: 18, marginBottom: 10 },
-  aiColorNote: { color: '#333', marginBottom: 4 },
-  swatchRow: { flexDirection: 'row', marginVertical: 8, flexWrap: 'wrap', justifyContent: 'center' },
-  swatch: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    marginHorizontal: 6,
-    marginBottom: 8,
-    borderWidth: 2,
-    borderColor: '#eee',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selectedSwatch: {
-    borderColor: '#3887fd',
-    borderWidth: 3,
-  },
-  swatchCheck: {
-    color: '#222',
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
-  quickFixContainer: { alignItems: 'center', marginBottom: 6 },
-  quickFixBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 14,
-    margin: 3,
-    minWidth: 50,
-    alignItems: 'center',
-  },
+  container: { padding: 20, backgroundColor: '#f9f9f9', flexGrow: 1 },
+  title: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 16 },
+  button: { backgroundColor: '#3887fd', padding: 14, borderRadius: 10, marginVertical: 6, alignItems: 'center' },
+  buttonText: { color: '#fff', fontWeight: 'bold' },
+  card: { backgroundColor: '#fff', padding: 10, borderRadius: 12, marginTop: 12, marginBottom: 20 },
+  image: { width: '100%', height: 220, borderRadius: 8 },
+  meta: { marginTop: 10, color: '#444' },
+  metaValue: { color: '#3887fd', fontWeight: 'bold' },
+  label: { fontWeight: '600', marginTop: 20, marginBottom: 6 },
+  pickerWrapper: { backgroundColor: '#fff', borderRadius: 6 },
+  swatchRow: { flexDirection: 'row', flexWrap: 'wrap', marginVertical: 10 },
+  swatch: { width: 32, height: 32, borderRadius: 16, margin: 5, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: '#ccc' },
+  selectedSwatch: { borderColor: '#3887fd', borderWidth: 3 },
+  check: { color: '#fff', fontWeight: 'bold' },
+  suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
+  tag: { paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#eee', borderRadius: 16, marginRight: 8, marginBottom: 8 },
+  tagText: { fontWeight: 'bold', color: '#3887fd' },
+  successWrap: { alignItems: 'center', marginTop: 20 },
+  successText: { color: 'green', fontWeight: 'bold', marginBottom: 8 },
+  resetText: { color: '#3887fd', fontWeight: 'bold' },
+  buttonGroup: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
 });

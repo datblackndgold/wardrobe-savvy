@@ -13,9 +13,10 @@ const AsyncStorage = AsyncStorageModule.default ?? AsyncStorageModule;
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
 
-type OnboardingScreenProps = {
+// Define prop types
+interface OnboardingScreenProps {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
-};
+}
 
 export default function OnboardingScreen({ navigation }: OnboardingScreenProps) {
   const handleGetStarted = async () => {
@@ -28,14 +29,12 @@ export default function OnboardingScreen({ navigation }: OnboardingScreenProps) 
       <StatusBar barStyle="dark-content" backgroundColor="#fff" />
 
       <Image
-        source={require('../assets/logo.png')} // Replace with your logo if different
+        source={require('../assets/logo.png')}
         style={styles.logo}
       />
 
       <Text style={styles.title}>👋 Welcome to Wardrobe Savvy</Text>
-      <Text style={styles.subtitle}>
-        Your smart closet assistant, powered by AI.
-      </Text>
+      <Text style={styles.subtitle}>Your smart closet assistant, powered by AI.</Text>
 
       <View style={styles.stepsContainer}>
         <Text style={styles.step}>➊ Snap photos of your wardrobe</Text>
@@ -43,9 +42,7 @@ export default function OnboardingScreen({ navigation }: OnboardingScreenProps) 
         <Text style={styles.step}>➌ Save favorites and plan your looks</Text>
       </View>
 
-      <Text style={styles.tip}>
-        Pro tip: You can update your profile and wardrobe anytime!
-      </Text>
+      <Text style={styles.tip}>Pro tip: You can update your profile and wardrobe anytime!</Text>
 
       <TouchableOpacity style={styles.button} onPress={handleGetStarted}>
         <Text style={styles.buttonText}>Get Started</Text>
@@ -84,6 +81,7 @@ const styles = StyleSheet.create({
   stepsContainer: {
     width: '100%',
     marginBottom: 20,
+    paddingHorizontal: 12,
   },
   step: {
     fontSize: 16,

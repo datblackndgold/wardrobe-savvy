@@ -20,9 +20,9 @@ type ProfileSetupScreenProps = {
 };
 
 const STYLE_OPTIONS = [
-  "Minimalist", "Streetwear", "Athleisure", "Classic", "Business",
-  "Bohemian", "Sporty", "Formal", "Trendy", "Vintage", "Preppy",
-  "Punk", "Y2K", "Goth", "Outdoorsy", "Casual", "Artsy"
+  'Minimalist', 'Streetwear', 'Athleisure', 'Classic', 'Business',
+  'Bohemian', 'Sporty', 'Formal', 'Trendy', 'Vintage', 'Preppy',
+  'Punk', 'Y2K', 'Goth', 'Outdoorsy', 'Casual', 'Artsy'
 ];
 
 const skinToneOptions = [
@@ -68,7 +68,7 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
 
   const saveProfile = async () => {
     if (!skinTone || !bodyType) {
-      Alert.alert('Please select both skin tone and body type.');
+      Alert.alert('Missing Info', 'Please select both skin tone and body type.');
       return;
     }
     try {
@@ -80,7 +80,7 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
         bodyType,
         preferredStyles,
       }, { merge: true });
-      Alert.alert('Profile saved!');
+      Alert.alert('Success', 'Your profile has been saved.');
       if (navigation?.canGoBack()) navigation.goBack();
     } catch (err) {
       console.error('Error saving profile:', err);
@@ -94,14 +94,12 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
     setSkinTone('');
     setBodyType('');
     setPreferredStyles([]);
-    Alert.alert('Selections have been reset.');
+    Alert.alert('Reset', 'Your selections have been cleared.');
   };
 
   const toggleStyle = (style: string) => {
     setPreferredStyles(prev =>
-      prev.includes(style)
-        ? prev.filter(s => s !== style)
-        : [...prev, style]
+      prev.includes(style) ? prev.filter(s => s !== style) : [...prev, style]
     );
   };
 
@@ -121,7 +119,7 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
       <View style={styles.pickerWrapper}>
         <Picker selectedValue={skinTone} onValueChange={setSkinTone}>
           <Picker.Item label="Select Skin Tone" value="" />
-          {skinToneOptions.map((tone) => (
+          {skinToneOptions.map(tone => (
             <Picker.Item key={tone} label={tone} value={tone} />
           ))}
         </Picker>
@@ -131,27 +129,22 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
       <View style={styles.pickerWrapper}>
         <Picker selectedValue={bodyType} onValueChange={setBodyType}>
           <Picker.Item label="Select Body Type" value="" />
-          {bodyTypeOptions.map((type) => (
+          {bodyTypeOptions.map(type => (
             <Picker.Item key={type} label={type} value={type} />
           ))}
         </Picker>
       </View>
 
-      <Text style={styles.label}>Preferred Styles (tap to select)</Text>
-      <View style={styles.styleTagRow}>
-        {STYLE_OPTIONS.map((style) => (
+      <Text style={styles.label}>Preferred Styles</Text>
+      <Text style={styles.helperText}>Tap to select multiple</Text>
+      <View style={styles.tagList}>
+        {STYLE_OPTIONS.map(style => (
           <TouchableOpacity
             key={style}
-            style={[
-              styles.styleTagBtn,
-              preferredStyles.includes(style) && styles.styleTagBtnSelected,
-            ]}
+            style={[styles.tag, preferredStyles.includes(style) && styles.tagSelected]}
             onPress={() => toggleStyle(style)}
           >
-            <Text style={[
-              styles.styleText,
-              preferredStyles.includes(style) && styles.styleTextSelected
-            ]}>
+            <Text style={[styles.tagText, preferredStyles.includes(style) && styles.tagTextSelected]}>
               {style}
             </Text>
           </TouchableOpacity>
@@ -160,19 +153,19 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
 
       <View style={styles.buttonGroup}>
         <TouchableOpacity
-          style={[styles.btn, styles.saveBtn]}
+          style={[styles.button, styles.saveButton]}
           onPress={saveProfile}
           disabled={saving}
         >
-          <Text style={styles.btnText}>{saving ? 'Saving...' : 'Save Profile'}</Text>
+          <Text style={styles.buttonText}>{saving ? 'Saving...' : 'Save Profile'}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.btn, styles.resetBtn]}
+          style={[styles.button, styles.resetButton]}
           onPress={handleReset}
           disabled={saving}
         >
-          <Text style={[styles.btnText, { color: '#666' }]}>Reset</Text>
+          <Text style={styles.resetText}>Reset</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -180,7 +173,11 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, padding: 20 },
+  container: {
+    flexGrow: 1,
+    padding: 20,
+    backgroundColor: '#fff',
+  },
   header: {
     fontSize: 24,
     fontWeight: 'bold',
@@ -191,9 +188,14 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 6,
+    marginBottom: 4,
     marginTop: 16,
     color: '#333',
+  },
+  helperText: {
+    fontSize: 13,
+    color: '#888',
+    marginBottom: 8,
   },
   pickerWrapper: {
     backgroundColor: '#f5f5f5',
@@ -202,56 +204,64 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ccc',
   },
-  styleTagRow: {
+  tagList: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginTop: 8,
+    marginTop: 6,
+    marginBottom: 16,
   },
-  styleTagBtn: {
+  tag: {
     borderWidth: 1,
     borderColor: '#3887fd',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
     borderRadius: 20,
-    margin: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginRight: 8,
+    marginBottom: 10,
     backgroundColor: '#fff',
   },
-  styleTagBtnSelected: {
+  tagSelected: {
     backgroundColor: '#3887fd',
   },
-  styleText: {
+  tagText: {
     color: '#3887fd',
     fontWeight: 'bold',
   },
-  styleTextSelected: {
+  tagTextSelected: {
     color: '#fff',
   },
   buttonGroup: {
     marginTop: 24,
     alignItems: 'center',
   },
-  btn: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
+  button: {
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    borderRadius: 10,
     marginBottom: 12,
-    minWidth: 180,
+    minWidth: 200,
     alignItems: 'center',
   },
-  saveBtn: {
+  saveButton: {
     backgroundColor: '#3887fd',
   },
-  resetBtn: {
-    backgroundColor: '#eaeaea',
+  resetButton: {
+    backgroundColor: '#f0f0f0',
   },
-  btnText: {
-    fontWeight: 'bold',
+  buttonText: {
     color: '#fff',
+    fontWeight: '600',
+    fontSize: 16,
+  },
+  resetText: {
+    color: '#666',
+    fontWeight: '600',
     fontSize: 16,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#fff',
   },
 });
