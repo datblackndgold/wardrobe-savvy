@@ -1,6 +1,4 @@
-// ✅ Fully updated and type-safe AddItemScreen.tsx with camera capture and UI polish
-
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,11 +14,13 @@ import { Picker } from '@react-native-picker/picker';
 import * as ImagePicker from 'expo-image-picker';
 import NetInfo from '@react-native-community/netinfo';
 import { auth, db, storage } from '../firebase.ts';
-import { collection, addDoc, setDoc } from 'firebase/firestore';
+import { collection, addDoc, setDoc, getDocs } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { analyzeImage } from '../utils/analyzeImage.ts';
 import { categoryMap } from '../utils/categoryMap.ts';
 import { colors, colorSwatchHex, colorMap } from '../utils/colorMap.ts';
+import Purchases from 'react-native-purchases';
+import { useNavigation } from '@react-navigation/native';
 
 const categories: string[] = Object.values(categoryMap);
 
@@ -76,8 +76,30 @@ export default function AddItemScreen() {
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [addSuccess, setAddSuccess] = useState<boolean>(false);
+  const [wardrobeCount, setWardrobeCount] = useState<number>(0);
+  const [isPro, setIsPro] = useState(false);
 
   const fadeAnim = useState(new Animated.Value(0))[0];
+  const navigation = useNavigation();
+
+  // Fetch current wardrobe count and Pro status
+  useEffect(() => {
+    const fetchWardrobeCountAndPro = async () => {
+      try {
+        const uid = auth.currentUser?.uid;
+        if (!uid) return;
+        const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
+        setWardrobeCount(snap.size);
+
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch (e) {
+        setIsPro(false);
+      }
+    };
+    fetchWardrobeCountAndPro();
+  }, []);
 
   const resetForm = () => {
     setImage(null);
@@ -142,7 +164,20 @@ export default function AddItemScreen() {
     }
   };
 
+  // 🚩 Pro Gating Logic: Block free users at 20 items
   const handleSave = async () => {
+    if (!isPro && wardrobeCount >= 20) {
+      Alert.alert(
+        "Upgrade Required",
+        "Free accounts can add up to 20 wardrobe items. Upgrade to Pro for unlimited items.",
+        [
+          { text: "Go Pro", onPress: () => navigation.navigate('Subscription') },
+          { text: "Cancel", style: "cancel" }
+        ]
+      );
+      return;
+    }
+
     if (!image || !category || !color) {
       Alert.alert('Missing Info', 'Please complete all required fields.');
       return;
@@ -169,6 +204,7 @@ export default function AddItemScreen() {
       });
       await setDoc(docRef, { id: docRef.id }, { merge: true });
       setAddSuccess(true);
+      setWardrobeCount(count => count + 1);
       Animated.timing(fadeAnim, {
         toValue: 1,
         duration: 800,

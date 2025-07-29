@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,24 +16,38 @@ import { auth, db } from '../firebase.ts';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, WardrobeItem } from '../navigation/types.ts';
+import Purchases from 'react-native-purchases';
+import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 const screenWidth = Dimensions.get('window').width;
-const itemWidth = (screenWidth - 48) / 2; // 16 padding + 16 gap
+const itemWidth = (screenWidth - 48) / 2;
 
 export default function WardrobeScreen() {
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [imgLoadingMap, setImgLoadingMap] = useState<{ [key: string]: boolean }>({});
-
+  const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+
+  useEffect(() => {
+    const fetchProStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch (e) {
+        setIsPro(false);
+      }
+    };
+    fetchProStatus();
+  }, []);
 
   const fetchWardrobe = async () => {
     try {
       setLoading(true);
       const uid = auth.currentUser?.uid;
       if (!uid) throw new Error('User not logged in');
-
       const snapshot = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
       const items: WardrobeItem[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data();
@@ -44,7 +58,6 @@ export default function WardrobeScreen() {
           imageUrl: data.imageUrl,
         };
       });
-
       setWardrobe(items);
       setSelectedIds([]);
     } catch (e) {
@@ -97,9 +110,26 @@ export default function WardrobeScreen() {
     );
   };
 
+  // 🚩 Gating logic: block add if at free limit!
+  const atCap = !isPro && wardrobe.length >= FREE_LIMITS.wardrobeItems;
+
+  const handleAddItem = () => {
+    if (atCap) {
+      Alert.alert(
+        "Upgrade Required",
+        `Free accounts can add up to ${FREE_LIMITS.wardrobeItems} wardrobe items. Upgrade to Pro for unlimited items.`,
+        [
+          { text: "Go Pro", onPress: () => navigation.navigate('Subscription') },
+          { text: "Cancel", style: "cancel" }
+        ]
+      );
+      return;
+    }
+    navigation.navigate('AddItem');
+  };
+
   const renderItem = ({ item }: { item: WardrobeItem }) => {
     const selected = selectedIds.includes(item.id);
-
     return (
       <TouchableOpacity
         style={[styles.card, selected && styles.selectedCard]}
@@ -112,11 +142,9 @@ export default function WardrobeScreen() {
             source={item.imageUrl ? { uri: item.imageUrl } : require('../../assets/placeholder.png')}
             style={styles.image}
             onLoadStart={() =>
-              setImgLoadingMap((map) => ({ ...map, [item.id]: true }))
-            }
+              setImgLoadingMap((map) => ({ ...map, [item.id]: true }))}
             onLoadEnd={() =>
-              setImgLoadingMap((map) => ({ ...map, [item.id]: false }))
-            }
+              setImgLoadingMap((map) => ({ ...map, [item.id]: false }))}
           />
           {imgLoadingMap[item.id] && (
             <ActivityIndicator style={styles.imageLoader} size="small" color="#555" />
@@ -148,6 +176,29 @@ export default function WardrobeScreen() {
         onRefresh={fetchWardrobe}
         extraData={selectedIds}
       />
+      {/* 🚩 Add button with soft cap progress */}
+      <View style={{ padding: 16, backgroundColor: '#fff', borderTopColor: '#eee', borderTopWidth: 1 }}>
+        <Button
+          title={atCap ? "Unlock Unlimited Wardrobe Items" : "Add Item"}
+          onPress={handleAddItem}
+          color={atCap ? "#007aff" : "#3887fd"}
+        />
+        {/* Show count/progress for free users */}
+        {!isPro && (
+          <Text style={styles.capNotice}>
+            {wardrobe.length} / {FREE_LIMITS.wardrobeItems} items
+          </Text>
+        )}
+        {/* Upgrade button if at free limit */}
+        {atCap && (
+          <TouchableOpacity
+            style={styles.upgradeBtn}
+            onPress={() => navigation.navigate('Subscription')}
+          >
+            <Text style={styles.upgradeText}>Go Pro for Unlimited Items</Text>
+          </TouchableOpacity>
+        )}
+      </View>
       {selectedIds.length > 0 && (
         <View style={styles.deleteBar}>
           <Text style={styles.deleteText}>{selectedIds.length} selected</Text>
@@ -231,5 +282,26 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#D32F2F',
+  },
+  capNotice: {
+    textAlign: 'center',
+    color: '#555',
+    fontSize: 13,
+    marginTop: 7,
+  },
+  upgradeBtn: {
+    backgroundColor: '#3887fd',
+    marginTop: 10,
+    borderRadius: 8,
+    alignSelf: 'center',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 15,
+    textAlign: 'center',
+    letterSpacing: 0.2,
   },
 });

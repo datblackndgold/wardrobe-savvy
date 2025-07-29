@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { Platform } from 'react-native';
+import Purchases from 'react-native-purchases';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
@@ -17,11 +19,14 @@ import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen.tsx';
 import SavedOutfitsScreen from './src/screens/SavedOutfitsScreen.tsx';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen.tsx';
 import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScreen.tsx';
+import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
 
 import { RootStackParamList } from './src/navigation/types.ts';
-
-// ✅ Import your wrapper instead of the Toast component directly
 import ToastWrapper from './src/components/ToastWrapper.tsx';
+
+// Get API keys from environment variables
+const iosAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+const androidAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -47,6 +52,7 @@ function RootNavigator() {
           <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
           <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
           <Stack.Screen name="CalendarPlanner" component={CalendarOutfitPlannerScreen} />
+          <Stack.Screen name="Subscription" component={SubscriptionScreen} />
         </>
       )}
     </Stack.Navigator>
@@ -54,13 +60,41 @@ function RootNavigator() {
 }
 
 export default function App() {
+  useEffect(() => {
+    // Debug logs to verify environment variables
+    console.log('--- RevenueCat Initialization ---');
+    console.log('RC iOS API Key:', iosAPIKey);
+    console.log('RC Android API Key:', androidAPIKey);
+
+    // Set log level (ignore TypeScript warning if needed)
+    // @ts-ignore
+    Purchases.setLogLevel && Purchases.setLogLevel(Purchases.LOG_LEVEL?.VERBOSE || 4);
+
+    if (Platform.OS === 'ios') {
+      if (iosAPIKey) {
+        // @ts-ignore
+        Purchases.configure(iosAPIKey);
+        console.log('Purchases.configure() called for iOS');
+      } else {
+        console.warn('Missing iOS RevenueCat API Key!');
+      }
+    } else if (Platform.OS === 'android') {
+      if (androidAPIKey) {
+        // @ts-ignore
+        Purchases.configure(androidAPIKey);
+        console.log('Purchases.configure() called for Android');
+      } else {
+        console.warn('Missing Android RevenueCat API Key!');
+      }
+    }
+  }, []);
+
   return (
     <AuthProvider>
       <GamificationProvider>
         <NavigationContainer>
           <RootNavigator />
         </NavigationContainer>
-        {/* ✅ Use your wrapper as a React component */}
         <ToastWrapper position="top" />
       </GamificationProvider>
     </AuthProvider>

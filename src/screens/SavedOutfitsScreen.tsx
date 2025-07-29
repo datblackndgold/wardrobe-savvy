@@ -12,6 +12,12 @@ import {
 import Icon from 'react-native-vector-icons/FontAwesome';
 import { auth, db } from '../firebase.ts';
 import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import Purchases from 'react-native-purchases';
+import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+
+// Import soft cap limits
+import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 type SavedOutfit = {
   id: string;
@@ -30,7 +36,24 @@ type SavedOutfit = {
 export default function SavedOutfitsScreen() {
   const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isPro, setIsPro] = useState(false);
+  const navigation = useNavigation();
 
+  // Check Pro status
+  useEffect(() => {
+    const checkProStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch {
+        setIsPro(false);
+      }
+    };
+    checkProStatus();
+  }, []);
+
+  // Fetch saved outfits (up to limit for free)
   const fetchSavedOutfits = async () => {
     setLoading(true);
     try {
@@ -50,6 +73,7 @@ export default function SavedOutfitsScreen() {
     }
   };
 
+  // Delete outfit handler
   const deleteOutfit = (outfitId: string) => {
     Alert.alert(
       'Delete Outfit',
@@ -74,71 +98,115 @@ export default function SavedOutfitsScreen() {
     );
   };
 
+  // Fetch on mount & after Pro state changes
   useEffect(() => {
     fetchSavedOutfits();
-  }, []);
+  }, [isPro]);
 
-  if (loading) {
+  // Soft cap logic
+  const atFreeLimit = !isPro && savedOutfits.length >= FREE_LIMITS.savedOutfits;
+
+  // Show lock screen for non-Pro users with zero outfits
+  if (!isPro && savedOutfits.length === 0 && !loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#3887fd" />
-      </View>
-    );
-  }
-
-  if (savedOutfits.length === 0) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.emptyText}>You haven’t saved any outfits yet.</Text>
+        <Ionicons name="lock-closed" size={60} color="#3887fd" style={{ marginBottom: 16 }} />
+        <Text style={styles.heading}>Unlock Saved Outfits</Text>
+        <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
+          Save and revisit your favorite outfits by upgrading to Wardrobe Savvy Pro.
+        </Text>
+        <TouchableOpacity
+          style={styles.upgradeButton}
+          onPress={() => navigation.navigate('Subscription')}
+        >
+          <Text style={styles.upgradeText}>Go Pro to Save Outfits</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {savedOutfits.map(outfit => (
-        <View key={outfit.id} style={styles.outfitBlock}>
-          <TouchableOpacity
-            style={styles.deleteBtn}
-            onPress={() => deleteOutfit(outfit.id)}
-          >
-            <Icon name="trash" size={18} color="#d32f2f" />
-          </TouchableOpacity>
-
-          <Text style={styles.savedAt}>
-            Saved: {new Date(outfit.savedAt).toLocaleString()}
+      {/* Soft cap/limit banner */}
+      {!isPro && (
+        <View style={[styles.limitBanner, atFreeLimit && styles.limitBannerWarn]}>
+          <Ionicons
+            name={atFreeLimit ? 'alert-circle' : 'information-circle'}
+            size={18}
+            color={atFreeLimit ? '#E53935' : '#3887fd'}
+            style={{ marginRight: 8 }}
+          />
+          <Text style={[styles.limitBannerText, atFreeLimit && { color: '#E53935' }]}>
+            {atFreeLimit
+              ? `Free limit: ${FREE_LIMITS.savedOutfits} saved outfits reached. Upgrade for unlimited!`
+              : `Free users can save up to ${FREE_LIMITS.savedOutfits} outfits. Upgrade for unlimited!`
+            }
           </Text>
-
-          <View style={styles.itemGrid}>
-            {outfit.items.map((item, i) => (
-              <View key={i} style={styles.itemCard}>
-                <Image source={{ uri: item.imageUrl }} style={styles.image} />
-                <View style={styles.info}>
-                  <Text style={styles.label}>{item.category}</Text>
-                  <Text style={styles.subLabel}>{item.color}</Text>
-                  {item.confidence != null && (
-                    <Text style={styles.meta}>
-                      Confidence: {(item.confidence * 100).toFixed(1)}%
-                    </Text>
-                  )}
-                  {item.score != null && (
-                    <Text style={styles.meta}>
-                      Score: {(item.score * 100).toFixed(1)}%
-                    </Text>
-                  )}
-                </View>
-              </View>
-            ))}
-          </View>
-
-          {outfit.averageConfidence != null && (
-            <Text style={styles.avg}>
-              Avg. Confidence:{' '}
-              {(outfit.averageConfidence * 100).toFixed(1)}%
-            </Text>
-          )}
+          <TouchableOpacity
+            style={styles.upgradeButtonMini}
+            onPress={() => navigation.navigate('Subscription')}
+          >
+            <Text style={styles.upgradeTextMini}>Go Pro</Text>
+          </TouchableOpacity>
         </View>
-      ))}
+      )}
+
+      {/* Loader */}
+      {loading && (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color="#3887fd" />
+        </View>
+      )}
+
+      {/* Main content */}
+      {(!loading && savedOutfits.length === 0) ? (
+        <View style={styles.center}>
+          <Text style={styles.emptyText}>You haven’t saved any outfits yet.</Text>
+        </View>
+      ) : (
+        savedOutfits
+          .slice(0, isPro ? savedOutfits.length : FREE_LIMITS.savedOutfits)
+          .map(outfit => (
+            <View key={outfit.id} style={styles.outfitBlock}>
+              <TouchableOpacity
+                style={styles.deleteBtn}
+                onPress={() => deleteOutfit(outfit.id)}
+              >
+                <Icon name="trash" size={18} color="#d32f2f" />
+              </TouchableOpacity>
+              <Text style={styles.savedAt}>
+                Saved: {new Date(outfit.savedAt).toLocaleString()}
+              </Text>
+              <View style={styles.itemGrid}>
+                {outfit.items.map((item, i) => (
+                  <View key={i} style={styles.itemCard}>
+                    <Image source={{ uri: item.imageUrl }} style={styles.image} />
+                    <View style={styles.info}>
+                      <Text style={styles.label}>{item.category}</Text>
+                      <Text style={styles.subLabel}>{item.color}</Text>
+                      {item.confidence != null && (
+                        <Text style={styles.meta}>
+                          Confidence: {(item.confidence * 100).toFixed(1)}%
+                        </Text>
+                      )}
+                      {item.score != null && (
+                        <Text style={styles.meta}>
+                          Score: {(item.score * 100).toFixed(1)}%
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </View>
+              {outfit.averageConfidence != null && (
+                <Text style={styles.avg}>
+                  Avg. Confidence:{' '}
+                  {(outfit.averageConfidence * 100).toFixed(1)}%
+                </Text>
+              )}
+            </View>
+          ))
+      )}
     </ScrollView>
   );
 }
@@ -158,6 +226,40 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 16,
     color: '#666',
+  },
+  heading: {
+    fontSize: 20,
+    fontWeight: '600',
+    marginBottom: 10,
+    color: '#222',
+  },
+  upgradeButton: {
+    marginTop: 12,
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 8,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+    letterSpacing: 0.3,
+    textAlign: 'center',
+  },
+  upgradeButtonMini: {
+    marginLeft: 12,
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  upgradeTextMini: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 14,
+    textAlign: 'center',
   },
   outfitBlock: {
     marginBottom: 24,
@@ -226,5 +328,26 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     fontStyle: 'italic',
     color: '#3887fd',
+  },
+  // Soft cap banner
+  limitBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#e6f0fb',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    marginHorizontal: 2,
+  },
+  limitBannerWarn: {
+    backgroundColor: '#fff1f0',
+    borderColor: '#E53935',
+    borderWidth: 1,
+  },
+  limitBannerText: {
+    flex: 1,
+    color: '#3887fd',
+    fontSize: 14,
+    marginLeft: 4,
   },
 });

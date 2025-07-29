@@ -4,7 +4,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import type { ServiceAccount } from 'firebase-admin';
 import { readFile } from 'fs/promises';
 import { fileURLToPath, URL } from 'url';
-import { embedText } from '../src/utils/openai'; // your embedText helper
+import { embedText } from '../src/utils/openai.js'; // your embedText helper
 
 /** load serviceAccountKey.json as JSON */
 async function loadServiceAccount(): Promise<ServiceAccount> {

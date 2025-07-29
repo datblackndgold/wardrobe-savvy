@@ -20,13 +20,17 @@ import {
   doc,
   addDoc,
 } from 'firebase/firestore';
+import Purchases from 'react-native-purchases';
+import { useNavigation } from '@react-navigation/native';
 import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching.ts';
-import { generateOutfitExplanation, OutfitItem } from '../utils/explanation.ts';
+import { generateOutfitExplanation } from '../utils/explanation.ts';
 import { fetchWeather } from '../utils/weather.ts';
+import { FREE_LIMITS } from '../utils/proLimits.ts';
 const Toast = require('react-native-toast-message').default;
 
 export default function OutfitSuggestionsScreen() {
   const userId = auth.currentUser?.uid;
+  const navigation = useNavigation();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
@@ -35,11 +39,33 @@ export default function OutfitSuggestionsScreen() {
   const [skinTone, setSkinTone] = useState<string>('');
   const [bodyType, setBodyType] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
+  const [isPro, setIsPro] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
 
   const [city, setCity] = useState('Atlanta');
   const [fetchingWeather, setFetchingWeather] = useState(false);
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string, tempF: number, tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+
+  // Check Pro status and saved outfit count on mount
+  useEffect(() => {
+    const checkStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch {
+        setIsPro(false);
+      }
+      // Count current saved outfits
+      if (userId) {
+        const favRef = collection(doc(db, 'users', userId), 'favoritesOutfits');
+        const snap = await getDocs(favRef);
+        setSavedCount(snap.size);
+      }
+    };
+    checkStatus();
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) return;
@@ -83,6 +109,16 @@ export default function OutfitSuggestionsScreen() {
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
     if (!userId) return;
 
+    // Soft cap logic for free users
+    if (!isPro && savedCount >= FREE_LIMITS.savedOutfits) {
+      Toast.show({
+        type: 'info',
+        text1: `You can save up to ${FREE_LIMITS.savedOutfits} outfit${FREE_LIMITS.savedOutfits > 1 ? 's' : ''} for free.`,
+        text2: 'Upgrade to Pro for unlimited saved outfits.',
+      });
+      return;
+    }
+
     const validItems = outfit.filter(item =>
       item.id && item.category && item.color && item.imageUrl && typeof item.score === 'number'
     );
@@ -95,6 +131,7 @@ export default function OutfitSuggestionsScreen() {
     try {
       const favRef = collection(doc(db, 'users', userId), 'favoritesOutfits');
       await addDoc(favRef, { items: validItems, createdAt: new Date() });
+      setSavedCount(count => count + 1);
       Toast.show({ type: 'success', text1: 'Outfit saved to favorites!' });
     } catch (err) {
       Toast.show({ type: 'error', text1: 'Error saving outfit', text2: String(err) });
@@ -156,6 +193,77 @@ export default function OutfitSuggestionsScreen() {
         <Text style={styles.errorText}>
           Please complete your profile (skin tone and body type) to get outfit suggestions.
         </Text>
+      </View>
+    );
+  }
+
+  // Gating for free users with soft cap preview
+  if (!isPro) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.sectionTitle}>AI Outfit Suggestions</Text>
+        {loading ? (
+          <ActivityIndicator size="large" style={styles.loader} />
+        ) : suggestions.length === 0 ? (
+          <Text style={styles.infoText}>
+            No suggestions available. Try adding at least a top, bottom, and accessory.
+          </Text>
+        ) : (
+          <>
+            <Text style={{ color: '#444', fontWeight: 'bold', fontSize: 15, marginBottom: 8 }}>
+              Free Preview: Example Suggestion
+            </Text>
+            <FlatList
+              data={suggestions.slice(0, 1)}
+              keyExtractor={(_, index) => `outfit-${index}`}
+              renderItem={({ item: outfit }) => {
+                const explanationItems = outfit.map(i => ({
+                  category: i.category,
+                  color: i.color,
+                  score: i.score,
+                }));
+                const explanation = generateOutfitExplanation(
+                  explanationItems, skinTone, bodyType, occasion, weather
+                );
+                return (
+                  <View style={styles.outfitCard}>
+                    <Text style={styles.explanationText}>{explanation}</Text>
+                    <FlatList
+                      data={outfit}
+                      horizontal
+                      keyExtractor={(item, idx) => `${item.id}-${idx}`}
+                      renderItem={({ item }) => (
+                        <Image
+                          source={{ uri: item.imageUrl }}
+                          style={styles.outfitImage}
+                        />
+                      )}
+                      ListEmptyComponent={<Text>No items</Text>}
+                    />
+                  </View>
+                );
+              }}
+            />
+            <View style={{ alignItems: 'center', marginTop: 24 }}>
+              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: 16 }}>
+                Saved outfits: {savedCount} / {FREE_LIMITS.savedOutfits}
+              </Text>
+              <Ionicons name="lock-closed" size={48} color="#3887fd" style={{ marginBottom: 12 }} />
+              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>
+                Unlock Full AI Suggestions
+              </Text>
+              <Text style={{ color: '#666', textAlign: 'center', marginBottom: 18 }}>
+                Go Pro to see unlimited, personalized AI outfit recommendations and save unlimited looks!
+              </Text>
+              <TouchableOpacity
+                style={styles.upgradeButton}
+                onPress={() => navigation.navigate('Subscription')}
+              >
+                <Text style={styles.upgradeText}>Go Pro</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
       </View>
     );
   }
@@ -332,5 +440,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     textAlign: 'center',
     marginTop: 20,
+  },
+  upgradeButton: {
+    marginTop: 10,
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 8,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+    letterSpacing: 0.3,
+    textAlign: 'center',
   },
 });

@@ -95,6 +95,15 @@ export default function HomeScreen() {
             <Text style={styles.buttonText}>👤 Profile Setup</Text>
           </TouchableOpacity>
 
+          {/* --- NEW SUBSCRIBE BUTTON --- */}
+          <TouchableOpacity
+            style={styles.subscriptionButton}
+            onPress={() => navigation.navigate('Subscription')}
+          >
+            <Text style={styles.subscriptionButtonText}>✨ Go Pro (Subscribe)</Text>
+          </TouchableOpacity>
+          {/* --------------------------- */}
+
           <TouchableOpacity
             disabled={loading}
             style={[
@@ -149,6 +158,21 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     alignItems: 'center',
     elevation: 2,
+  },
+  subscriptionButton: {
+    backgroundColor: '#FF9800',
+    paddingVertical: 14,
+    borderRadius: 10,
+    marginBottom: 12,
+    alignItems: 'center',
+    elevation: 2,
+    marginTop: 6,
+  },
+  subscriptionButtonText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+    letterSpacing: 0.2,
   },
   logoutButton: {
     backgroundColor: '#D32F2F',

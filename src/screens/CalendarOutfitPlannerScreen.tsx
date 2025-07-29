@@ -1,5 +1,3 @@
-// ✅ Fully updated CalendarOutfitPlannerScreen.tsx with clean UI and type-safe logic
-
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -24,6 +22,10 @@ import {
   WardrobeItemWithScore,
   suggestOutfits,
 } from '../utils/matching.ts';
+import Purchases from 'react-native-purchases';
+import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 export default function CalendarOutfitPlannerScreen() {
   const uid = auth.currentUser?.uid;
@@ -32,7 +34,24 @@ export default function CalendarOutfitPlannerScreen() {
   const [suggestion, setSuggestion] = useState<WardrobeItemWithScore[] | null>(null);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isPro, setIsPro] = useState(false);
+  const navigation = useNavigation();
 
+  // Check Pro status on mount
+  useEffect(() => {
+    const checkProStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch {
+        setIsPro(false);
+      }
+    };
+    checkProStatus();
+  }, []);
+
+  // Load plans
   useEffect(() => {
     if (!uid) return;
     const fetchPlans = async () => {
@@ -45,15 +64,24 @@ export default function CalendarOutfitPlannerScreen() {
       setPlannedOutfits(plans);
     };
     fetchPlans();
-  }, [uid]);
+  }, [uid, isPro]);
 
+  // Load wardrobe
   useEffect(() => {
     if (!uid) return;
     (async () => {
       const wardSnap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
       setWardrobe(wardSnap.docs.map(d => d.data() as WardrobeItem));
     })();
-  }, [uid]);
+  }, [uid, isPro]);
+
+  // Cap logic: allow up to X planned events for free
+  const plannedCount = Object.keys(plannedOutfits).length;
+  const atFreeLimit = !isPro && plannedCount >= FREE_LIMITS.planner;
+  const canPlanMore =
+    isPro ||
+    plannedCount < FREE_LIMITS.planner ||
+    (!!selectedDate && !!plannedOutfits[selectedDate]); // allow updating existing
 
   const handleSuggestOutfit = async () => {
     setLoading(true);
@@ -77,6 +105,20 @@ export default function CalendarOutfitPlannerScreen() {
 
   const handleSaveOutfit = async () => {
     if (!suggestion || !selectedDate) return;
+
+    // 🚩 Free: allow updating existing, but no new adds past cap
+    if (!isPro && !plannedOutfits[selectedDate] && plannedCount >= FREE_LIMITS.planner) {
+      Alert.alert(
+        'Upgrade Required',
+        `Free accounts can only plan ${FREE_LIMITS.planner} outfit events. Go Pro to unlock unlimited calendar planning!`,
+        [
+          { text: 'Go Pro', onPress: () => navigation.navigate('Subscription') },
+          { text: 'Cancel', style: 'cancel' }
+        ]
+      );
+      return;
+    }
+
     try {
       const ref = doc(db, 'users', uid!, 'plannedOutfits', selectedDate);
       await setDoc(ref, { items: suggestion, date: selectedDate });
@@ -128,6 +170,23 @@ export default function CalendarOutfitPlannerScreen() {
         }}
       />
 
+      {/* Cap status and Pro upsell */}
+      <View style={{ alignItems: 'center', marginBottom: 8 }}>
+        <Text style={styles.capNotice}>
+          {isPro
+            ? 'Unlimited calendar planning with Pro!'
+            : `${plannedCount} / ${FREE_LIMITS.planner} planned events`}
+        </Text>
+        {!isPro && atFreeLimit && (
+          <TouchableOpacity
+            style={styles.upgradeButton}
+            onPress={() => navigation.navigate('Subscription')}
+          >
+            <Text style={styles.upgradeText}>Go Pro for Unlimited Events</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
       {selectedDate ? (
         <View style={styles.section}>
           <Text style={styles.selectedDateText}>Date: {selectedDate}</Text>
@@ -151,12 +210,19 @@ export default function CalendarOutfitPlannerScreen() {
                 renderItem={renderOutfitItem}
                 contentContainerStyle={styles.outfitList}
               />
+              {/* Save button only active if cap not hit or updating */}
               <TouchableOpacity
-                style={[styles.button, loading && styles.disabledButton]}
+                style={[
+                  styles.button,
+                  loading && styles.disabledButton,
+                  !canPlanMore && { opacity: 0.7 },
+                ]}
                 onPress={handleSaveOutfit}
-                disabled={loading}
+                disabled={loading || !canPlanMore}
               >
-                <Text style={styles.buttonText}>Save Outfit</Text>
+                <Text style={styles.buttonText}>
+                  {canPlanMore ? 'Save Outfit' : 'Go Pro for More'}
+                </Text>
               </TouchableOpacity>
             </>
           ) : (
@@ -227,5 +293,25 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '600',
     fontSize: 16,
+  },
+  capNotice: {
+    color: '#666',
+    fontSize: 14,
+    marginBottom: 2,
+  },
+  upgradeButton: {
+    marginTop: 10,
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 8,
+    alignSelf: 'center',
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+    letterSpacing: 0.3,
+    textAlign: 'center',
   },
 });

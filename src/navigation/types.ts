@@ -15,6 +15,7 @@ export type RootStackParamList = {
   Onboarding: undefined;
   ForgotPassword: undefined;
   Register: undefined; // ✅ Add this line
+  Subscription: undefined;
   CalendarPlanner: undefined;
 };
 

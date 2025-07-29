@@ -1,5 +1,3 @@
-// ✅ Fully updated and polished FavoritesScreen.tsx
-
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -23,8 +21,16 @@ import {
 } from 'firebase/firestore';
 import { formatDistanceToNow } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
+import Purchases from 'react-native-purchases';
+import { useNavigation } from '@react-navigation/native';
 // @ts-ignore
 const Toast = require('react-native-toast-message').default;
+
+// ---- SET YOUR SOFT CAP HERE ----
+const FREE_LIMITS = {
+  favorites: 3,        // Up to 3 favorited items (wardrobe)
+  favoritesOutfits: 1, // Up to 1 favorited outfit
+};
 
 type WardrobeItem = {
   id: string;
@@ -45,16 +51,33 @@ export default function FavoritesScreen() {
   const [wardrobeFavorites, setWardrobeFavorites] = useState<WardrobeItem[]>([]);
   const [outfitFavorites, setOutfitFavorites] = useState<Outfit[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isPro, setIsPro] = useState(false);
 
+  const navigation = useNavigation();
   const uid = auth.currentUser?.uid;
+
+  // Check Pro status
+  useEffect(() => {
+    const fetchProStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch {
+        setIsPro(false);
+      }
+    };
+    fetchProStatus();
+  }, []);
 
   useEffect(() => {
     if (!uid) return;
     loadFavorites();
-  }, [uid]);
+  }, [uid, isPro]);
 
   const loadFavorites = async () => {
     try {
+      setLoading(true);
       const wardrobeRef = collection(db, 'users', uid!, 'favorites');
       const wardrobeSnap = await getDocs(wardrobeRef);
       const wardrobeItems: WardrobeItem[] = wardrobeSnap.docs.map((docSnap: QueryDocumentSnapshot<DocumentData>) => ({
@@ -126,27 +149,37 @@ export default function FavoritesScreen() {
     }
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#3887fd" />
-      </View>
-    );
-  }
+  // Soft cap logic: over limit?
+  const overItemLimit = !isPro && wardrobeFavorites.length >= FREE_LIMITS.favorites;
+  const overOutfitLimit = !isPro && outfitFavorites.length >= FREE_LIMITS.favoritesOutfits;
 
-  if (wardrobeFavorites.length === 0 && outfitFavorites.length === 0) {
+  // Show upgrade message if not Pro and no favorites yet
+  if (!isPro && wardrobeFavorites.length === 0 && outfitFavorites.length === 0 && !loading) {
     return (
       <View style={styles.center}>
-        <Text>No favorites saved yet.</Text>
+        <Ionicons name="star" size={60} color="#ffd700" style={{ marginBottom: 16 }} />
+        <Text style={styles.heading}>Unlock Favorites</Text>
+        <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
+          Save and view your favorite items and outfits by upgrading to Wardrobe Savvy Pro.
+        </Text>
+        <TouchableOpacity
+          style={styles.upgradeButton}
+          onPress={() => navigation.navigate('Subscription')}
+        >
+          <Text style={styles.upgradeText}>Go Pro to Unlock Favorites</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      {/* Wardrobe Items */}
       {wardrobeFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.heading}>Favorite Items</Text>
+          <Text style={styles.heading}>
+            Favorite Items <Text style={styles.counter}>({wardrobeFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favorites})</Text>
+          </Text>
           <FlatList
             data={wardrobeFavorites}
             keyExtractor={item => item._docId!}
@@ -173,12 +206,32 @@ export default function FavoritesScreen() {
               </View>
             )}
           />
+          {/* Gating message */}
+          {overItemLimit && (
+            <View style={styles.lockedBanner}>
+              <Ionicons name="lock-closed" size={28} color="#3887fd" />
+              <View style={{ marginLeft: 8 }}>
+                <Text style={styles.lockedText}>
+                  Free limit reached! Go Pro to save unlimited favorite items.
+                </Text>
+                <TouchableOpacity
+                  style={styles.upgradeButtonSmall}
+                  onPress={() => navigation.navigate('Subscription')}
+                >
+                  <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
       )}
 
+      {/* Outfits */}
       {outfitFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.heading}>Saved Outfits</Text>
+          <Text style={styles.heading}>
+            Saved Outfits <Text style={styles.counter}>({outfitFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favoritesOutfits})</Text>
+          </Text>
           {outfitFavorites.map((outfit, idx) => (
             <View key={outfit._docId || idx} style={styles.outfitGroup}>
               <View style={styles.outfitHeader}>
@@ -208,6 +261,30 @@ export default function FavoritesScreen() {
               />
             </View>
           ))}
+          {/* Gating message */}
+          {overOutfitLimit && (
+            <View style={styles.lockedBanner}>
+              <Ionicons name="lock-closed" size={28} color="#3887fd" />
+              <View style={{ marginLeft: 8 }}>
+                <Text style={styles.lockedText}>
+                  Free limit reached! Go Pro to save unlimited favorite outfits.
+                </Text>
+                <TouchableOpacity
+                  style={styles.upgradeButtonSmall}
+                  onPress={() => navigation.navigate('Subscription')}
+                >
+                  <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Loader (in case you navigate back here before data is loaded) */}
+      {loading && (
+        <View style={{ marginTop: 32 }}>
+          <ActivityIndicator size="large" color="#3887fd" />
         </View>
       )}
     </ScrollView>
@@ -216,12 +293,18 @@ export default function FavoritesScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 40 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   heading: {
     fontSize: 20,
     fontWeight: '600',
     marginBottom: 10,
     color: '#222',
+  },
+  counter: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    color: '#3887fd',
+    marginLeft: 5,
   },
   section: {
     marginBottom: 32,
@@ -273,5 +356,45 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 4,
     elevation: 4,
+  },
+  lockedBanner: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#e7f0ff',
+    borderRadius: 8,
+    padding: 12,
+  },
+  lockedText: {
+    color: '#3887fd',
+    fontWeight: 'bold',
+    fontSize: 15,
+    marginBottom: 6,
+  },
+  upgradeButton: {
+    marginTop: 12,
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 8,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
+    letterSpacing: 0.3,
+    textAlign: 'center',
+  },
+  upgradeButtonSmall: {
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  upgradeTextSmall: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 14,
   },
 });

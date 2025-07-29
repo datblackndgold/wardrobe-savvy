@@ -6,9 +6,15 @@ import {
   FlatList,
   ActivityIndicator,
   StyleSheet,
+  TouchableOpacity,
 } from 'react-native';
 import { db, auth } from '../firebase.ts';
 import { collection, getDocs } from 'firebase/firestore';
+import Purchases from 'react-native-purchases';
+import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+// Import your soft cap constants
+import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 const CELL_SIZE = 16;
 const CELL_MARGIN = 2;
@@ -31,6 +37,21 @@ export default function WardrobeInsightsScreen() {
   const [loading, setLoading] = useState(true);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [logs, setLogs] = useState<UsageLog[]>([]);
+  const [isPro, setIsPro] = useState(false);
+  const navigation = useNavigation();
+
+  useEffect(() => {
+    const checkProStatus = async () => {
+      try {
+        // @ts-ignore
+        const customerInfo = await Purchases.getCustomerInfo();
+        setIsPro(!!customerInfo.entitlements.active['pro']);
+      } catch {
+        setIsPro(false);
+      }
+    };
+    checkProStatus();
+  }, []);
 
   useEffect(() => {
     async function fetchData() {
@@ -118,6 +139,13 @@ export default function WardrobeInsightsScreen() {
     return !lu || lu < threshold;
   });
 
+  // Soft cap for non-Pro users
+  const visibleUnderused = isPro
+    ? underUsed
+    : underUsed.slice(0, FREE_LIMITS.insightUnderused);
+
+  const atFreeLimit = !isPro && underUsed.length > FREE_LIMITS.insightUnderused;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={styles.sectionTitle}>🗓️ Usage Heatmap (Last 12 Months)</Text>
@@ -149,18 +177,41 @@ export default function WardrobeInsightsScreen() {
       </View>
 
       <Text style={styles.sectionTitle}>🚨 Items Not Worn in Last 30 Days</Text>
+
       {underUsed.length === 0 ? (
         <Text style={styles.alertText}>✅ All items have been used recently!</Text>
       ) : (
-        <FlatList
-          data={underUsed}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <View style={styles.alertItemBox}>
-              <Text style={styles.alertItem}>• {item.category} ({item.color})</Text>
+        <>
+          <FlatList
+            data={visibleUnderused}
+            keyExtractor={item => item.id}
+            renderItem={({ item }) => (
+              <View style={styles.alertItemBox}>
+                <Text style={styles.alertItem}>• {item.category} ({item.color})</Text>
+              </View>
+            )}
+          />
+          {/* Gating Banner */}
+          {atFreeLimit && (
+            <View style={styles.lockBanner}>
+              <Ionicons name="lock-closed" size={24} color="#3887fd" style={{ marginRight: 8 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.lockBannerText}>
+                  Only the first {FREE_LIMITS.insightUnderused} under-used items are shown.
+                </Text>
+                <Text style={styles.lockBannerSub}>
+                  Unlock Pro to see all your wardrobe insights and get smarter recommendations!
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.upgradeBtn}
+                onPress={() => navigation.navigate('Subscription')}
+              >
+                <Text style={styles.upgradeText}>Go Pro</Text>
+              </TouchableOpacity>
             </View>
           )}
-        />
+        </>
       )}
 
       {logs.length === 0 && (
@@ -227,5 +278,36 @@ const styles = StyleSheet.create({
   alertItem: {
     fontSize: 15,
     color: '#333',
+  },
+  lockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#e6f0fb',
+    borderRadius: 8,
+    marginTop: 12,
+    padding: 12,
+    marginBottom: 10,
+    elevation: 2,
+  },
+  lockBannerText: {
+    color: '#3887fd',
+    fontSize: 15,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  lockBannerSub: {
+    color: '#555',
+    fontSize: 13,
+  },
+  upgradeBtn: {
+    backgroundColor: '#3887fd',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginLeft: 8,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
   },
 });
