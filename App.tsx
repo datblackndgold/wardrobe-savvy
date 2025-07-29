@@ -66,14 +66,15 @@ export default function App() {
     console.log('RC iOS API Key:', iosAPIKey);
     console.log('RC Android API Key:', androidAPIKey);
 
-    // Set log level (ignore TypeScript warning if needed)
+    // Set RevenueCat log level
     // @ts-ignore
     Purchases.setLogLevel && Purchases.setLogLevel(Purchases.LOG_LEVEL?.VERBOSE || 4);
 
+    // Correct and future-proof SDK configuration for RevenueCat
     if (Platform.OS === 'ios') {
       if (iosAPIKey) {
         // @ts-ignore
-        Purchases.configure(iosAPIKey);
+        Purchases.configure({ apiKey: iosAPIKey });
         console.log('Purchases.configure() called for iOS');
       } else {
         console.warn('Missing iOS RevenueCat API Key!');
@@ -81,7 +82,7 @@ export default function App() {
     } else if (Platform.OS === 'android') {
       if (androidAPIKey) {
         // @ts-ignore
-        Purchases.configure(androidAPIKey);
+        Purchases.configure({ apiKey: androidAPIKey });
         console.log('Purchases.configure() called for Android');
       } else {
         console.warn('Missing Android RevenueCat API Key!');
