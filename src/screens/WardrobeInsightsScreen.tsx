@@ -12,7 +12,7 @@ import { db, auth } from '../firebase.ts';
 import { collection, getDocs } from 'firebase/firestore';
 import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 // Import your soft cap constants
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
@@ -39,18 +39,30 @@ export default function WardrobeInsightsScreen() {
   const [logs, setLogs] = useState<UsageLog[]>([]);
   const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation();
+  const route = useRoute();
 
+  // Gating: Capital "P"
+  const fetchProStatus = async () => {
+    try {
+      // @ts-ignore
+      const customerInfo = await Purchases.getCustomerInfo();
+      setIsPro(!!customerInfo.entitlements.active['Pro']);
+    } catch {
+      setIsPro(false);
+    }
+  };
+
+  // Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
-    const checkProStatus = async () => {
-      try {
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch {
-        setIsPro(false);
-      }
-    };
-    checkProStatus();
+    if (route.params && typeof route.params.onProUpgrade === "function") {
+      fetchProStatus();
+      navigation.setParams({ onProUpgrade: undefined });
+    }
+  }, [route.params]);
+
+  // Check Pro status on mount
+  useEffect(() => {
+    fetchProStatus();
   }, []);
 
   useEffect(() => {
@@ -205,7 +217,9 @@ export default function WardrobeInsightsScreen() {
               </View>
               <TouchableOpacity
                 style={styles.upgradeBtn}
-                onPress={() => navigation.navigate('Subscription')}
+                onPress={() => navigation.navigate('Subscription', {
+                  onProUpgrade: fetchProStatus
+                })}
               >
                 <Text style={styles.upgradeText}>Go Pro</Text>
               </TouchableOpacity>

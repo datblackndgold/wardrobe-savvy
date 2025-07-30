@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -30,18 +30,22 @@ export default function WardrobeScreen() {
   const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
-  useEffect(() => {
-    const fetchProStatus = async () => {
-      try {
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch (e) {
-        setIsPro(false);
-      }
-    };
-    fetchProStatus();
-  }, []);
+  // Always check Pro status on focus!
+  useFocusEffect(
+    useCallback(() => {
+      const fetchProStatus = async () => {
+        try {
+          // @ts-ignore
+          const customerInfo = await Purchases.getCustomerInfo();
+          setIsPro(!!customerInfo.entitlements.active['Pro']); // <-- Capital P
+        } catch (e) {
+          setIsPro(false);
+        }
+      };
+      fetchProStatus();
+      fetchWardrobe();
+    }, [])
+  );
 
   const fetchWardrobe = async () => {
     try {
@@ -67,12 +71,6 @@ export default function WardrobeScreen() {
       setLoading(false);
     }
   };
-
-  useFocusEffect(
-    useCallback(() => {
-      fetchWardrobe();
-    }, [])
-  );
 
   const handleSelect = (id: string) => {
     setSelectedIds((ids) =>

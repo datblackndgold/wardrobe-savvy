@@ -24,7 +24,7 @@ import {
 } from '../utils/matching.ts';
 import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 export default function CalendarOutfitPlannerScreen() {
@@ -36,19 +36,30 @@ export default function CalendarOutfitPlannerScreen() {
   const [loading, setLoading] = useState(false);
   const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation();
+  const route = useRoute();
+
+  // Pro status checker (Capital P!)
+  const fetchProStatus = async () => {
+    try {
+      // @ts-ignore
+      const customerInfo = await Purchases.getCustomerInfo();
+      setIsPro(!!customerInfo.entitlements.active['Pro']);
+    } catch {
+      setIsPro(false);
+    }
+  };
+
+  // Listen for callback from SubscriptionScreen (Pro upgrade)
+  useEffect(() => {
+    if (route.params && typeof route.params.onProUpgrade === "function") {
+      fetchProStatus();
+      navigation.setParams({ onProUpgrade: undefined });
+    }
+  }, [route.params]);
 
   // Check Pro status on mount
   useEffect(() => {
-    const checkProStatus = async () => {
-      try {
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch {
-        setIsPro(false);
-      }
-    };
-    checkProStatus();
+    fetchProStatus();
   }, []);
 
   // Load plans
@@ -112,7 +123,10 @@ export default function CalendarOutfitPlannerScreen() {
         'Upgrade Required',
         `Free accounts can only plan ${FREE_LIMITS.planner} outfit events. Go Pro to unlock unlimited calendar planning!`,
         [
-          { text: 'Go Pro', onPress: () => navigation.navigate('Subscription') },
+          { text: 'Go Pro', onPress: () => navigation.navigate('Subscription', {
+              onProUpgrade: fetchProStatus
+            })
+          },
           { text: 'Cancel', style: 'cancel' }
         ]
       );
@@ -180,7 +194,9 @@ export default function CalendarOutfitPlannerScreen() {
         {!isPro && atFreeLimit && (
           <TouchableOpacity
             style={styles.upgradeButton}
-            onPress={() => navigation.navigate('Subscription')}
+            onPress={() => navigation.navigate('Subscription', {
+              onProUpgrade: fetchProStatus
+            })}
           >
             <Text style={styles.upgradeText}>Go Pro for Unlimited Events</Text>
           </TouchableOpacity>

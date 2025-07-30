@@ -4,7 +4,7 @@ export default {
   expo: {
     name: "wardrobe-savvy",
     slug: "wardrobe-savvy",
-    version: "1.1.4",
+    version: "1.1.5",
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
@@ -22,7 +22,7 @@ export default {
 
     ios: {
       supportsTablet: true,
-      buildNumber: "1.0.3",
+      buildNumber: "1.0.4",
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       infoPlist: {
         NSCameraUsageDescription: "This app uses the camera to let you add clothes to your wardrobe.",
@@ -33,7 +33,7 @@ export default {
 
     android: {
       package: "com.bresolus.wardrobesavvy",
-      versionCode: 8,
+      versionCode: 9,
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#ffffff"

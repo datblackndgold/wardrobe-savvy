@@ -20,7 +20,7 @@ import { analyzeImage } from '../utils/analyzeImage.ts';
 import { categoryMap } from '../utils/categoryMap.ts';
 import { colors, colorSwatchHex, colorMap } from '../utils/colorMap.ts';
 import Purchases from 'react-native-purchases';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 
 const categories: string[] = Object.values(categoryMap);
 
@@ -81,25 +81,38 @@ export default function AddItemScreen() {
 
   const fadeAnim = useState(new Animated.Value(0))[0];
   const navigation = useNavigation();
+  const route = useRoute();
 
-  // Fetch current wardrobe count and Pro status
+  // 🚩 Universal function to fetch wardrobe count AND Pro status
+  const fetchWardrobeCountAndPro = async () => {
+    try {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
+      setWardrobeCount(snap.size);
+
+      // === Use entitlement ID from dashboard (update to 'pro' if needed) ===
+      // @ts-ignore
+      const customerInfo = await Purchases.getCustomerInfo();
+      setIsPro(!!customerInfo.entitlements.active['Pro']);
+    } catch (e) {
+      setIsPro(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchWardrobeCountAndPro = async () => {
-      try {
-        const uid = auth.currentUser?.uid;
-        if (!uid) return;
-        const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
-        setWardrobeCount(snap.size);
-
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch (e) {
-        setIsPro(false);
-      }
-    };
     fetchWardrobeCountAndPro();
   }, []);
+
+  // 🔥 Listen for a Pro upgrade callback after purchase/restore
+  useEffect(() => {
+    if (route.params && typeof route.params.onProUpgrade === "function") {
+      // Refetch Pro status immediately after SubscriptionScreen success
+      route.params.onProUpgrade();
+      // Clear the callback so it doesn't re-run on every render
+      navigation.setParams({ onProUpgrade: undefined });
+    }
+  }, [route.params]);
 
   const resetForm = () => {
     setImage(null);
@@ -164,14 +177,20 @@ export default function AddItemScreen() {
     }
   };
 
-  // 🚩 Pro Gating Logic: Block free users at 20 items
+  // 🚩 Pro Gating Logic: Block free users at 20 items, auto-refresh after upgrade
   const handleSave = async () => {
     if (!isPro && wardrobeCount >= 20) {
       Alert.alert(
         "Upgrade Required",
         "Free accounts can add up to 20 wardrobe items. Upgrade to Pro for unlimited items.",
         [
-          { text: "Go Pro", onPress: () => navigation.navigate('Subscription') },
+          {
+            text: "Go Pro",
+            onPress: () =>
+              navigation.navigate('Subscription', {
+                onProUpgrade: fetchWardrobeCountAndPro
+              }),
+          },
           { text: "Cancel", style: "cancel" }
         ]
       );

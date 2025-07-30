@@ -21,7 +21,7 @@ import {
   addDoc,
 } from 'firebase/firestore';
 import Purchases from 'react-native-purchases';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching.ts';
 import { generateOutfitExplanation } from '../utils/explanation.ts';
 import { fetchWeather } from '../utils/weather.ts';
@@ -31,6 +31,7 @@ const Toast = require('react-native-toast-message').default;
 export default function OutfitSuggestionsScreen() {
   const userId = auth.currentUser?.uid;
   const navigation = useNavigation();
+  const route = useRoute();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
@@ -47,24 +48,33 @@ export default function OutfitSuggestionsScreen() {
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string, tempF: number, tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
+  // 🔥 Fetch Pro status and saved outfit count
+  const fetchProAndSavedCount = async () => {
+    try {
+      // @ts-ignore
+      const customerInfo = await Purchases.getCustomerInfo();
+      setIsPro(!!customerInfo.entitlements.active['Pro']); // Capital P!
+    } catch {
+      setIsPro(false);
+    }
+    if (userId) {
+      const favRef = collection(doc(db, 'users', userId), 'favoritesOutfits');
+      const snap = await getDocs(favRef);
+      setSavedCount(snap.size);
+    }
+  };
+
+  // 🔥 Listen for callback from SubscriptionScreen (Pro upgrade)
+  useEffect(() => {
+    if (route.params && typeof route.params.onProUpgrade === "function") {
+      fetchProAndSavedCount();
+      navigation.setParams({ onProUpgrade: undefined });
+    }
+  }, [route.params]);
+
   // Check Pro status and saved outfit count on mount
   useEffect(() => {
-    const checkStatus = async () => {
-      try {
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch {
-        setIsPro(false);
-      }
-      // Count current saved outfits
-      if (userId) {
-        const favRef = collection(doc(db, 'users', userId), 'favoritesOutfits');
-        const snap = await getDocs(favRef);
-        setSavedCount(snap.size);
-      }
-    };
-    checkStatus();
+    fetchProAndSavedCount();
   }, [userId]);
 
   useEffect(() => {
@@ -257,7 +267,9 @@ export default function OutfitSuggestionsScreen() {
               </Text>
               <TouchableOpacity
                 style={styles.upgradeButton}
-                onPress={() => navigation.navigate('Subscription')}
+                onPress={() => navigation.navigate('Subscription', {
+                  onProUpgrade: fetchProAndSavedCount,
+                })}
               >
                 <Text style={styles.upgradeText}>Go Pro</Text>
               </TouchableOpacity>

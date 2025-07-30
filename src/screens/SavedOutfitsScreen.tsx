@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,9 +14,7 @@ import { auth, db } from '../firebase.ts';
 import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
 import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
-
-// Import soft cap limits
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 type SavedOutfit = {
@@ -39,21 +37,18 @@ export default function SavedOutfitsScreen() {
   const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation();
 
-  // Check Pro status
-  useEffect(() => {
-    const checkProStatus = async () => {
-      try {
-        // @ts-ignore
-        const customerInfo = await Purchases.getCustomerInfo();
-        setIsPro(!!customerInfo.entitlements.active['pro']);
-      } catch {
-        setIsPro(false);
-      }
-    };
-    checkProStatus();
-  }, []);
+  // Pro status checker (Capital P!)
+  const fetchProStatus = async () => {
+    try {
+      // @ts-ignore
+      const customerInfo = await Purchases.getCustomerInfo();
+      setIsPro(!!customerInfo.entitlements.active['Pro']);
+    } catch {
+      setIsPro(false);
+    }
+  };
 
-  // Fetch saved outfits (up to limit for free)
+  // Fetch saved outfits
   const fetchSavedOutfits = async () => {
     setLoading(true);
     try {
@@ -72,6 +67,14 @@ export default function SavedOutfitsScreen() {
       setLoading(false);
     }
   };
+
+  // Pro and data refresh on focus
+  useFocusEffect(
+    useCallback(() => {
+      fetchProStatus();
+      fetchSavedOutfits();
+    }, [])
+  );
 
   // Delete outfit handler
   const deleteOutfit = (outfitId: string) => {
@@ -97,11 +100,6 @@ export default function SavedOutfitsScreen() {
       ]
     );
   };
-
-  // Fetch on mount & after Pro state changes
-  useEffect(() => {
-    fetchSavedOutfits();
-  }, [isPro]);
 
   // Soft cap logic
   const atFreeLimit = !isPro && savedOutfits.length >= FREE_LIMITS.savedOutfits;

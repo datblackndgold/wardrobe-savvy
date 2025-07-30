@@ -10,62 +10,79 @@ import {
 } from 'react-native';
 import Purchases, { PurchasesPackage, PurchasesOffering } from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 
 export default function SubscriptionScreen() {
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [loading, setLoading] = useState(true);
   const [subStatus, setSubStatus] = useState<string>('Unknown');
   const navigation = useNavigation();
+  const route = useRoute();
+
+  // Always check for entitlement 'Pro' (capital P)
+  const fetchSubStatus = async () => {
+    try {
+      // @ts-ignore
+      const info = await Purchases.getCustomerInfo();
+      if (info.entitlements.active['Pro']) {
+        setSubStatus('Active');
+      } else {
+        setSubStatus('Not Active');
+      }
+    } catch {
+      setSubStatus('Unknown');
+    }
+  };
 
   useEffect(() => {
     const fetchOfferings = async () => {
       try {
         // @ts-ignore
         const offerings = await Purchases.getOfferings();
-        console.log('RevenueCat Offerings:', offerings);
-
         if (offerings?.current) {
           setOffering(offerings.current);
         } else {
           Alert.alert('No active subscriptions found.');
         }
       } catch (e) {
-        console.warn('Failed to fetch offerings', e);
         Alert.alert('Error fetching subscription info.');
       } finally {
         setLoading(false);
       }
     };
-
     fetchOfferings();
+    fetchSubStatus();
   }, []);
+
+  // Callback to unlock Pro status in parent screen after successful purchase/restore
+  const callOnProUpgrade = () => {
+    if (route.params && typeof route.params.onProUpgrade === "function") {
+      route.params.onProUpgrade();
+    }
+  };
 
   const handlePurchase = async (pack: PurchasesPackage) => {
     try {
       // @ts-ignore
       const purchaseResult = await Purchases.purchasePackage(pack);
-      console.log('Purchase Result:', purchaseResult);
-
       if (!purchaseResult?.customerInfo) {
         Alert.alert('Purchase error', 'No customer info returned.');
         return;
       }
-
       const { customerInfo } = purchaseResult;
-      const isPro = customerInfo.entitlements?.active['Pro'];
-
+      const isPro = !!customerInfo.entitlements?.active['Pro'];
       if (isPro) {
-        Alert.alert('Success!', 'You now have Pro access.');
+        callOnProUpgrade();
         setSubStatus('Active');
-        navigation.navigate('Home');
+        Alert.alert('Success!', 'You now have Pro access.', [
+          { text: 'Continue', onPress: () => navigation.goBack() }
+        ]);
       } else {
-        Alert.alert('Purchase error', 'Pro access not granted.');
         setSubStatus('Not Active');
+        Alert.alert('Purchase error', 'Pro access not granted.');
       }
     } catch (e: any) {
       if (!e.userCancelled) {
-        console.warn('Purchase failed', e);
         Alert.alert('Purchase Error', e.message);
       }
     }
@@ -75,45 +92,38 @@ export default function SubscriptionScreen() {
     try {
       // @ts-ignore
       const restoreResult = await Purchases.restorePurchases();
-      console.log('Restore Result:', restoreResult);
-
       if (!restoreResult?.customerInfo) {
         Alert.alert('Restore error', 'No customer info returned.');
         return;
       }
-
       const { customerInfo } = restoreResult;
-      const isPro = customerInfo.entitlements?.active['Pro'];
-
+      const isPro = !!customerInfo.entitlements?.active['Pro'];
       if (isPro) {
-        Alert.alert('Restored', 'Your Pro access has been restored.');
+        callOnProUpgrade();
         setSubStatus('Active');
-        navigation.navigate('Home');
+        Alert.alert('Restored', 'Your Pro access has been restored.', [
+          { text: 'Continue', onPress: () => navigation.goBack() }
+        ]);
       } else {
-        Alert.alert('Not Subscribed', 'No active subscription found.');
         setSubStatus('Not Active');
+        Alert.alert('Not Subscribed', 'No active subscription found.');
       }
     } catch (e: any) {
-      console.warn('Restore failed', e);
       Alert.alert('Restore Failed', e.message);
     }
   };
 
   const checkSubscriptionStatus = async () => {
+    fetchSubStatus();
     try {
       // @ts-ignore
       const info = await Purchases.getCustomerInfo();
-      console.log('Customer Info:', info);
-
-      if (info.entitlements?.active['Pro']) {
-        setSubStatus('Active');
+      if (info.entitlements.active['Pro']) {
         Alert.alert('Subscription Active', 'You have an active Pro subscription!');
       } else {
-        setSubStatus('Not Active');
         Alert.alert('No Subscription', 'You do not have an active subscription.');
       }
     } catch (e) {
-      setSubStatus('Error');
       Alert.alert('Error', 'Failed to fetch subscription status.');
     }
   };
