@@ -37,7 +37,7 @@ export default function SavedOutfitsScreen() {
   const [isPro, setIsPro] = useState(false);
   const navigation = useNavigation();
 
-  // Pro status checker (Capital P!)
+  // Pro status checker
   const fetchProStatus = async () => {
     try {
       // @ts-ignore
@@ -104,11 +104,23 @@ export default function SavedOutfitsScreen() {
   // Soft cap logic
   const atFreeLimit = !isPro && savedOutfits.length >= FREE_LIMITS.savedOutfits;
 
+  // Back Button component
+  const BackButton = () => (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={() => navigation.goBack()}
+      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+    >
+      <Ionicons name="arrow-back" size={28} color="#222" />
+    </TouchableOpacity>
+  );
+
   // Show lock screen for non-Pro users with zero outfits
   if (!isPro && savedOutfits.length === 0 && !loading) {
     return (
       <View style={styles.center}>
-        <Ionicons name="lock-closed" size={60} color="#3887fd" style={{ marginBottom: 16 }} />
+        <BackButton />
+        <Ionicons name="lock-closed" size={60} color="#3887fd" style={{ marginBottom: 16, marginTop: 36 }} />
         <Text style={styles.heading}>Unlock Saved Outfits</Text>
         <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
           Save and revisit your favorite outfits by upgrading to Wardrobe Savvy Pro.
@@ -125,9 +137,10 @@ export default function SavedOutfitsScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      <BackButton />
       {/* Soft cap/limit banner */}
       {!isPro && (
-        <View style={[styles.limitBanner, atFreeLimit && styles.limitBannerWarn]}>
+        <View style={[styles.limitBanner, atFreeLimit && styles.limitBannerWarn, { marginTop: 36 }]}>
           <Ionicons
             name={atFreeLimit ? 'alert-circle' : 'information-circle'}
             size={18}
@@ -214,6 +227,16 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 40,
     backgroundColor: '#f9f9f9',
+  },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
   },
   center: {
     flex: 1,

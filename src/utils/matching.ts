@@ -1,7 +1,6 @@
 // src/utils/matching.ts
 
-import { embedText, computeCosineSimilarity } from './openai.ts'; // ✅ correct
-
+import { embedText, computeCosineSimilarity } from './openai.ts';
 
 // ---------- Types ----------
 export type WardrobeItem = {
@@ -20,10 +19,12 @@ export type WardrobeItemWithScore = WardrobeItem & {
   score: number; // 0-1
 };
 
-type OutfitHistory = {
+// ----------- Outfit History (occasion added!) -------------
+export type OutfitHistory = {
   outfitIds: string[]; // sorted
   date: string; // ISO
   liked?: boolean;
+  occasion?: string;
 }[];
 
 // ----------- Constants ------------
@@ -48,7 +49,7 @@ const CATEGORY_GROUPS = {
 };
 
 // Colors that can clash badly
-const CLASH_COLORS = [
+const CLASH_COLORS: [string, string][] = [
   ['Red', 'Green'],
   ['Orange', 'Pink'],
   ['Purple', 'Red'],
@@ -92,6 +93,33 @@ function avg(arr: number[]) {
   return arr.reduce((a, b) => a + b, 0) / arr.length;
 }
 
+/**
+ * Computes an averaged embedding vector representing the user's preferred "look" for an occasion.
+ */
+async function getPreferredOccasionVector(
+  history: OutfitHistory,
+  wardrobe: WardrobeItem[],
+  targetOccasion?: string
+): Promise<number[] | null> {
+  if (!targetOccasion) return null;
+  const relevant = history.filter(h => h.liked && h.occasion === targetOccasion);
+  if (relevant.length === 0) return null;
+  const vectors: number[][] = [];
+  for (const h of relevant) {
+    const items = h.outfitIds.map(id => wardrobe.find(w => w.id === id)).filter(Boolean);
+    const desc = items.map(i => `${i!.category} ${i!.color}`).join(' ');
+    try {
+      const vec = await embedText(desc);
+      if (Array.isArray(vec)) vectors.push(vec);
+    } catch {}
+  }
+  if (vectors.length === 0) return null;
+  const avgVector = vectors[0].map((_, i) =>
+    vectors.reduce((sum, v) => sum + v[i], 0) / vectors.length
+  );
+  return avgVector;
+}
+
 // ---------- Main Matching Logic ----------
 
 export async function suggestOutfits(
@@ -112,6 +140,14 @@ export async function suggestOutfits(
     userVector = await embedText(userText);
   } catch (err) {
     userVector = new Array(512).fill(0);
+  }
+
+  // -------- Occasion memory vector --------
+  let occasionVector: number[] | null = null;
+  try {
+    occasionVector = await getPreferredOccasionVector(history, wardrobe, occasion);
+  } catch {
+    occasionVector = null;
   }
 
   // Group wardrobe
@@ -173,8 +209,7 @@ export async function suggestOutfits(
     history
       .filter(
         h =>
-          (new Date(today).getTime() - new Date(h.date).getTime()) /
-            (1000 * 60 * 60 * 24) < skipDays
+          (new Date(today).getTime() - new Date(h.date).getTime()) / (1000 * 60 * 60 * 24) < skipDays
       )
       .map(h => h.outfitIds.join(','))
   );
@@ -240,13 +275,23 @@ export async function suggestOutfits(
       const matchHistory = history.find(h => h.outfitIds.join(',') === idsKey);
       if (matchHistory?.liked) feedbackBonus = 1.08;
 
-      // Vector similarity (relevance)
+      // --------- USER LEARNING: Vector similarity ---------
       let vecSim: number = 0;
       try {
         const outfitDesc = combo.map(i => `${i.category} ${i.color}`).join(' ');
         const outfitVector = await embedText(outfitDesc);
-        const sim = computeCosineSimilarity(userVector, outfitVector);
-        vecSim = typeof sim === 'number' && !isNaN(sim) ? sim : 0;
+
+        let userSim = computeCosineSimilarity(userVector, outfitVector);
+
+        // If user has a learned "look" for this occasion, blend that similarity in!
+        let occasionSim = 0;
+        if (occasionVector) {
+          occasionSim = computeCosineSimilarity(occasionVector, outfitVector);
+        }
+        // Weighted: 70% standard match, 30% occasion-preferred look
+        vecSim = occasionVector
+          ? (userSim * 0.7 + occasionSim * 0.3)
+          : userSim;
       } catch (e) {
         vecSim = 0;
       }

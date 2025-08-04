@@ -17,6 +17,7 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, WardrobeItem } from '../navigation/types.ts';
 import Purchases from 'react-native-purchases';
+import { Ionicons } from '@expo/vector-icons';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 const screenWidth = Dimensions.get('window').width;
@@ -126,6 +127,17 @@ export default function WardrobeScreen() {
     navigation.navigate('AddItem');
   };
 
+  // Floating Back Button
+  const BackButton = () => (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={() => navigation.goBack()}
+      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+    >
+      <Ionicons name="arrow-back" size={28} color="#222" />
+    </TouchableOpacity>
+  );
+
   const renderItem = ({ item }: { item: WardrobeItem }) => {
     const selected = selectedIds.includes(item.id);
     return (
@@ -159,9 +171,10 @@ export default function WardrobeScreen() {
 
   return (
     <View style={{ flex: 1 }}>
+      <BackButton />
       {loading && <ActivityIndicator size="large" style={{ marginTop: 20 }} />}
       <FlatList
-        contentContainerStyle={styles.grid}
+        contentContainerStyle={[styles.grid, { paddingTop: 36 }]}
         data={wardrobe}
         renderItem={renderItem}
         keyExtractor={(item) => item.id}
@@ -208,6 +221,16 @@ export default function WardrobeScreen() {
 }
 
 const styles = StyleSheet.create({
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
   grid: {
     padding: 16,
     paddingBottom: 90,

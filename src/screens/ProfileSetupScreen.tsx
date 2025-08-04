@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Button,
   StyleSheet,
   ActivityIndicator,
   Alert,
@@ -12,12 +11,10 @@ import {
 import { Picker } from '@react-native-picker/picker';
 import { auth, db } from '../firebase.ts';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
-
-type ProfileSetupScreenProps = {
-  navigation: NativeStackNavigationProp<RootStackParamList, 'ProfileSetup'>;
-};
 
 const STYLE_OPTIONS = [
   'Minimalist', 'Streetwear', 'Athleisure', 'Classic', 'Business',
@@ -35,12 +32,15 @@ const bodyTypeOptions = [
   'Pear-Shaped', 'Hourglass', 'Rectangle', 'Inverted Triangle'
 ];
 
-export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenProps) {
+export default function ProfileSetupScreen({ navigation }: { navigation: NativeStackNavigationProp<RootStackParamList, 'ProfileSetup'> }) {
   const [skinTone, setSkinTone] = useState('');
   const [bodyType, setBodyType] = useState('');
   const [preferredStyles, setPreferredStyles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  // If navigation is not passed as a prop, fallback to useNavigation
+  const nav = navigation || useNavigation();
 
   useEffect(() => {
     const loadProfile = async () => {
@@ -81,7 +81,7 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
         preferredStyles,
       }, { merge: true });
       Alert.alert('Success', 'Your profile has been saved.');
-      if (navigation?.canGoBack()) navigation.goBack();
+      if (nav?.canGoBack?.()) nav.goBack();
     } catch (err) {
       console.error('Error saving profile:', err);
       Alert.alert('Error', 'Failed to save profile.');
@@ -106,6 +106,13 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => nav.goBack()}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+        >
+          <Ionicons name="arrow-back" size={28} color="#222" />
+        </TouchableOpacity>
         <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
@@ -113,7 +120,16 @@ export default function ProfileSetupScreen({ navigation }: ProfileSetupScreenPro
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.header}>Complete Your Style Profile</Text>
+      {/* Back Button */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => nav.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
+      <Text style={[styles.header, { marginTop: 36 }]}>Complete Your Style Profile</Text>
 
       <Text style={styles.label}>Skin Tone</Text>
       <View style={styles.pickerWrapper}>
@@ -178,12 +194,23 @@ const styles = StyleSheet.create({
     padding: 20,
     backgroundColor: '#fff',
   },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
   header: {
     fontSize: 24,
     fontWeight: 'bold',
     textAlign: 'center',
     marginBottom: 20,
     color: '#222',
+    // marginTop: 36,  // now set inline above
   },
   label: {
     fontSize: 16,

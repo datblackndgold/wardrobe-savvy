@@ -13,7 +13,6 @@ import { collection, getDocs } from 'firebase/firestore';
 import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-// Import your soft cap constants
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
 const CELL_SIZE = 16;
@@ -41,7 +40,7 @@ export default function WardrobeInsightsScreen() {
   const navigation = useNavigation();
   const route = useRoute();
 
-  // Gating: Capital "P"
+  // Pro status checker (Capital "P")
   const fetchProStatus = async () => {
     try {
       // @ts-ignore
@@ -98,9 +97,21 @@ export default function WardrobeInsightsScreen() {
     fetchData();
   }, []);
 
+  // Floating Back Button
+  const BackButton = () => (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={() => navigation.goBack()}
+      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+    >
+      <Ionicons name="arrow-back" size={28} color="#222" />
+    </TouchableOpacity>
+  );
+
   if (loading) {
     return (
       <View style={styles.loaderContainer}>
+        <BackButton />
         <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
@@ -160,7 +171,8 @@ export default function WardrobeInsightsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Text style={styles.sectionTitle}>🗓️ Usage Heatmap (Last 12 Months)</Text>
+      <BackButton />
+      <Text style={[styles.sectionTitle, { marginTop: 36 }]}>🗓️ Usage Heatmap (Last 12 Months)</Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={styles.calendar}>
@@ -237,6 +249,16 @@ export default function WardrobeInsightsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff', padding: 16 },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
   loaderContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -249,6 +271,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     marginBottom: 10,
     color: '#222',
+    // marginTop: 36 now set inline above for top element
   },
   calendar: { flexDirection: 'row', paddingVertical: 4 },
   weekColumn: { flexDirection: 'column' },

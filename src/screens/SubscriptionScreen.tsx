@@ -128,9 +128,21 @@ export default function SubscriptionScreen() {
     }
   };
 
+  // Floating Back Button
+  const BackButton = () => (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={() => navigation.goBack()}
+      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+    >
+      <Ionicons name="arrow-back" size={28} color="#222" />
+    </TouchableOpacity>
+  );
+
   if (loading) {
     return (
       <View style={styles.center}>
+        <BackButton />
         <ActivityIndicator size="large" color="#3887fd" />
       </View>
     );
@@ -138,7 +150,8 @@ export default function SubscriptionScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <View style={styles.headerSection}>
+      <BackButton />
+      <View style={[styles.headerSection, { marginTop: 36 }]}>
         <Ionicons name="star" size={52} color="#3887fd" style={{ marginBottom: 8 }} />
         <Text style={styles.title}>Unlock Wardrobe Savvy Pro</Text>
         <Text style={styles.subtitle}>7-Day Free Trial • Cancel Anytime</Text>
@@ -197,6 +210,16 @@ const styles = StyleSheet.create({
     padding: 18,
     backgroundColor: '#f9f9f9',
     paddingBottom: 60,
+  },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
   },
   center: {
     flex: 1,

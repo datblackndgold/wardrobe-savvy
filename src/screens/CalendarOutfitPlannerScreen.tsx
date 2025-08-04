@@ -38,7 +38,7 @@ export default function CalendarOutfitPlannerScreen() {
   const navigation = useNavigation();
   const route = useRoute();
 
-  // Pro status checker (Capital P!)
+  // Pro status checker
   const fetchProStatus = async () => {
     try {
       // @ts-ignore
@@ -86,7 +86,7 @@ export default function CalendarOutfitPlannerScreen() {
     })();
   }, [uid, isPro]);
 
-  // Cap logic: allow up to X planned events for free
+  // Cap logic
   const plannedCount = Object.keys(plannedOutfits).length;
   const atFreeLimit = !isPro && plannedCount >= FREE_LIMITS.planner;
   const canPlanMore =
@@ -117,7 +117,7 @@ export default function CalendarOutfitPlannerScreen() {
   const handleSaveOutfit = async () => {
     if (!suggestion || !selectedDate) return;
 
-    // 🚩 Free: allow updating existing, but no new adds past cap
+    // Free: allow updating existing, but no new adds past cap
     if (!isPro && !plannedOutfits[selectedDate] && plannedCount >= FREE_LIMITS.planner) {
       Alert.alert(
         'Upgrade Required',
@@ -172,6 +172,15 @@ export default function CalendarOutfitPlannerScreen() {
 
   return (
     <View style={styles.container}>
+      {/* === Back Button === */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => navigation.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
       <Text style={styles.header}>Outfit Calendar</Text>
 
       <Calendar
@@ -261,7 +270,17 @@ export default function CalendarOutfitPlannerScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 16, backgroundColor: '#fff' },
-  header: { fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginVertical: 10 },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
+  header: { fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginVertical: 10, marginTop: 36 },
   calendar: { borderRadius: 12, marginBottom: 20 },
   section: { marginTop: 10 },
   selectedDateText: { fontSize: 16, fontWeight: '600', marginBottom: 10 },

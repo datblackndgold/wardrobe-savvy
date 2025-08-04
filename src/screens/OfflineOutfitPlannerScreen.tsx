@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   ScrollView,
+  TouchableOpacity,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { auth, db } from '../firebase.ts';
@@ -16,6 +17,8 @@ import {
 } from 'firebase/firestore';
 import { WardrobeItem, WardrobeItemWithScore, suggestOutfits } from '../utils/matching.ts';
 import { saveWardrobeCache, loadWardrobeCache } from '../utils/localCache.ts';
+import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
 
 export default function OfflineOutfitPlannerScreen() {
   const uid = auth.currentUser?.uid;
@@ -24,6 +27,8 @@ export default function OfflineOutfitPlannerScreen() {
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [isConnected, setIsConnected] = useState<boolean>(true);
+
+  const navigation = useNavigation();
 
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener(state => {
@@ -70,6 +75,14 @@ export default function OfflineOutfitPlannerScreen() {
   if (loading) {
     return (
       <View style={styles.loader}>
+        {/* Back Button */}
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+        >
+          <Ionicons name="arrow-back" size={28} color="#222" />
+        </TouchableOpacity>
         <ActivityIndicator size="large" color="#3887fd" />
         <Text style={styles.loadingText}>Loading wardrobe and generating outfits...</Text>
       </View>
@@ -78,7 +91,16 @@ export default function OfflineOutfitPlannerScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.status}>
+      {/* Back Button */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => navigation.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
+      <Text style={[styles.status, { marginTop: 36 }]}>
         {isConnected ? '🟢 You are online' : '🔴 Offline mode: using cached data'}
       </Text>
 
@@ -114,6 +136,16 @@ const styles = StyleSheet.create({
     padding: 16,
     backgroundColor: '#fff',
     flexGrow: 1,
+  },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
   },
   loader: {
     flex: 1,
@@ -168,4 +200,3 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 });
-

@@ -1,10 +1,7 @@
-// ✅ Fully updated and polished EditItemScreen.tsx
-
 import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Button,
   StyleSheet,
   ActivityIndicator,
   Alert,
@@ -17,6 +14,7 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { deleteObject, ref as storageRef } from 'firebase/storage';
 import { auth, db, storage } from '../firebase.ts';
+import { Ionicons } from '@expo/vector-icons';
 
 const colors: string[] = [
   'Beige', 'Black', 'Blue', 'Brown', 'Burgundy', 'Charcoal', 'Coral', 'Gold',
@@ -84,6 +82,7 @@ export default function EditItemScreen() {
       }
     };
     fetchItem();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
   const handleSave = async () => {
@@ -129,6 +128,15 @@ export default function EditItemScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      {/* === Back Button === */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => navigation.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
       <Text style={styles.header}>Edit Wardrobe Item</Text>
       <Image
         source={imageUrl ? { uri: imageUrl } : require('../../assets/placeholder.png')}
@@ -186,7 +194,17 @@ export default function EditItemScreen() {
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, padding: 20, backgroundColor: '#fff' },
-  header: { fontSize: 22, fontWeight: 'bold', marginBottom: 20, textAlign: 'center' },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
+  header: { fontSize: 22, fontWeight: 'bold', marginBottom: 20, textAlign: 'center', marginTop: 36 },
   image: {
     width: '100%',
     height: 200,

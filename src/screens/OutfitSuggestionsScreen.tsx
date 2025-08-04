@@ -48,6 +48,9 @@ export default function OutfitSuggestionsScreen() {
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string, tempF: number, tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
+  // NEW: Feedback history for ML
+  const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
+
   // 🔥 Fetch Pro status and saved outfit count
   const fetchProAndSavedCount = async () => {
     try {
@@ -64,6 +67,22 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
+  // NEW: Fetch feedback history (with occasion)
+  const fetchFeedbackHistory = async () => {
+    if (!userId) {
+      setOutfitHistory([]);
+      return;
+    }
+    const feedbackSnap = await getDocs(collection(doc(db, 'users', userId), 'outfitFeedback'));
+    const history = feedbackSnap.docs.map(d => ({
+      outfitIds: (d.data().items || []).map((i: any) => i.id),
+      date: d.data().createdAt?.toDate?.() ? d.data().createdAt.toDate().toISOString() : new Date().toISOString(),
+      liked: d.data().liked,
+      occasion: d.data().occasion,
+    }));
+    setOutfitHistory(history);
+  };
+
   // 🔥 Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
     if (route.params && typeof route.params.onProUpgrade === "function") {
@@ -76,6 +95,11 @@ export default function OutfitSuggestionsScreen() {
   useEffect(() => {
     fetchProAndSavedCount();
   }, [userId]);
+
+  // Fetch feedback history on mount and when occasion changes
+  useEffect(() => {
+    fetchFeedbackHistory();
+  }, [userId, occasion]);
 
   useEffect(() => {
     if (!userId) return;
@@ -91,12 +115,12 @@ export default function OutfitSuggestionsScreen() {
     })();
   }, [userId]);
 
+  // Generate suggestions with outfit history (for AI/ML)
   useEffect(() => {
     if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
       setLoading(false);
       return;
     }
-
     setLoading(true);
     (async () => {
       try {
@@ -105,7 +129,8 @@ export default function OutfitSuggestionsScreen() {
           skinTone,
           bodyType,
           occasion,
-          weather
+          weather,
+          outfitHistory
         );
         setSuggestions(results);
       } catch (err) {
@@ -114,7 +139,7 @@ export default function OutfitSuggestionsScreen() {
         setLoading(false);
       }
     })();
-  }, [wardrobe, skinTone, bodyType, occasion, weather, userId]);
+  }, [wardrobe, skinTone, bodyType, occasion, weather, userId, outfitHistory]);
 
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
     if (!userId) return;
@@ -148,6 +173,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
+  // --- UPDATED: Save feedback with occasion ---
   const submitFeedback = async (outfit: WardrobeItemWithScore[], liked: boolean) => {
     if (!userId) return;
 
@@ -169,8 +195,10 @@ export default function OutfitSuggestionsScreen() {
       await addDoc(feedbackRef, {
         items: validItems,
         liked,
+        occasion: occasion ?? null,
         createdAt: new Date(),
       });
+      await fetchFeedbackHistory();
       Toast.show({
         type: 'success',
         text1: `Thanks for your feedback!`,
@@ -197,10 +225,22 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
+  // Floating Back Button (always visible)
+  const BackButton = () => (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={() => navigation.goBack()}
+      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+    >
+      <Ionicons name="arrow-back" size={28} color="#222" />
+    </TouchableOpacity>
+  );
+
   if (!skinTone || !bodyType) {
     return (
       <View style={styles.container}>
-        <Text style={styles.errorText}>
+        <BackButton />
+        <Text style={[styles.errorText, { marginTop: 36 }]}>
           Please complete your profile (skin tone and body type) to get outfit suggestions.
         </Text>
       </View>
@@ -211,7 +251,8 @@ export default function OutfitSuggestionsScreen() {
   if (!isPro) {
     return (
       <View style={styles.container}>
-        <Text style={styles.sectionTitle}>AI Outfit Suggestions</Text>
+        <BackButton />
+        <Text style={[styles.sectionTitle, { marginTop: 36 }]}>AI Outfit Suggestions</Text>
         {loading ? (
           <ActivityIndicator size="large" style={styles.loader} />
         ) : suggestions.length === 0 ? (
@@ -282,7 +323,8 @@ export default function OutfitSuggestionsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.section}>
+      <BackButton />
+      <View style={[styles.section, { marginTop: 36 }]}>
         <Text style={styles.sectionTitle}>🌤️ Weather-based suggestions (optional)</Text>
         <Text style={styles.infoText}>
           Enter a city (e.g. <Text style={styles.italic}>Atlanta</Text>) and tap Get Weather.
@@ -325,6 +367,7 @@ export default function OutfitSuggestionsScreen() {
         onPress={() => {
           setLoading(true);
           setSuggestions([]);
+          fetchFeedbackHistory();
         }}
         disabled={loading}
         color="#3887fd"
@@ -387,6 +430,16 @@ export default function OutfitSuggestionsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f9f9f9', padding: 16 },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
   section: { marginBottom: 16 },
   sectionTitle: { fontWeight: 'bold', fontSize: 16, marginBottom: 4 },
   infoText: { fontSize: 14, color: '#666' },

@@ -57,7 +57,7 @@ export default function FavoritesScreen() {
   const route = useRoute();
   const uid = auth.currentUser?.uid;
 
-  // Pro status checker (Capital P!)
+  // Pro status checker
   const fetchProStatus = async () => {
     try {
       // @ts-ignore
@@ -84,6 +84,7 @@ export default function FavoritesScreen() {
   useEffect(() => {
     if (!uid) return;
     loadFavorites();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, isPro]);
 
   const loadFavorites = async () => {
@@ -168,8 +169,17 @@ export default function FavoritesScreen() {
   if (!isPro && wardrobeFavorites.length === 0 && outfitFavorites.length === 0 && !loading) {
     return (
       <View style={styles.center}>
+        {/* Back Button */}
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+        >
+          <Ionicons name="arrow-back" size={28} color="#222" />
+        </TouchableOpacity>
+
         <Ionicons name="star" size={60} color="#ffd700" style={{ marginBottom: 16 }} />
-        <Text style={styles.heading}>Unlock Favorites</Text>
+        <Text style={[styles.heading, { marginTop: 36 }]}>Unlock Favorites</Text>
         <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
           Save and view your favorite items and outfits by upgrading to Wardrobe Savvy Pro.
         </Text>
@@ -187,10 +197,19 @@ export default function FavoritesScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      {/* === Back Button === */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => navigation.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
       {/* Wardrobe Items */}
       {wardrobeFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.heading}>
+          <Text style={[styles.heading, { marginTop: 36 }]}>
             Favorite Items <Text style={styles.counter}>({wardrobeFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favorites})</Text>
           </Text>
           <FlatList
@@ -244,7 +263,7 @@ export default function FavoritesScreen() {
       {/* Outfits */}
       {outfitFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={styles.heading}>
+          <Text style={[styles.heading, { marginTop: 36 }]}>
             Saved Outfits <Text style={styles.counter}>({outfitFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favoritesOutfits})</Text>
           </Text>
           {outfitFavorites.map((outfit, idx) => (
@@ -298,7 +317,7 @@ export default function FavoritesScreen() {
         </View>
       )}
 
-      {/* Loader (in case you navigate back here before data is loaded) */}
+      {/* Loader */}
       {loading && (
         <View style={{ marginTop: 32 }}>
           <ActivityIndicator size="large" color="#3887fd" />
@@ -310,12 +329,23 @@ export default function FavoritesScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 40 },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   heading: {
     fontSize: 20,
     fontWeight: '600',
     marginBottom: 10,
     color: '#222',
+    // marginTop: 36, // Now set inline above for clarity
   },
   counter: {
     fontSize: 15,

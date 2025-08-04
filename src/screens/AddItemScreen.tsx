@@ -21,6 +21,7 @@ import { categoryMap } from '../utils/categoryMap.ts';
 import { colors, colorSwatchHex, colorMap } from '../utils/colorMap.ts';
 import Purchases from 'react-native-purchases';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 
 const categories: string[] = Object.values(categoryMap);
 
@@ -244,6 +245,15 @@ export default function AddItemScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      {/* === Back Button === */}
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => navigation.goBack()}
+        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      >
+        <Ionicons name="arrow-back" size={28} color="#222" />
+      </TouchableOpacity>
+
       <Text style={styles.title}>Add New Wardrobe Item</Text>
 
       <View style={styles.buttonGroup}>
@@ -340,7 +350,17 @@ export default function AddItemScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 20, backgroundColor: '#f9f9f9', flexGrow: 1 },
-  title: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 16 },
+  backButton: {
+    position: 'absolute',
+    top: 12,
+    left: 5,
+    zIndex: 20,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 24,
+    padding: 4,
+    elevation: 2,
+  },
+  title: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 16, marginTop: 36 },
   button: { backgroundColor: '#3887fd', padding: 14, borderRadius: 10, marginVertical: 6, alignItems: 'center' },
   buttonText: { color: '#fff', fontWeight: 'bold' },
   card: { backgroundColor: '#fff', padding: 10, borderRadius: 12, marginTop: 12, marginBottom: 20 },
