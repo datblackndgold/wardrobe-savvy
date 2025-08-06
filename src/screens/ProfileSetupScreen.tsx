@@ -1,3 +1,5 @@
+/// <reference types="react-native-toast-message" />
+
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -10,11 +12,13 @@ import {
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import { auth, db } from '../firebase.ts';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
+import { getAuth, deleteUser } from 'firebase/auth';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types.ts';
+import Toast from 'react-native-toast-message';
 
 const STYLE_OPTIONS = [
   'Minimalist', 'Streetwear', 'Athleisure', 'Classic', 'Business',
@@ -32,14 +36,17 @@ const bodyTypeOptions = [
   'Pear-Shaped', 'Hourglass', 'Rectangle', 'Inverted Triangle'
 ];
 
-export default function ProfileSetupScreen({ navigation }: { navigation: NativeStackNavigationProp<RootStackParamList, 'ProfileSetup'> }) {
+export default function ProfileSetupScreen({
+  navigation,
+}: {
+  navigation: NativeStackNavigationProp<RootStackParamList, 'ProfileSetup'>;
+}) {
   const [skinTone, setSkinTone] = useState('');
   const [bodyType, setBodyType] = useState('');
   const [preferredStyles, setPreferredStyles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // If navigation is not passed as a prop, fallback to useNavigation
   const nav = navigation || useNavigation();
 
   useEffect(() => {
@@ -75,11 +82,15 @@ export default function ProfileSetupScreen({ navigation }: { navigation: NativeS
       setSaving(true);
       const uid = auth.currentUser?.uid;
       if (!uid) throw new Error('User not logged in');
-      await setDoc(doc(db, 'users', uid), {
-        skinTone,
-        bodyType,
-        preferredStyles,
-      }, { merge: true });
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          skinTone,
+          bodyType,
+          preferredStyles,
+        },
+        { merge: true }
+      );
       Alert.alert('Success', 'Your profile has been saved.');
       if (nav?.canGoBack?.()) nav.goBack();
     } catch (err) {
@@ -103,6 +114,40 @@ export default function ProfileSetupScreen({ navigation }: { navigation: NativeS
     );
   };
 
+  const handleDeleteAccount = async () => {
+    try {
+      const user = getAuth().currentUser;
+      if (user) {
+        await deleteDoc(doc(db, 'users', user.uid));
+        await deleteUser(user);
+        // @ts-ignore
+        Toast.show({
+          type: 'success',
+          text1: 'Account Deleted',
+          text2: 'Your account has been removed.',
+          position: 'bottom',
+        });
+        nav.reset({ index: 0, routes: [{ name: 'Login' }] });
+      } else {
+        Alert.alert('Error', 'No user is currently signed in.');
+      }
+    } catch (error) {
+      console.error('Delete error:', error);
+      Alert.alert('Error', 'Re-authentication required before deletion.');
+    }
+  };
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete Your Account?',
+      'This will permanently delete your account and all data.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: handleDeleteAccount },
+      ]
+    );
+  };
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -120,7 +165,6 @@ export default function ProfileSetupScreen({ navigation }: { navigation: NativeS
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* Back Button */}
       <TouchableOpacity
         style={styles.backButton}
         onPress={() => nav.goBack()}
@@ -183,6 +227,13 @@ export default function ProfileSetupScreen({ navigation }: { navigation: NativeS
         >
           <Text style={styles.resetText}>Reset</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.button, styles.deleteButton]}
+          onPress={confirmDelete}
+        >
+          <Text style={styles.buttonText}>Delete My Account</Text>
+        </TouchableOpacity>
       </View>
     </ScrollView>
   );
@@ -210,7 +261,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 20,
     color: '#222',
-    // marginTop: 36,  // now set inline above
   },
   label: {
     fontSize: 16,
@@ -274,6 +324,9 @@ const styles = StyleSheet.create({
   },
   resetButton: {
     backgroundColor: '#f0f0f0',
+  },
+  deleteButton: {
+    backgroundColor: '#ff3b30',
   },
   buttonText: {
     color: '#fff',

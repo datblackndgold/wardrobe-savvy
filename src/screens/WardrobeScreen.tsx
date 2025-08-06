@@ -20,8 +20,12 @@ import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 
+// Responsive adjustments
 const screenWidth = Dimensions.get('window').width;
-const itemWidth = (screenWidth - 48) / 2;
+const isTablet = screenWidth >= 768;
+const itemGap = isTablet ? 32 : 16;
+const numColumns = isTablet ? 3 : 2;
+const itemWidth = (screenWidth - itemGap * (numColumns + 1)) / numColumns;
 
 export default function WardrobeScreen() {
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
@@ -142,7 +146,12 @@ export default function WardrobeScreen() {
     const selected = selectedIds.includes(item.id);
     return (
       <TouchableOpacity
-        style={[styles.card, selected && styles.selectedCard]}
+        style={[
+          styles.card,
+          { width: itemWidth },
+          selected && styles.selectedCard,
+          isTablet && styles.cardTablet,
+        ]}
         onPress={() => navigation.navigate('EditItem', { item })}
         onLongPress={() => handleSelect(item.id)}
         delayLongPress={200}
@@ -150,7 +159,7 @@ export default function WardrobeScreen() {
         <View style={styles.imageWrapper}>
           <Image
             source={item.imageUrl ? { uri: item.imageUrl } : require('../../assets/placeholder.png')}
-            style={styles.image}
+            style={[styles.image, isTablet && styles.imageTablet]}
             onLoadStart={() =>
               setImgLoadingMap((map) => ({ ...map, [item.id]: true }))}
             onLoadEnd={() =>
@@ -160,59 +169,59 @@ export default function WardrobeScreen() {
             <ActivityIndicator style={styles.imageLoader} size="small" color="#555" />
           )}
         </View>
-        <Text style={styles.cardLabel} numberOfLines={1}>
+        <Text style={[styles.cardLabel, isTablet && styles.cardLabelTablet]} numberOfLines={1}>
           {selected ? '✅ ' : ''}
           {item.category.charAt(0).toUpperCase() + item.category.slice(1)}
         </Text>
-        <Text style={styles.cardSub}>{item.color}</Text>
+        <Text style={[styles.cardSub, isTablet && styles.cardSubTablet]}>{item.color}</Text>
       </TouchableOpacity>
     );
   };
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: '#fff' }}>
       <BackButton />
       {loading && <ActivityIndicator size="large" style={{ marginTop: 20 }} />}
       <FlatList
-        contentContainerStyle={[styles.grid, { paddingTop: 36 }]}
+        contentContainerStyle={[styles.grid, isTablet && styles.gridTablet, { paddingTop: 36 }]}
         data={wardrobe}
         renderItem={renderItem}
         keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
+        numColumns={numColumns}
+        columnWrapperStyle={[styles.row, isTablet && styles.rowTablet]}
         ListEmptyComponent={
-          !loading ? <Text style={styles.empty}>No wardrobe items found.</Text> : null
+          !loading ? <Text style={[styles.empty, isTablet && styles.emptyTablet]}>No wardrobe items found.</Text> : null
         }
         refreshing={loading}
         onRefresh={fetchWardrobe}
         extraData={selectedIds}
       />
       {/* 🚩 Add button with soft cap progress */}
-      <View style={{ padding: 16, backgroundColor: '#fff', borderTopColor: '#eee', borderTopWidth: 1 }}>
+      <View style={[styles.bottomBar, isTablet && styles.bottomBarTablet]}>
         <Button
           title={atCap ? "Unlock Unlimited Wardrobe Items" : "Add Item"}
           onPress={handleAddItem}
           color={atCap ? "#007aff" : "#3887fd"}
         />
-        {/* Show count/progress for free users */}
         {!isPro && (
-          <Text style={styles.capNotice}>
+          <Text style={[styles.capNotice, isTablet && styles.capNoticeTablet]}>
             {wardrobe.length} / {FREE_LIMITS.wardrobeItems} items
           </Text>
         )}
-        {/* Upgrade button if at free limit */}
         {atCap && (
           <TouchableOpacity
-            style={styles.upgradeBtn}
+            style={[styles.upgradeBtn, isTablet && styles.upgradeBtnTablet]}
             onPress={() => navigation.navigate('Subscription')}
           >
-            <Text style={styles.upgradeText}>Go Pro for Unlimited Items</Text>
+            <Text style={[styles.upgradeText, isTablet && styles.upgradeTextTablet]}>
+              Go Pro for Unlimited Items
+            </Text>
           </TouchableOpacity>
         )}
       </View>
       {selectedIds.length > 0 && (
-        <View style={styles.deleteBar}>
-          <Text style={styles.deleteText}>{selectedIds.length} selected</Text>
+        <View style={[styles.deleteBar, isTablet && styles.deleteBarTablet]}>
+          <Text style={[styles.deleteText, isTablet && styles.deleteTextTablet]}>{selectedIds.length} selected</Text>
           <Button title="Delete Selected" color="#D32F2F" onPress={handleDeleteSelected} />
         </View>
       )}
@@ -235,18 +244,30 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 90,
   },
+  gridTablet: {
+    padding: 32,
+    paddingBottom: 140,
+  },
   row: {
     justifyContent: 'space-between',
     marginBottom: 16,
   },
+  rowTablet: {
+    marginBottom: 28,
+  },
   card: {
-    width: itemWidth,
     borderRadius: 10,
     backgroundColor: '#f9f9f9',
     padding: 8,
     elevation: 2,
     borderWidth: 1,
     borderColor: '#eee',
+    marginBottom: 0,
+  },
+  cardTablet: {
+    borderRadius: 18,
+    padding: 18,
+    elevation: 3,
   },
   selectedCard: {
     borderColor: '#3887fd',
@@ -263,6 +284,10 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
     backgroundColor: '#ccc',
   },
+  imageTablet: {
+    height: 200,
+    borderRadius: 14,
+  },
   imageLoader: {
     position: 'absolute',
     top: '40%',
@@ -275,15 +300,71 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#333',
   },
+  cardLabelTablet: {
+    fontSize: 20,
+    marginTop: 16,
+  },
   cardSub: {
     fontSize: 13,
     color: '#666',
+  },
+  cardSubTablet: {
+    fontSize: 16,
   },
   empty: {
     textAlign: 'center',
     marginTop: 50,
     fontSize: 17,
     color: '#999',
+  },
+  emptyTablet: {
+    fontSize: 24,
+    marginTop: 80,
+  },
+  bottomBar: {
+    padding: 16,
+    backgroundColor: '#fff',
+    borderTopColor: '#eee',
+    borderTopWidth: 1,
+  },
+  bottomBarTablet: {
+    padding: 32,
+    borderTopWidth: 2,
+  },
+  capNotice: {
+    textAlign: 'center',
+    color: '#555',
+    fontSize: 13,
+    marginTop: 7,
+  },
+  capNoticeTablet: {
+    fontSize: 18,
+    marginTop: 16,
+  },
+  upgradeBtn: {
+    backgroundColor: '#3887fd',
+    marginTop: 10,
+    borderRadius: 8,
+    alignSelf: 'center',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+  },
+  upgradeBtnTablet: {
+    paddingHorizontal: 40,
+    paddingVertical: 18,
+    marginTop: 22,
+    borderRadius: 14,
+  },
+  upgradeText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 15,
+    textAlign: 'center',
+    letterSpacing: 0.2,
+  },
+  upgradeTextTablet: {
+    fontSize: 22,
+    letterSpacing: 0.4,
   },
   deleteBar: {
     position: 'absolute',
@@ -299,30 +380,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     elevation: 8,
   },
+  deleteBarTablet: {
+    padding: 36,
+  },
   deleteText: {
     fontSize: 16,
     fontWeight: 'bold',
     color: '#D32F2F',
   },
-  capNotice: {
-    textAlign: 'center',
-    color: '#555',
-    fontSize: 13,
-    marginTop: 7,
-  },
-  upgradeBtn: {
-    backgroundColor: '#3887fd',
-    marginTop: 10,
-    borderRadius: 8,
-    alignSelf: 'center',
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-  },
-  upgradeText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 15,
-    textAlign: 'center',
-    letterSpacing: 0.2,
+  deleteTextTablet: {
+    fontSize: 22,
   },
 });

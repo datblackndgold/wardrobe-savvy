@@ -1,3 +1,5 @@
+/// <reference types="react-native-toast-message" />
+
 import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import Purchases from 'react-native-purchases';
@@ -24,7 +26,7 @@ import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
 import { RootStackParamList } from './src/navigation/types.ts';
 import ToastWrapper from './src/components/ToastWrapper.tsx';
 
-// Get API keys from environment variables
+// Load RevenueCat API keys from .env
 const iosAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 const androidAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
 
@@ -61,19 +63,17 @@ function RootNavigator() {
 
 export default function App() {
   useEffect(() => {
-    // Debug logs to verify environment variables
+    // RevenueCat initialization and debug logging
     console.log('--- RevenueCat Initialization ---');
     console.log('RC iOS API Key:', iosAPIKey);
     console.log('RC Android API Key:', androidAPIKey);
 
-    // Set RevenueCat log level
-    // @ts-ignore
-    Purchases.setLogLevel && Purchases.setLogLevel(Purchases.LOG_LEVEL?.VERBOSE || 4);
+    // @ts-ignore - log level not always available depending on SDK
+    Purchases.setLogLevel?.(Purchases.LOG_LEVEL?.VERBOSE ?? 4);
 
-    // Correct and future-proof SDK configuration for RevenueCat
     if (Platform.OS === 'ios') {
       if (iosAPIKey) {
-        // @ts-ignore
+        // @ts-ignore - configure expects { apiKey: string }
         Purchases.configure({ apiKey: iosAPIKey });
         console.log('Purchases.configure() called for iOS');
       } else {
@@ -81,7 +81,7 @@ export default function App() {
       }
     } else if (Platform.OS === 'android') {
       if (androidAPIKey) {
-        // @ts-ignore
+        // @ts-ignore - configure expects { apiKey: string }
         Purchases.configure({ apiKey: androidAPIKey });
         console.log('Purchases.configure() called for Android');
       } else {

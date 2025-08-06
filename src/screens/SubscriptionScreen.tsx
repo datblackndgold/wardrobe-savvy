@@ -7,10 +7,15 @@ import {
   Alert,
   ScrollView,
   TouchableOpacity,
+  Dimensions,
 } from 'react-native';
 import Purchases, { PurchasesPackage, PurchasesOffering } from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+
+// iPad/tablet detection
+const screenWidth = Dimensions.get('window').width;
+const isTablet = screenWidth >= 768;
 
 export default function SubscriptionScreen() {
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
@@ -131,11 +136,11 @@ export default function SubscriptionScreen() {
   // Floating Back Button
   const BackButton = () => (
     <TouchableOpacity
-      style={styles.backButton}
+      style={[styles.backButton, isTablet && styles.backButtonTablet]}
       onPress={() => navigation.goBack()}
       hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
     >
-      <Ionicons name="arrow-back" size={28} color="#222" />
+      <Ionicons name="arrow-back" size={isTablet ? 38 : 28} color="#222" />
     </TouchableOpacity>
   );
 
@@ -149,55 +154,55 @@ export default function SubscriptionScreen() {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
       <BackButton />
-      <View style={[styles.headerSection, { marginTop: 36 }]}>
-        <Ionicons name="star" size={52} color="#3887fd" style={{ marginBottom: 8 }} />
-        <Text style={styles.title}>Unlock Wardrobe Savvy Pro</Text>
-        <Text style={styles.subtitle}>7-Day Free Trial • Cancel Anytime</Text>
+      <View style={[styles.headerSection, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.headerSectionTablet]}>
+        <Ionicons name="star" size={isTablet ? 72 : 52} color="#3887fd" style={{ marginBottom: 8 }} />
+        <Text style={[styles.title, isTablet && styles.titleTablet]}>Unlock Wardrobe Savvy Pro</Text>
+        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>7-Day Free Trial • Cancel Anytime</Text>
       </View>
 
-      <View style={styles.featuresList}>
-        <Text style={styles.featureItem}>✔️ Unlimited favorites & outfits</Text>
-        <Text style={styles.featureItem}>✔️ Unlimited calendar planning</Text>
-        <Text style={styles.featureItem}>✔️ Advanced AI outfit suggestions</Text>
-        <Text style={styles.featureItem}>✔️ Priority support & early access</Text>
+      <View style={[styles.featuresList, isTablet && styles.featuresListTablet]}>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Unlimited favorites & outfits</Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Unlimited calendar planning</Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Advanced AI outfit suggestions</Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Priority support & early access</Text>
       </View>
 
       {offering?.availablePackages?.length ? (
         offering.availablePackages.map((pack) => (
-          <View key={pack.identifier} style={styles.card}>
-            <Text style={styles.packageTitle}>{pack.product.title}</Text>
-            <Text style={styles.packageDesc}>{pack.product.description}</Text>
-            <Text style={styles.packagePrice}>{pack.product.priceString}</Text>
+          <View key={pack.identifier} style={[styles.card, isTablet && styles.cardTablet]}>
+            <Text style={[styles.packageTitle, isTablet && styles.packageTitleTablet]}>{pack.product.title}</Text>
+            <Text style={[styles.packageDesc, isTablet && styles.packageDescTablet]}>{pack.product.description}</Text>
+            <Text style={[styles.packagePrice, isTablet && styles.packagePriceTablet]}>{pack.product.priceString}</Text>
             <TouchableOpacity
-              style={styles.upgradeButton}
+              style={[styles.upgradeButton, isTablet && styles.upgradeButtonTablet]}
               onPress={() => handlePurchase(pack)}
             >
-              <Text style={styles.upgradeButtonText}>
+              <Text style={[styles.upgradeButtonText, isTablet && styles.upgradeButtonTextTablet]}>
                 {pack.product.introPrice ? 'Start Free Trial' : 'Go Pro'}
               </Text>
             </TouchableOpacity>
           </View>
         ))
       ) : (
-        <Text style={styles.noPackages}>
+        <Text style={[styles.noPackages, isTablet && styles.noPackagesTablet]}>
           No subscription options available right now. Please check back soon.
         </Text>
       )}
 
-      <TouchableOpacity style={styles.restoreBtn} onPress={handleRestore}>
-        <Text style={styles.restoreBtnText}>Restore Purchase</Text>
+      <TouchableOpacity style={[styles.restoreBtn, isTablet && styles.restoreBtnTablet]} onPress={handleRestore}>
+        <Text style={[styles.restoreBtnText, isTablet && styles.restoreBtnTextTablet]}>Restore Purchase</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.checkBtn} onPress={checkSubscriptionStatus}>
-        <Text style={styles.checkBtnText}>Check Subscription Status</Text>
+      <TouchableOpacity style={[styles.checkBtn, isTablet && styles.checkBtnTablet]} onPress={checkSubscriptionStatus}>
+        <Text style={[styles.checkBtnText, isTablet && styles.checkBtnTextTablet]}>Check Subscription Status</Text>
       </TouchableOpacity>
-      <Text style={styles.statusLabel}>
-        Current Status: <Text style={styles.statusText}>{subStatus}</Text>
+      <Text style={[styles.statusLabel, isTablet && styles.statusLabelTablet]}>
+        Current Status: <Text style={[styles.statusText, isTablet && styles.statusTextTablet]}>{subStatus}</Text>
       </Text>
 
-      <Text style={styles.disclaimer}>
+      <Text style={[styles.disclaimer, isTablet && styles.disclaimerTablet]}>
         After your 7-day trial, your subscription will automatically continue unless canceled.
         You can manage or cancel anytime in your app store account.
       </Text>
@@ -211,6 +216,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#f9f9f9',
     paddingBottom: 60,
   },
+  containerTablet: {
+    paddingHorizontal: 90,
+    paddingBottom: 120,
+  },
   backButton: {
     position: 'absolute',
     top: 12,
@@ -220,6 +229,11 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 4,
     elevation: 2,
+  },
+  backButtonTablet: {
+    top: 30,
+    left: 28,
+    padding: 12,
   },
   center: {
     flex: 1,
@@ -231,15 +245,26 @@ const styles = StyleSheet.create({
     marginTop: 20,
     marginBottom: 16,
   },
+  headerSectionTablet: {
+    marginTop: 40,
+    marginBottom: 32,
+  },
   title: {
     fontSize: 26,
     fontWeight: '700',
     color: '#222',
   },
+  titleTablet: {
+    fontSize: 38,
+  },
   subtitle: {
     fontSize: 15,
     color: '#3887fd',
     fontWeight: '600',
+  },
+  subtitleTablet: {
+    fontSize: 22,
+    marginTop: 4,
   },
   featuresList: {
     backgroundColor: '#f0f4fc',
@@ -249,10 +274,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#e2eafc',
   },
+  featuresListTablet: {
+    padding: 28,
+    borderRadius: 18,
+    marginVertical: 24,
+  },
   featureItem: {
     fontSize: 15,
     color: '#444',
     marginVertical: 3,
+  },
+  featureItemTablet: {
+    fontSize: 20,
+    marginVertical: 7,
   },
   card: {
     borderRadius: 14,
@@ -263,19 +297,36 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     elevation: 2,
   },
+  cardTablet: {
+    borderRadius: 22,
+    padding: 32,
+    marginBottom: 32,
+  },
   packageTitle: {
     fontSize: 17,
     fontWeight: '700',
     color: '#3887fd',
   },
+  packageTitleTablet: {
+    fontSize: 24,
+  },
   packageDesc: {
     fontSize: 14,
     color: '#555',
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  packageDescTablet: {
+    fontSize: 19,
+    marginTop: 10,
   },
   packagePrice: {
     fontSize: 16,
     fontWeight: '600',
     color: '#222',
+  },
+  packagePriceTablet: {
+    fontSize: 22,
   },
   upgradeButton: {
     backgroundColor: '#3887fd',
@@ -284,10 +335,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
   },
+  upgradeButtonTablet: {
+    borderRadius: 12,
+    paddingVertical: 22,
+    marginTop: 18,
+  },
   upgradeButtonText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  upgradeButtonTextTablet: {
+    fontSize: 22,
   },
   restoreBtn: {
     marginTop: 12,
@@ -297,9 +356,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 30,
     paddingVertical: 10,
   },
+  restoreBtnTablet: {
+    marginTop: 24,
+    borderRadius: 12,
+    paddingHorizontal: 60,
+    paddingVertical: 22,
+  },
   restoreBtnText: {
     color: '#3887fd',
     fontWeight: 'bold',
+  },
+  restoreBtnTextTablet: {
+    fontSize: 19,
   },
   checkBtn: {
     marginTop: 14,
@@ -308,17 +376,54 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     padding: 12,
   },
+  checkBtnTablet: {
+    marginTop: 22,
+    borderRadius: 12,
+    padding: 20,
+  },
   checkBtnText: {
     color: '#fff',
     fontWeight: 'bold',
   },
-  statusLabel: { fontSize: 14, color: '#666', textAlign: 'center', marginTop: 9 },
-  statusText: { fontWeight: 'bold', color: '#3887fd', fontSize: 15 },
-  disclaimer: { fontSize: 12, color: '#aaa', textAlign: 'center', marginTop: 25 },
+  checkBtnTextTablet: {
+    fontSize: 18,
+  },
+  statusLabel: {
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
+    marginTop: 9,
+  },
+  statusLabelTablet: {
+    fontSize: 19,
+    marginTop: 18,
+  },
+  statusText: {
+    fontWeight: 'bold',
+    color: '#3887fd',
+    fontSize: 15,
+  },
+  statusTextTablet: {
+    fontSize: 20,
+  },
+  disclaimer: {
+    fontSize: 12,
+    color: '#aaa',
+    textAlign: 'center',
+    marginTop: 25,
+  },
+  disclaimerTablet: {
+    fontSize: 16,
+    marginTop: 40,
+  },
   noPackages: {
     color: '#888',
     fontSize: 15,
     textAlign: 'center',
     marginVertical: 20,
+  },
+  noPackagesTablet: {
+    fontSize: 20,
+    marginVertical: 36,
   },
 });

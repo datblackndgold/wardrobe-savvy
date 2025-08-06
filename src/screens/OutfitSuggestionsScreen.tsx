@@ -9,6 +9,7 @@ import {
   TextInput,
   Image,
   TouchableOpacity,
+  Dimensions,
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,6 +28,10 @@ import { generateOutfitExplanation } from '../utils/explanation.ts';
 import { fetchWeather } from '../utils/weather.ts';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
 const Toast = require('react-native-toast-message').default;
+
+// Responsive detection
+const screenWidth = Dimensions.get('window').width;
+const isTablet = screenWidth >= 768;
 
 export default function OutfitSuggestionsScreen() {
   const userId = auth.currentUser?.uid;
@@ -48,7 +53,6 @@ export default function OutfitSuggestionsScreen() {
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string, tempF: number, tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
-  // NEW: Feedback history for ML
   const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
 
   // 🔥 Fetch Pro status and saved outfit count
@@ -228,19 +232,19 @@ export default function OutfitSuggestionsScreen() {
   // Floating Back Button (always visible)
   const BackButton = () => (
     <TouchableOpacity
-      style={styles.backButton}
+      style={[styles.backButton, isTablet && styles.backButtonTablet]}
       onPress={() => navigation.goBack()}
       hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
     >
-      <Ionicons name="arrow-back" size={28} color="#222" />
+      <Ionicons name="arrow-back" size={isTablet ? 38 : 28} color="#222" />
     </TouchableOpacity>
   );
 
   if (!skinTone || !bodyType) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, isTablet && styles.containerTablet]}>
         <BackButton />
-        <Text style={[styles.errorText, { marginTop: 36 }]}>
+        <Text style={[styles.errorText, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.errorTextTablet]}>
           Please complete your profile (skin tone and body type) to get outfit suggestions.
         </Text>
       </View>
@@ -250,18 +254,18 @@ export default function OutfitSuggestionsScreen() {
   // Gating for free users with soft cap preview
   if (!isPro) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, isTablet && styles.containerTablet]}>
         <BackButton />
-        <Text style={[styles.sectionTitle, { marginTop: 36 }]}>AI Outfit Suggestions</Text>
+        <Text style={[styles.sectionTitle, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.sectionTitleTablet]}>AI Outfit Suggestions</Text>
         {loading ? (
           <ActivityIndicator size="large" style={styles.loader} />
         ) : suggestions.length === 0 ? (
-          <Text style={styles.infoText}>
+          <Text style={[styles.infoText, isTablet && styles.infoTextTablet]}>
             No suggestions available. Try adding at least a top, bottom, and accessory.
           </Text>
         ) : (
           <>
-            <Text style={{ color: '#444', fontWeight: 'bold', fontSize: 15, marginBottom: 8 }}>
+            <Text style={[{ color: '#444', fontWeight: 'bold', fontSize: isTablet ? 19 : 15, marginBottom: 8 }]}>
               Free Preview: Example Suggestion
             </Text>
             <FlatList
@@ -277,8 +281,8 @@ export default function OutfitSuggestionsScreen() {
                   explanationItems, skinTone, bodyType, occasion, weather
                 );
                 return (
-                  <View style={styles.outfitCard}>
-                    <Text style={styles.explanationText}>{explanation}</Text>
+                  <View style={[styles.outfitCard, isTablet && styles.outfitCardTablet]}>
+                    <Text style={[styles.explanationText, isTablet && styles.explanationTextTablet]}>{explanation}</Text>
                     <FlatList
                       data={outfit}
                       horizontal
@@ -286,7 +290,7 @@ export default function OutfitSuggestionsScreen() {
                       renderItem={({ item }) => (
                         <Image
                           source={{ uri: item.imageUrl }}
-                          style={styles.outfitImage}
+                          style={[styles.outfitImage, isTablet && styles.outfitImageTablet]}
                         />
                       )}
                       ListEmptyComponent={<Text>No items</Text>}
@@ -295,24 +299,24 @@ export default function OutfitSuggestionsScreen() {
                 );
               }}
             />
-            <View style={{ alignItems: 'center', marginTop: 24 }}>
-              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: 16 }}>
+            <View style={{ alignItems: 'center', marginTop: isTablet ? 36 : 24 }}>
+              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: isTablet ? 20 : 16 }}>
                 Saved outfits: {savedCount} / {FREE_LIMITS.savedOutfits}
               </Text>
-              <Ionicons name="lock-closed" size={48} color="#3887fd" style={{ marginBottom: 12 }} />
-              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>
+              <Ionicons name="lock-closed" size={isTablet ? 68 : 48} color="#3887fd" style={{ marginBottom: 12 }} />
+              <Text style={{ color: '#3887fd', fontWeight: 'bold', fontSize: isTablet ? 22 : 16, marginBottom: 4 }}>
                 Unlock Full AI Suggestions
               </Text>
-              <Text style={{ color: '#666', textAlign: 'center', marginBottom: 18 }}>
+              <Text style={{ color: '#666', textAlign: 'center', marginBottom: isTablet ? 24 : 18, fontSize: isTablet ? 16 : 14 }}>
                 Go Pro to see unlimited, personalized AI outfit recommendations and save unlimited looks!
               </Text>
               <TouchableOpacity
-                style={styles.upgradeButton}
+                style={[styles.upgradeButton, isTablet && styles.upgradeButtonTablet]}
                 onPress={() => navigation.navigate('Subscription', {
                   onProUpgrade: fetchProAndSavedCount,
                 })}
               >
-                <Text style={styles.upgradeText}>Go Pro</Text>
+                <Text style={[styles.upgradeText, isTablet && styles.upgradeTextTablet]}>Go Pro</Text>
               </TouchableOpacity>
             </View>
           </>
@@ -322,35 +326,35 @@ export default function OutfitSuggestionsScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isTablet && styles.containerTablet]}>
       <BackButton />
-      <View style={[styles.section, { marginTop: 36 }]}>
-        <Text style={styles.sectionTitle}>🌤️ Weather-based suggestions (optional)</Text>
-        <Text style={styles.infoText}>
+      <View style={[styles.section, { marginTop: isTablet ? 60 : 36 }]}>
+        <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>🌤️ Weather-based suggestions (optional)</Text>
+        <Text style={[styles.infoText, isTablet && styles.infoTextTablet]}>
           Enter a city (e.g. <Text style={styles.italic}>Atlanta</Text>) and tap Get Weather.
         </Text>
-        <View style={styles.weatherRow}>
+        <View style={[styles.weatherRow, isTablet && styles.weatherRowTablet]}>
           <TextInput
             value={city}
             onChangeText={setCity}
             placeholder="e.g. Atlanta"
-            style={styles.cityInput}
+            style={[styles.cityInput, isTablet && styles.cityInputTablet]}
           />
           <Button title="Get Weather" onPress={handleFetchWeather} disabled={fetchingWeather} />
         </View>
         {fetchingWeather && <ActivityIndicator size="small" style={{ marginTop: 4 }} />}
         {weatherInfo && (
-          <Text style={styles.weatherSummary}>
+          <Text style={[styles.weatherSummary, isTablet && styles.weatherSummaryTablet]}>
             {weatherInfo.condition} – {Math.round(weatherInfo.tempF)}°F / {Math.round(weatherInfo.tempC)}°C
           </Text>
         )}
-        {weatherError && <Text style={styles.errorText}>{weatherError}</Text>}
+        {weatherError && <Text style={[styles.errorText, isTablet && styles.errorTextTablet]}>{weatherError}</Text>}
       </View>
 
       <View style={styles.pickerRow}>
         <Picker
           selectedValue={occasion}
-          style={styles.picker}
+          style={[styles.picker, isTablet && styles.pickerTablet]}
           onValueChange={val => setOccasion(val)}
         >
           <Picker.Item label="Any Occasion" value={undefined} />
@@ -376,7 +380,7 @@ export default function OutfitSuggestionsScreen() {
       {loading ? (
         <ActivityIndicator size="large" style={styles.loader} />
       ) : suggestions.length === 0 ? (
-        <Text style={styles.infoText}>
+        <Text style={[styles.infoText, isTablet && styles.infoTextTablet]}>
           No suggestions available. Try adding at least a top, bottom, and accessory.
         </Text>
       ) : (
@@ -394,8 +398,8 @@ export default function OutfitSuggestionsScreen() {
             );
 
             return (
-              <View style={styles.outfitCard}>
-                <Text style={styles.explanationText}>{explanation}</Text>
+              <View style={[styles.outfitCard, isTablet && styles.outfitCardTablet]}>
+                <Text style={[styles.explanationText, isTablet && styles.explanationTextTablet]}>{explanation}</Text>
                 <FlatList
                   data={outfit}
                   horizontal
@@ -403,19 +407,19 @@ export default function OutfitSuggestionsScreen() {
                   renderItem={({ item }) => (
                     <Image
                       source={{ uri: item.imageUrl }}
-                      style={styles.outfitImage}
+                      style={[styles.outfitImage, isTablet && styles.outfitImageTablet]}
                     />
                   )}
                   ListEmptyComponent={<Text>No items</Text>}
                 />
                 <View style={styles.buttonRow}>
                   <TouchableOpacity onPress={() => submitFeedback(outfit, true)} style={styles.feedbackButton}>
-                    <Ionicons name="thumbs-up" size={20} color="#4CAF50" />
-                    <Text style={styles.feedbackText}>Like</Text>
+                    <Ionicons name="thumbs-up" size={isTablet ? 28 : 20} color="#4CAF50" />
+                    <Text style={[styles.feedbackText, isTablet && styles.feedbackTextTablet]}>Like</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => submitFeedback(outfit, false)} style={styles.feedbackButton}>
-                    <Ionicons name="thumbs-down" size={20} color="#E53935" />
-                    <Text style={styles.feedbackText}>Dislike</Text>
+                    <Ionicons name="thumbs-down" size={isTablet ? 28 : 20} color="#E53935" />
+                    <Text style={[styles.feedbackText, isTablet && styles.feedbackTextTablet]}>Dislike</Text>
                   </TouchableOpacity>
                   <Button title="Save" onPress={() => saveOutfit(outfit)} color="#3887fd" />
                 </View>
@@ -430,6 +434,7 @@ export default function OutfitSuggestionsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f9f9f9', padding: 16 },
+  containerTablet: { padding: 44, paddingTop: 60 },
   backButton: {
     position: 'absolute',
     top: 12,
@@ -440,14 +445,20 @@ const styles = StyleSheet.create({
     padding: 4,
     elevation: 2,
   },
+  backButtonTablet: { top: 30, left: 28, padding: 12 },
   section: { marginBottom: 16 },
   sectionTitle: { fontWeight: 'bold', fontSize: 16, marginBottom: 4 },
+  sectionTitleTablet: { fontSize: 22, marginBottom: 12 },
   infoText: { fontSize: 14, color: '#666' },
+  infoTextTablet: { fontSize: 19 },
   italic: { fontStyle: 'italic' },
   weatherRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
+  weatherRowTablet: { marginTop: 18 },
   weatherSummary: { marginTop: 8, fontSize: 14, color: '#3887fd' },
+  weatherSummaryTablet: { fontSize: 18, marginTop: 16 },
   pickerRow: { marginBottom: 16 },
   picker: { backgroundColor: '#fff', borderRadius: 6, height: 50 },
+  pickerTablet: { height: 60 },
   loader: { marginTop: 40 },
   cityInput: {
     flex: 1,
@@ -457,6 +468,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     backgroundColor: '#fff',
+  },
+  cityInputTablet: {
+    fontSize: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
   },
   outfitCard: {
     marginBottom: 24,
@@ -468,11 +484,21 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  outfitCardTablet: {
+    marginBottom: 40,
+    padding: 32,
+    borderRadius: 22,
+  },
   explanationText: {
     marginBottom: 12,
     fontSize: 14,
     color: '#333',
     lineHeight: 20,
+  },
+  explanationTextTablet: {
+    fontSize: 18,
+    marginBottom: 18,
+    lineHeight: 28,
   },
   outfitImage: {
     width: 90,
@@ -480,6 +506,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#eee',
     marginRight: 8,
+  },
+  outfitImageTablet: {
+    width: 140,
+    height: 140,
+    marginRight: 18,
+    borderRadius: 14,
   },
   buttonRow: {
     flexDirection: 'row',
@@ -500,11 +532,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#444',
   },
+  feedbackTextTablet: {
+    fontSize: 18,
+    marginLeft: 10,
+  },
   errorText: {
     color: '#e53935',
     fontSize: 15,
     textAlign: 'center',
     marginTop: 20,
+  },
+  errorTextTablet: {
+    fontSize: 22,
+    marginTop: 36,
   },
   upgradeButton: {
     marginTop: 10,
@@ -513,11 +553,21 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: 8,
   },
+  upgradeButtonTablet: {
+    paddingHorizontal: 50,
+    paddingVertical: 22,
+    borderRadius: 14,
+    marginTop: 24,
+  },
   upgradeText: {
     color: '#fff',
     fontWeight: 'bold',
     fontSize: 16,
     letterSpacing: 0.3,
     textAlign: 'center',
+  },
+  upgradeTextTablet: {
+    fontSize: 22,
+    letterSpacing: 0.5,
   },
 });
