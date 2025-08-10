@@ -10,6 +10,7 @@ export default {
     userInterfaceStyle: "light",
     newArchEnabled: true,
 
+    // Keep if you install expo-updates; otherwise remove this line
     runtimeVersion: { policy: "appVersion" },
 
     splash: {
@@ -18,12 +19,11 @@ export default {
       backgroundColor: "#ffffff"
     },
 
-    // ✅ Use your local minimal plugin
-    plugins: ["./plugins/withPurchases"],
+    // ✅ minimal plugin (Android billing only)
+    plugins: ["./plugins/withPurchases.cjs"],
 
     ios: {
       supportsTablet: true,
-      buildNumber: "1.0.9", // bump each submission
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       infoPlist: {
         NSCameraUsageDescription: "This app uses the camera to let you add clothes to your wardrobe.",
@@ -34,14 +34,11 @@ export default {
 
     android: {
       package: "com.bresolus.wardrobesavvy",
-      versionCode: 13,
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#ffffff"
       },
       edgeToEdgeEnabled: true
-      // Note: the plugin ensures com.android.vending.BILLING is in AndroidManifest.
-      // If you keep it in "permissions" too, it's harmless (idempotent).
     },
 
     web: { favicon: "./assets/favicon.png" },
