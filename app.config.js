@@ -10,8 +10,16 @@ export default {
     userInterfaceStyle: "light",
     newArchEnabled: true,
 
-    // Keep if you install expo-updates; otherwise remove this line
+    // OTA updates runtime version (requires expo-updates)
     runtimeVersion: { policy: "appVersion" },
+
+    // EAS Update configuration (required for `eas update`)
+    updates: {
+      url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539",
+      // Optional helpers while testing OTA:
+      // checkAutomatically: "ON_LOAD",
+      // fallbackToCacheTimeout: 0
+    },
 
     splash: {
       image: "./assets/splash-icon.png",
@@ -19,7 +27,7 @@ export default {
       backgroundColor: "#ffffff"
     },
 
-    // ✅ minimal plugin (Android billing only)
+    // Minimal plugin (Android BILLING only; no iOS entitlements)
     plugins: ["./plugins/withPurchases.cjs"],
 
     ios: {
