@@ -1,121 +1,144 @@
 // src/utils/purchases.ts
-import { Platform } from 'react-native';
+import { Platform } from "react-native";
 import PurchasesModule, {
+  LOG_LEVEL,
   PurchasesPackage,
   PurchasesOffering,
   CustomerInfo,
-} from 'react-native-purchases';
+} from "react-native-purchases";
 
 export type { PurchasesPackage, PurchasesOffering, CustomerInfo };
 
-// Env keys (set in EAS -> Build profile or .env via EXPO_PUBLIC_*)
+// Read from EAS env (EXPO_PUBLIC_*) injected at build time
 const IOS_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 const ANDROID_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
-const APP_ENV = process.env.EXPO_PUBLIC_ENV ?? 'development';
+const APP_ENV = process.env.EXPO_PUBLIC_ENV ?? "development";
 
-// Go through `any` to smooth over SDK typings/version differences.
 const core: any = PurchasesModule;
 
-type Listener = (info: CustomerInfo) => void;
+let configured = false;
 
-// Helper: always return { customerInfo } to avoid union types in callers
-function toCustomerInfoObject(res: any): { customerInfo: CustomerInfo } {
-  if (res?.customerInfo) return { customerInfo: res.customerInfo as CustomerInfo };
-  return { customerInfo: res as CustomerInfo };
+/** Configure RevenueCat exactly once. Call on app start. */
+export function configurePurchases(appUserID?: string | null) {
+  if (configured) return;
+
+  const apiKey = Platform.OS === "ios" ? IOS_KEY : ANDROID_KEY;
+  if (!apiKey || apiKey.trim().length < 8) {
+    console.warn(
+      "[Purchases] Missing RevenueCat SDK key. Check EXPO_PUBLIC_REVENUECAT_* env."
+    );
+    return;
+  }
+
+  try {
+    // RevenueCat RN SDK v6+ expects an object: { apiKey, appUserID? }
+    core.configure({ apiKey, appUserID: appUserID ?? null });
+
+    if (APP_ENV !== "production" && typeof core.setLogLevel === "function") {
+      try {
+        // Prefer enum, fall back to string if needed
+        core.setLogLevel(LOG_LEVEL?.DEBUG ?? "DEBUG");
+      } catch {
+        // no-op
+      }
+    }
+    configured = true;
+  } catch (e) {
+    console.warn("[Purchases] configure failed:", e);
+  }
 }
 
-const Purchases = {
-  /**
-   * Call once on app start.
-   * Picks the correct platform key and enables debug logs in development.
-   */
-  configure(): void {
-    const apiKey = Platform.OS === 'ios' ? IOS_KEY : ANDROID_KEY;
-    if (!apiKey) {
-      // Don’t throw in production; just warn to avoid crashing the app.
-      // eslint-disable-next-line no-console
-      console.warn(
-        '[Purchases] Missing RevenueCat SDK key for platform:',
-        Platform.OS,
-        '(set EXPO_PUBLIC_REVENUECAT_IOS_API_KEY / EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY)'
-      );
-      return;
-    }
+/** Ensure configured before using any Purchases.* call. Safe to call many times. */
+export function ensureConfigured(appUserID?: string | null) {
+  if (!configured) configurePurchases(appUserID);
+}
 
-    try {
-      // Newer SDKs: configure({ apiKey })
-      // Older SDKs sometimes exposed configure(apiKey: string)
-      if (typeof core.configure === 'function') {
-        core.configure.length === 1
-          ? core.configure(apiKey)
-          : core.configure({ apiKey });
-      }
-      // Optional debug logs
-      if (APP_ENV !== 'production' && typeof core.setLogLevel === 'function') {
-        // core.setLogLevel('DEBUG') in newer SDKs; accept string or enum
-        try { core.setLogLevel('DEBUG'); } catch {}
-      }
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[Purchases] configure failed:', e);
-    }
-  },
+/** Optional getter */
+export function isConfigured() {
+  return configured;
+}
 
-  async getCustomerInfo(): Promise<CustomerInfo> {
-    const info = await core.getCustomerInfo();
-    return (info?.customerInfo ?? info) as CustomerInfo;
-  },
+async function _getCustomerInfo(): Promise<CustomerInfo> {
+  const info = await core.getCustomerInfo();
+  return (info?.customerInfo ?? info) as CustomerInfo;
+}
 
-  /**
-   * Normalized shape to guard against SDK drift.
-   * Ensures `current` exists (possibly null) and exposes `availablePackages` on it when present.
-   */
-  async getOfferings(): Promise<{
-    current: (PurchasesOffering & { availablePackages?: PurchasesPackage[] }) | null;
-    all?: Record<string, PurchasesOffering>;
-  }> {
-    const res = await core.getOfferings();
-    // Some SDKs return { current, all }, others may differ slightly.
-    const current = res?.current ?? null;
-    return {
-      current,
-      all: res?.all ?? undefined,
+export async function getCustomerInfo(): Promise<CustomerInfo> {
+  ensureConfigured();
+  return _getCustomerInfo();
+}
+
+export async function getOfferings(): Promise<{
+  current: (PurchasesOffering & { availablePackages?: PurchasesPackage[] }) | null;
+  all?: Record<string, PurchasesOffering>;
+}> {
+  ensureConfigured();
+  const res = await core.getOfferings();
+  return {
+    current: res?.current ?? null,
+    all: res?.all ?? undefined,
+  };
+}
+
+export async function purchasePackage(
+  pkg: PurchasesPackage
+): Promise<{ customerInfo: CustomerInfo }> {
+  ensureConfigured();
+  const res = await core.purchasePackage(pkg);
+  const customerInfo = (res?.customerInfo ?? res) as CustomerInfo;
+  return { customerInfo };
+}
+
+export async function restorePurchases(): Promise<{ customerInfo: CustomerInfo }> {
+  ensureConfigured();
+  const res = await core.restorePurchases();
+  const customerInfo = (res?.customerInfo ?? res) as CustomerInfo;
+  return { customerInfo };
+}
+
+/** Add entitlement change listener with TS-safe wrapper. Returns unsubscribe. */
+export function addCustomerInfoUpdateListener(
+  cb: (info: CustomerInfo) => void
+): () => void {
+  ensureConfigured();
+
+  // Newer SDKs expose addCustomerInfoUpdateListener
+  if (typeof core.addCustomerInfoUpdateListener === "function") {
+    return core.addCustomerInfoUpdateListener(cb);
+  }
+
+  // Very old fallback (best-effort): event emitter style
+  if (typeof core.addListener === "function") {
+    const sub = core.addListener("Purchases-CustomerInfoUpdated", cb);
+    return () => {
+      try {
+        sub?.remove?.();
+      } catch {}
     };
-  },
+  }
 
-  /**
-   * Adds a listener; returns an unsubscribe function (no-op on very old SDKs).
-   */
-  addCustomerInfoUpdateListener(cb: Listener): () => void {
-    if (typeof core.addCustomerInfoUpdateListener === 'function') {
-      const maybeToken = core.addCustomerInfoUpdateListener(cb);
-      // If SDK supports removal by token:
-      if (maybeToken && typeof core.removeCustomerInfoUpdateListener === 'function') {
-        return () => {
-          try { core.removeCustomerInfoUpdateListener(maybeToken); } catch {}
-        };
-      }
-      // Older SDKs had no explicit remove; return a no-op cleanup.
-      return () => {};
-    }
-    return () => {};
-  },
+  // No-op if unsupported
+  return () => {};
+}
 
-  /**
-   * Always returns { customerInfo } for simpler call sites.
-   */
-  async purchasePackage(pkg: PurchasesPackage): Promise<{ customerInfo: CustomerInfo }> {
-    const res = await core.purchasePackage(pkg);
-    return toCustomerInfoObject(res);
-  },
+/** Optional helpers if you later want to link RC identity to your auth user */
+// export async function logIn(userId: string) {
+//   ensureConfigured();
+//   return core.logIn(userId);
+// }
+// export async function logOut() {
+//   ensureConfigured();
+//   return core.logOut();
+// }
 
-  /**
-   * Always returns { customerInfo } for simpler call sites.
-   */
-  async restorePurchases(): Promise<{ customerInfo: CustomerInfo }> {
-    const res = await core.restorePurchases();
-    return toCustomerInfoObject(res);
-  },
+// (Optional convenience default)
+export default {
+  configurePurchases,
+  ensureConfigured,
+  isConfigured,
+  getCustomerInfo,
+  getOfferings,
+  purchasePackage,
+  restorePurchases,
+  addCustomerInfoUpdateListener,
 };
-
-export default Purchases;

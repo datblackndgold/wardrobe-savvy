@@ -24,8 +24,13 @@ import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
 import { RootStackParamList } from './src/navigation/types.ts';
 import ToastWrapper from './src/components/ToastWrapper.tsx';
 
-// ✅ Use your wrapper (handles config, typing drift, and safe unsubs)
-import Purchases, { CustomerInfo } from './src/utils/purchases.ts';
+// ✅ RevenueCat wrapper (safe, idempotent)
+import {
+  configurePurchases,
+  getCustomerInfo,
+  addCustomerInfoUpdateListener,
+} from './src/utils/purchases.ts';
+import type { CustomerInfo } from 'react-native-purchases';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -65,13 +70,13 @@ export default function App() {
     if (configuredRef.current) return;
     configuredRef.current = true;
 
-    // 1) Configure RevenueCat (wrapper picks the right platform key & sets debug logs in dev)
-    Purchases.configure();
+    // 1) Configure RevenueCat once (anonymous; you can logIn later after auth if desired)
+    configurePurchases(null);
 
-    // 2) Optional: log current entitlements once at startup (useful for cold launches)
+    // 2) Log current entitlements on cold start (optional)
     (async () => {
       try {
-        const info = await Purchases.getCustomerInfo();
+        const info = await getCustomerInfo();
         const hasPro =
           !!info?.entitlements?.active?.Pro ||
           !!info?.entitlements?.active?.premium ||
@@ -82,18 +87,20 @@ export default function App() {
       }
     })();
 
-    // 3) Listen for entitlement changes (Pro unlocks/renews/restores)
-    const removeListener = Purchases.addCustomerInfoUpdateListener((info: CustomerInfo) => {
+    // 3) Listen for entitlement changes (unlocked/renewed/restored)
+    const removeListener = addCustomerInfoUpdateListener((info: CustomerInfo) => {
       const hasPro =
         !!info?.entitlements?.active?.Pro ||
         !!info?.entitlements?.active?.premium ||
         !!info?.entitlements?.active?.Premium;
       console.log('[RC] entitlement update →', hasPro ? 'ACTIVE' : 'INACTIVE');
-      // If you store "isPro" in a context or Redux, update it here.
+      // If you store "isPro" in context/Redux, update it here.
     });
 
     return () => {
-      try { removeListener && removeListener(); } catch {}
+      try {
+        removeListener && removeListener();
+      } catch {}
     };
   }, []);
 

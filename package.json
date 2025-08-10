@@ -34,6 +34,7 @@
     "expo-image-picker": "~16.1.4",
     "expo-status-bar": "~2.2.3",
     "expo-system-ui": "~5.0.10",
+    "expo-updates": "^0.28.17",
     "firebase": "^11.5.0",
     "google-auth-library": "^10.1.0",
     "openai": "^5.8.2",

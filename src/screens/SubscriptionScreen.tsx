@@ -11,11 +11,15 @@ import {
   Alert,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import Purchases, {
-  PurchasesPackage,
-  PurchasesOffering,
-  CustomerInfo,
+import {
+  ensureConfigured,
+  getCustomerInfo as rcGetCustomerInfo,
+  getOfferings as rcGetOfferings,
+  purchasePackage as rcPurchasePackage,
+  restorePurchases as rcRestorePurchases,
+  addCustomerInfoUpdateListener, // <-- use wrapper listener
 } from '../utils/purchases.ts';
+import type { PurchasesPackage, PurchasesOffering, CustomerInfo } from '../utils/purchases.ts';
 import { Ionicons } from '@expo/vector-icons';
 
 // iPad/tablet detection
@@ -29,12 +33,6 @@ type RouteParams = {
 // Safe price formatter
 const fmtPrice = (pkg?: PurchasesPackage) =>
   pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || '';
-
-// ---- Helper: unwrap CustomerInfo from possible shapes ----
-type CustomerInfoLike = CustomerInfo | { customerInfo: CustomerInfo };
-function unwrapCustomerInfo(res: CustomerInfoLike): CustomerInfo {
-  return (res as any)?.customerInfo ? (res as any).customerInfo as CustomerInfo : (res as CustomerInfo);
-}
 
 export default function SubscriptionScreen() {
   const navigation = useNavigation<any>();
@@ -50,8 +48,8 @@ export default function SubscriptionScreen() {
   // --- Fetch customer info + active offering ---
   const fetchCustomerInfo = useCallback(async () => {
     try {
-      const info = await Purchases.getCustomerInfo();
-      const isPro = !!info.entitlements?.active?.['Pro']; // Capital P per your project
+      const info = await rcGetCustomerInfo();
+      const isPro = !!info.entitlements?.active?.['Pro'];
       setSubStatus(isPro ? 'Pro' : 'Free');
     } catch {
       setSubStatus('Unknown');
@@ -60,7 +58,7 @@ export default function SubscriptionScreen() {
 
   const fetchOfferings = useCallback(async () => {
     try {
-      const offerings = await Purchases.getOfferings();
+      const offerings = await rcGetOfferings();
       setOffering(offerings.current ?? null);
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to fetch subscription options.');
@@ -72,12 +70,13 @@ export default function SubscriptionScreen() {
 
   useEffect(() => {
     setLoading(true);
+    ensureConfigured(); // idempotent
     Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() => setLoading(false));
   }, [fetchCustomerInfo, fetchOfferings]);
 
   // Listen for entitlement updates (e.g., purchase completes elsewhere)
   useEffect(() => {
-    const remove = Purchases.addCustomerInfoUpdateListener((info: CustomerInfo) => {
+    const remove = addCustomerInfoUpdateListener((info: CustomerInfo) => {
       const isPro = !!info.entitlements?.active?.['Pro'];
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro && typeof onProUpgrade === 'function') {
@@ -87,34 +86,33 @@ export default function SubscriptionScreen() {
       }
     });
     return () => {
-      // wrapper returns a no-op cleanup in older SDKs
-      remove && remove();
+      try {
+        remove && remove();
+      } catch {}
     };
   }, [onProUpgrade]);
 
   // Identify common packages; still render any others too
   const { monthly, annual, lifetime, other } = useMemo(() => {
     const pkgs = offering?.availablePackages || [];
-    const byId = (id: string) => pkgs.find(p => p.identifier === id);
+    const byId = (id: string) => pkgs.find((p) => p.identifier === id);
 
     // Common RevenueCat identifiers (adjust if your dashboard uses different IDs)
     const monthlyGuess =
       byId('rc_monthly') ||
-      pkgs.find(p => /month/i.test(p.identifier)) ||
-      pkgs.find(p => /month/i.test(p.product?.title || ''));
+      pkgs.find((p) => /month/i.test(p.identifier)) ||
+      pkgs.find((p) => /month/i.test(p.product?.title || ''));
 
     const annualGuess =
       byId('rc_annual') ||
-      pkgs.find(p => /year|annual/i.test(p.identifier)) ||
-      pkgs.find(p => /year|annual/i.test(p.product?.title || ''));
+      pkgs.find((p) => /year|annual/i.test(p.identifier)) ||
+      pkgs.find((p) => /year|annual/i.test(p.product?.title || ''));
 
     const lifetimeGuess =
-      byId('rc_lifetime') ||
-      pkgs.find(p => /lifetime/i.test(p.identifier)) ||
-      undefined;
+      byId('rc_lifetime') || pkgs.find((p) => /lifetime/i.test(p.identifier)) || undefined;
 
     const known = new Set([monthlyGuess, annualGuess, lifetimeGuess].filter(Boolean));
-    const rest = pkgs.filter(p => !known.has(p));
+    const rest = pkgs.filter((p) => !known.has(p));
 
     return { monthly: monthlyGuess, annual: annualGuess, lifetime: lifetimeGuess, other: rest };
   }, [offering]);
@@ -122,8 +120,7 @@ export default function SubscriptionScreen() {
   const handlePurchase = async (pkg: PurchasesPackage) => {
     try {
       setPurchasing(true);
-      const res = await Purchases.purchasePackage(pkg);
-      const customerInfo = unwrapCustomerInfo(res as any);
+      const { customerInfo } = await rcPurchasePackage(pkg);
       const isPro = !!customerInfo.entitlements?.active?.['Pro'];
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
@@ -147,8 +144,7 @@ export default function SubscriptionScreen() {
   const handleRestore = async () => {
     try {
       setRestoring(true);
-      const res = await Purchases.restorePurchases();
-      const customerInfo = unwrapCustomerInfo(res as any);
+      const { customerInfo } = await rcRestorePurchases();
       const isPro = !!customerInfo.entitlements?.active?.['Pro'];
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
@@ -194,17 +190,33 @@ export default function SubscriptionScreen() {
     <ScrollView contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
       <BackButton />
 
-      <View style={[styles.headerSection, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.headerSectionTablet]}>
+      <View
+        style={[
+          styles.headerSection,
+          { marginTop: isTablet ? 60 : 36 },
+          isTablet && styles.headerSectionTablet,
+        ]}
+      >
         <Ionicons name="star" size={isTablet ? 72 : 52} color="#3887fd" style={{ marginBottom: 8 }} />
         <Text style={[styles.title, isTablet && styles.titleTablet]}>Unlock Wardrobe Savvy Pro</Text>
-        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>7‑Day Free Trial • Cancel Anytime</Text>
+        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>
+          7-Day Free Trial • Cancel Anytime
+        </Text>
       </View>
 
       <View style={[styles.featuresList, isTablet && styles.featuresListTablet]}>
-        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Unlimited favorites & outfits</Text>
-        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Unlimited calendar planning</Text>
-        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Advanced AI outfit suggestions</Text>
-        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Priority support & early access</Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>
+          ✔️ Unlimited favorites & outfits
+        </Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>
+          ✔️ Unlimited calendar planning
+        </Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>
+          ✔️ Advanced AI outfit suggestions
+        </Text>
+        <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>
+          ✔️ Priority support & early access
+        </Text>
       </View>
 
       {/* Primary packages if available */}
@@ -231,21 +243,21 @@ export default function SubscriptionScreen() {
         <PlanCard
           label="Lifetime"
           price={fmtPrice(lifetime)}
-          caption="One‑time purchase"
+          caption="One-time purchase"
           disabled={purchasing}
           onPress={() => handlePurchase(lifetime)}
         />
       )}
 
       {/* Any other packages listed by your offering */}
-      {(!monthly && !annual && !lifetime && offering?.availablePackages?.length === 0) && (
+      {!monthly && !annual && !lifetime && (offering?.availablePackages?.length ?? 0) === 0 && (
         <Text style={[styles.noPackages, isTablet && styles.noPackagesTablet]}>
           No subscription options available right now. Please check back soon.
         </Text>
       )}
       {offering?.availablePackages && (
         <View style={{ marginTop: 10 }}>
-          {other.map(p => (
+          {other.map((p) => (
             <PlanCard
               key={p.identifier}
               label={p.product?.title || p.identifier}
@@ -266,7 +278,9 @@ export default function SubscriptionScreen() {
         {restoring ? (
           <ActivityIndicator />
         ) : (
-          <Text style={[styles.restoreBtnText, isTablet && styles.restoreBtnTextTablet]}>Restore Purchase</Text>
+          <Text style={[styles.restoreBtnText, isTablet && styles.restoreBtnTextTablet]}>
+            Restore Purchase
+          </Text>
         )}
       </TouchableOpacity>
 
@@ -275,9 +289,9 @@ export default function SubscriptionScreen() {
       </View>
 
       <Text style={[styles.disclaimer, isTablet && styles.disclaimerTablet]}>
-        After your 7‑day trial, your subscription will automatically continue unless canceled at
-        least 24 hours before the end of the period. Manage or cancel in your account settings.
-        By subscribing, you agree to our Terms of Use and Privacy Policy.
+        After your 7-day trial, your subscription will automatically continue unless canceled at
+        least 24 hours before the end of the period. Manage or cancel in your account settings. By
+        subscribing, you agree to our Terms of Use and Privacy Policy.
       </Text>
     </ScrollView>
   );
