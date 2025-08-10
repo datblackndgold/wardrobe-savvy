@@ -1,8 +1,6 @@
 /// <reference types="react-native-toast-message" />
 
-import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
-import Purchases from 'react-native-purchases';
+import React, { useEffect, useRef } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
@@ -26,9 +24,8 @@ import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
 import { RootStackParamList } from './src/navigation/types.ts';
 import ToastWrapper from './src/components/ToastWrapper.tsx';
 
-// Load RevenueCat API keys from .env
-const iosAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
-const androidAPIKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
+// ✅ Use your wrapper (handles config, typing drift, and safe unsubs)
+import Purchases, { CustomerInfo } from './src/utils/purchases.ts';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -62,32 +59,42 @@ function RootNavigator() {
 }
 
 export default function App() {
+  const configuredRef = useRef(false);
+
   useEffect(() => {
-    // RevenueCat initialization and debug logging
-    console.log('--- RevenueCat Initialization ---');
-    console.log('RC iOS API Key:', iosAPIKey);
-    console.log('RC Android API Key:', androidAPIKey);
+    if (configuredRef.current) return;
+    configuredRef.current = true;
 
-    // @ts-ignore - log level not always available depending on SDK
-    Purchases.setLogLevel?.(Purchases.LOG_LEVEL?.VERBOSE ?? 4);
+    // 1) Configure RevenueCat (wrapper picks the right platform key & sets debug logs in dev)
+    Purchases.configure();
 
-    if (Platform.OS === 'ios') {
-      if (iosAPIKey) {
-        // @ts-ignore - configure expects { apiKey: string }
-        Purchases.configure({ apiKey: iosAPIKey });
-        console.log('Purchases.configure() called for iOS');
-      } else {
-        console.warn('Missing iOS RevenueCat API Key!');
+    // 2) Optional: log current entitlements once at startup (useful for cold launches)
+    (async () => {
+      try {
+        const info = await Purchases.getCustomerInfo();
+        const hasPro =
+          !!info?.entitlements?.active?.Pro ||
+          !!info?.entitlements?.active?.premium ||
+          !!info?.entitlements?.active?.Premium;
+        console.log('[RC] initial entitlement →', hasPro ? 'ACTIVE' : 'INACTIVE');
+      } catch (e) {
+        console.warn('[RC] getCustomerInfo failed:', e);
       }
-    } else if (Platform.OS === 'android') {
-      if (androidAPIKey) {
-        // @ts-ignore - configure expects { apiKey: string }
-        Purchases.configure({ apiKey: androidAPIKey });
-        console.log('Purchases.configure() called for Android');
-      } else {
-        console.warn('Missing Android RevenueCat API Key!');
-      }
-    }
+    })();
+
+    // 3) Listen for entitlement changes (Pro unlocks/renews/restores)
+    const removeListener = Purchases.addCustomerInfoUpdateListener((info: CustomerInfo) => {
+      const hasPro =
+        !!info?.entitlements?.active?.Pro ||
+        !!info?.entitlements?.active?.premium ||
+        !!info?.entitlements?.active?.Premium;
+      console.log('[RC] entitlement update →', hasPro ? 'ACTIVE' : 'INACTIVE');
+      // If you store "isPro" in a context or Redux, update it here.
+    });
+
+    return () => {
+      try { removeListener && removeListener(); } catch {}
+    };
   }, []);
 
   return (

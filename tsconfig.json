@@ -23,7 +23,7 @@
     "**/*.ts",
     "**/*.tsx",
     "declarations.d.ts"
-  ],
+, "plugins/withPurchases.js"  ],
   "exclude": [
     "node_modules",
     "babel.config.js",

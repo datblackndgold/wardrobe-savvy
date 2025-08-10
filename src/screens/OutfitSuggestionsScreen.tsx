@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '../utils/storage.ts';
 import { auth, db } from '../firebase.ts';
 import {
   collection,
@@ -33,14 +34,17 @@ const Toast = require('react-native-toast-message').default;
 const screenWidth = Dimensions.get('window').width;
 const isTablet = screenWidth >= 768;
 
+// AsyncStorage keys for first-run explanation
+const EXPLAIN_LAUNCH_COUNT_KEY = 'ws_explain_launch_count';
+
 export default function OutfitSuggestionsScreen() {
-  const userId = auth.currentUser?.uid;
-  const navigation = useNavigation();
-  const route = useRoute();
+  const userId = auth.currentUser?.uid || undefined;
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  const [occasion, setOccasion] = useState<string>();
+  const [occasion, setOccasion] = useState<string | undefined>();
   const [weather, setWeather] = useState<string | undefined>();
   const [skinTone, setSkinTone] = useState<string>('');
   const [bodyType, setBodyType] = useState<string>('');
@@ -50,12 +54,36 @@ export default function OutfitSuggestionsScreen() {
 
   const [city, setCity] = useState('Atlanta');
   const [fetchingWeather, setFetchingWeather] = useState(false);
-  const [weatherInfo, setWeatherInfo] = useState<{ condition: string, tempF: number, tempC: number } | null>(null);
+  const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
   const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // 🔥 Fetch Pro status and saved outfit count
+  // “Why this outfit?” auto-open logic
+  const [explainOpen, setExplainOpen] = useState<boolean>(false);
+
+  // ---------- Helpers ----------
+  const averageScore = (outfit: WardrobeItemWithScore[]) =>
+    Math.round((outfit.reduce((s, i) => s + (i.score ?? 0), 0) / Math.max(1, outfit.length)) * 100);
+
+  const ensureExplainOpenForFirstRuns = async () => {
+    try {
+      const raw = await AsyncStorage.getItem(EXPLAIN_LAUNCH_COUNT_KEY);
+      const count = raw ? parseInt(raw, 10) : 0;
+      if (count < 3) {
+        setExplainOpen(true);
+        await AsyncStorage.setItem(EXPLAIN_LAUNCH_COUNT_KEY, String(count + 1));
+      } else {
+        setExplainOpen(false);
+      }
+    } catch {
+      // fail-open is fine: just show it once
+      setExplainOpen(true);
+    }
+  };
+
+  // ---------- Pro status & saved outfits ----------
   const fetchProAndSavedCount = async () => {
     try {
       // @ts-ignore
@@ -71,7 +99,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // NEW: Fetch feedback history (with occasion)
+  // ---------- Feedback history (with occasion) ----------
   const fetchFeedbackHistory = async () => {
     if (!userId) {
       setOutfitHistory([]);
@@ -87,9 +115,9 @@ export default function OutfitSuggestionsScreen() {
     setOutfitHistory(history);
   };
 
-  // 🔥 Listen for callback from SubscriptionScreen (Pro upgrade)
+  // Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
+    if (route.params && typeof route.params.onProUpgrade === 'function') {
       fetchProAndSavedCount();
       navigation.setParams({ onProUpgrade: undefined });
     }
@@ -105,21 +133,31 @@ export default function OutfitSuggestionsScreen() {
     fetchFeedbackHistory();
   }, [userId, occasion]);
 
+  // Load profile + wardrobe
   useEffect(() => {
     if (!userId) return;
     (async () => {
-      const profileSnap = await getDoc(doc(db, 'users', userId));
-      if (profileSnap.exists()) {
-        const data = profileSnap.data();
-        setSkinTone(data.skinTone || '');
-        setBodyType(data.bodyType || '');
+      try {
+        const profileSnap = await getDoc(doc(db, 'users', userId));
+        if (profileSnap.exists()) {
+          const data = profileSnap.data();
+          setSkinTone(data.skinTone || '');
+          setBodyType(data.bodyType || '');
+        }
+        const wardSnap = await getDocs(collection(db, 'users', userId, 'wardrobeItems'));
+        setWardrobe(wardSnap.docs.map(d => d.data() as WardrobeItem));
+      } catch (err) {
+        Toast.show({ type: 'error', text1: 'Error loading wardrobe', text2: String(err) });
       }
-      const wardSnap = await getDocs(collection(db, 'users', userId, 'wardrobeItems'));
-      setWardrobe(wardSnap.docs.map(d => d.data() as WardrobeItem));
     })();
   }, [userId]);
 
-  // Generate suggestions with outfit history (for AI/ML)
+  // Ensure explanation behavior for first runs
+  useEffect(() => {
+    ensureExplainOpenForFirstRuns();
+  }, []);
+
+  // Generate suggestions with history
   useEffect(() => {
     if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
       setLoading(false);
@@ -143,8 +181,10 @@ export default function OutfitSuggestionsScreen() {
         setLoading(false);
       }
     })();
-  }, [wardrobe, skinTone, bodyType, occasion, weather, userId, outfitHistory]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wardrobe, skinTone, bodyType, occasion, weather, userId, outfitHistory, refreshTick]);
 
+  // ---------- Actions ----------
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
     if (!userId) return;
 
@@ -177,7 +217,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // --- UPDATED: Save feedback with occasion ---
+  // Save feedback (with occasion)
   const submitFeedback = async (outfit: WardrobeItemWithScore[], liked: boolean) => {
     if (!userId) return;
 
@@ -205,7 +245,7 @@ export default function OutfitSuggestionsScreen() {
       await fetchFeedbackHistory();
       Toast.show({
         type: 'success',
-        text1: `Thanks for your feedback!`,
+        text1: 'Thanks for your feedback!',
         text2: liked ? 'You liked this outfit.' : 'You disliked this outfit.',
       });
     } catch (err) {
@@ -229,7 +269,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // Floating Back Button (always visible)
+  // ---------- UI Bits ----------
   const BackButton = () => (
     <TouchableOpacity
       style={[styles.backButton, isTablet && styles.backButtonTablet]}
@@ -240,6 +280,34 @@ export default function OutfitSuggestionsScreen() {
     </TouchableOpacity>
   );
 
+  // Safe image with loader + fallback
+  const OutfitImage: React.FC<{ uri: string }> = ({ uri }) => {
+    const [imgLoading, setImgLoading] = useState(true);
+    const [imgError, setImgError] = useState(false);
+
+    return (
+      <View style={[styles.imageWrap, isTablet && styles.imageWrapTablet]}>
+        {imgLoading && !imgError && <ActivityIndicator size="small" style={styles.imageLoader} />}
+        {imgError ? (
+          <View style={[styles.imageFallback, isTablet && styles.outfitImageTablet]}>
+            <Ionicons name="image" size={isTablet ? 42 : 28} color="#aaa" />
+          </View>
+        ) : (
+          <Image
+            source={{ uri }}
+            onLoadEnd={() => setImgLoading(false)}
+            onError={() => {
+              setImgError(true);
+              setImgLoading(false);
+            }}
+            style={[styles.outfitImage, isTablet && styles.outfitImageTablet]}
+          />
+        )}
+      </View>
+    );
+  };
+
+  // ---------- Early exits ----------
   if (!skinTone || !bodyType) {
     return (
       <View style={[styles.container, isTablet && styles.containerTablet]}>
@@ -251,12 +319,15 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
-  // Gating for free users with soft cap preview
+  // ---------- Pro Gating ----------
   if (!isPro) {
     return (
       <View style={[styles.container, isTablet && styles.containerTablet]}>
         <BackButton />
-        <Text style={[styles.sectionTitle, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.sectionTitleTablet]}>AI Outfit Suggestions</Text>
+        <Text style={[styles.sectionTitle, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.sectionTitleTablet]}>
+          AI Outfit Suggestions
+        </Text>
+
         {loading ? (
           <ActivityIndicator size="large" style={styles.loader} />
         ) : suggestions.length === 0 ? (
@@ -280,20 +351,21 @@ export default function OutfitSuggestionsScreen() {
                 const explanation = generateOutfitExplanation(
                   explanationItems, skinTone, bodyType, occasion, weather
                 );
+                const matchPct = averageScore(outfit);
+
                 return (
                   <View style={[styles.outfitCard, isTablet && styles.outfitCardTablet]}>
+                    <Text style={[styles.matchQuality, isTablet && styles.matchQualityTablet]}>
+                      Match Quality: {matchPct}%
+                    </Text>
                     <Text style={[styles.explanationText, isTablet && styles.explanationTextTablet]}>{explanation}</Text>
                     <FlatList
                       data={outfit}
                       horizontal
                       keyExtractor={(item, idx) => `${item.id}-${idx}`}
-                      renderItem={({ item }) => (
-                        <Image
-                          source={{ uri: item.imageUrl }}
-                          style={[styles.outfitImage, isTablet && styles.outfitImageTablet]}
-                        />
-                      )}
+                      renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
                       ListEmptyComponent={<Text>No items</Text>}
+                      showsHorizontalScrollIndicator={false}
                     />
                   </View>
                 );
@@ -312,9 +384,11 @@ export default function OutfitSuggestionsScreen() {
               </Text>
               <TouchableOpacity
                 style={[styles.upgradeButton, isTablet && styles.upgradeButtonTablet]}
-                onPress={() => navigation.navigate('Subscription', {
-                  onProUpgrade: fetchProAndSavedCount,
-                })}
+                onPress={() =>
+                  navigation.navigate('Subscription', {
+                    onProUpgrade: fetchProAndSavedCount,
+                  })
+                }
               >
                 <Text style={[styles.upgradeText, isTablet && styles.upgradeTextTablet]}>Go Pro</Text>
               </TouchableOpacity>
@@ -325,9 +399,12 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
+  // ---------- Full Pro Experience ----------
   return (
     <View style={[styles.container, isTablet && styles.containerTablet]}>
       <BackButton />
+
+      {/* Weather section */}
       <View style={[styles.section, { marginTop: isTablet ? 60 : 36 }]}>
         <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>🌤️ Weather-based suggestions (optional)</Text>
         <Text style={[styles.infoText, isTablet && styles.infoTextTablet]}>
@@ -351,6 +428,7 @@ export default function OutfitSuggestionsScreen() {
         {weatherError && <Text style={[styles.errorText, isTablet && styles.errorTextTablet]}>{weatherError}</Text>}
       </View>
 
+      {/* Occasion */}
       <View style={styles.pickerRow}>
         <Picker
           selectedValue={occasion}
@@ -372,6 +450,7 @@ export default function OutfitSuggestionsScreen() {
           setLoading(true);
           setSuggestions([]);
           fetchFeedbackHistory();
+          setRefreshTick(t => t + 1); // force re-run
         }}
         disabled={loading}
         color="#3887fd"
@@ -396,22 +475,38 @@ export default function OutfitSuggestionsScreen() {
             const explanation = generateOutfitExplanation(
               explanationItems, skinTone, bodyType, occasion, weather
             );
+            const matchPct = averageScore(outfit);
 
             return (
               <View style={[styles.outfitCard, isTablet && styles.outfitCardTablet]}>
-                <Text style={[styles.explanationText, isTablet && styles.explanationTextTablet]}>{explanation}</Text>
+                {/* Match Quality */}
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.matchQuality, isTablet && styles.matchQualityTablet]}>
+                    Match Quality: {matchPct}%
+                  </Text>
+                  <TouchableOpacity onPress={() => setExplainOpen(v => !v)} style={styles.whyButton}>
+                    <Ionicons name={explainOpen ? 'chevron-up' : 'chevron-down'} size={isTablet ? 22 : 18} color="#3887fd" />
+                    <Text style={[styles.whyText, isTablet && styles.whyTextTablet]}>
+                      Why this outfit?
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {explainOpen && (
+                  <Text style={[styles.explanationText, isTablet && styles.explanationTextTablet]}>
+                    {explanation}
+                  </Text>
+                )}
+
                 <FlatList
                   data={outfit}
                   horizontal
                   keyExtractor={(item, idx) => `${item.id}-${idx}`}
-                  renderItem={({ item }) => (
-                    <Image
-                      source={{ uri: item.imageUrl }}
-                      style={[styles.outfitImage, isTablet && styles.outfitImageTablet]}
-                    />
-                  )}
+                  renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
                   ListEmptyComponent={<Text>No items</Text>}
+                  showsHorizontalScrollIndicator={false}
                 />
+
                 <View style={styles.buttonRow}>
                   <TouchableOpacity onPress={() => submitFeedback(outfit, true)} style={styles.feedbackButton}>
                     <Ionicons name="thumbs-up" size={isTablet ? 28 : 20} color="#4CAF50" />
@@ -426,6 +521,7 @@ export default function OutfitSuggestionsScreen() {
               </View>
             );
           }}
+          showsVerticalScrollIndicator={false}
         />
       )}
     </View>
@@ -435,6 +531,7 @@ export default function OutfitSuggestionsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f9f9f9', padding: 16 },
   containerTablet: { padding: 44, paddingTop: 60 },
+
   backButton: {
     position: 'absolute',
     top: 12,
@@ -446,20 +543,25 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   backButtonTablet: { top: 30, left: 28, padding: 12 },
+
   section: { marginBottom: 16 },
   sectionTitle: { fontWeight: 'bold', fontSize: 16, marginBottom: 4 },
   sectionTitleTablet: { fontSize: 22, marginBottom: 12 },
   infoText: { fontSize: 14, color: '#666' },
   infoTextTablet: { fontSize: 19 },
   italic: { fontStyle: 'italic' },
+
   weatherRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
   weatherRowTablet: { marginTop: 18 },
   weatherSummary: { marginTop: 8, fontSize: 14, color: '#3887fd' },
   weatherSummaryTablet: { fontSize: 18, marginTop: 16 },
+
   pickerRow: { marginBottom: 16 },
   picker: { backgroundColor: '#fff', borderRadius: 6, height: 50 },
   pickerTablet: { height: 60 },
+
   loader: { marginTop: 40 },
+
   cityInput: {
     flex: 1,
     borderWidth: 1,
@@ -474,6 +576,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 18,
   },
+
   outfitCard: {
     marginBottom: 24,
     padding: 16,
@@ -489,6 +592,21 @@ const styles = StyleSheet.create({
     padding: 32,
     borderRadius: 22,
   },
+
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+
+  matchQuality: { fontWeight: 'bold', color: '#222', fontSize: 15 },
+  matchQualityTablet: { fontSize: 20 },
+
+  whyButton: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8 },
+  whyText: { color: '#3887fd', marginLeft: 4, fontWeight: '600' },
+  whyTextTablet: { fontSize: 18 },
+
   explanationText: {
     marginBottom: 12,
     fontSize: 14,
@@ -500,19 +618,31 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     lineHeight: 28,
   },
+
+  imageWrap: { marginRight: 8, justifyContent: 'center', alignItems: 'center' },
+  imageWrapTablet: { marginRight: 18 },
+  imageLoader: { position: 'absolute', zIndex: 1 },
+  imageFallback: {
+    width: 90,
+    height: 90,
+    borderRadius: 8,
+    backgroundColor: '#eee',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
   outfitImage: {
     width: 90,
     height: 90,
     borderRadius: 8,
     backgroundColor: '#eee',
-    marginRight: 8,
   },
   outfitImageTablet: {
     width: 140,
     height: 140,
-    marginRight: 18,
     borderRadius: 14,
   },
+
   buttonRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -536,6 +666,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     marginLeft: 10,
   },
+
   errorText: {
     color: '#e53935',
     fontSize: 15,
@@ -546,6 +677,7 @@ const styles = StyleSheet.create({
     fontSize: 22,
     marginTop: 36,
   },
+
   upgradeButton: {
     marginTop: 10,
     backgroundColor: '#3887fd',

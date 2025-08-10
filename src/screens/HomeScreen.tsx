@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Alert,
   Dimensions,
+  Linking, // <-- Added Linking here
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -130,6 +131,31 @@ export default function HomeScreen() {
             <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>🚪 Logout</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Terms of Use and Privacy Policy links */}
+        <View style={styles.linksContainer}>
+          <TouchableOpacity
+            onPress={() =>
+              Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')
+            }
+          >
+            <Text style={styles.linkText}>
+              Terms of Use
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() =>
+              Linking.openURL('hhttps://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd')
+            }
+            style={{ marginTop: 8 }}
+          >
+            <Text style={styles.linkText}>
+              Privacy Policy
+            </Text>
+          </TouchableOpacity>
+        </View>
+        {/* --- END LINKS --- */}
       </ScrollView>
     </SafeAreaView>
   );
@@ -241,5 +267,16 @@ const styles = StyleSheet.create({
     fontSize: 22,
     letterSpacing: 0.3,
   },
+  linksContainer: {
+    marginTop: 32,
+    marginBottom: 18,
+    alignItems: 'center',
+  },
+  linkText: {
+    color: '#3887fd',
+    textDecorationLine: 'underline',
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: 0.15,
+  },
 });
-

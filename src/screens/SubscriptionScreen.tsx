@@ -1,135 +1,172 @@
-import React, { useEffect, useState } from 'react';
+// src/screens/SubscriptionScreen.tsx
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   View,
   Text,
   ActivityIndicator,
   StyleSheet,
-  Alert,
-  ScrollView,
   TouchableOpacity,
+  ScrollView,
   Dimensions,
+  Alert,
 } from 'react-native';
-import Purchases, { PurchasesPackage, PurchasesOffering } from 'react-native-purchases';
-import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import Purchases, {
+  PurchasesPackage,
+  PurchasesOffering,
+  CustomerInfo,
+} from '../utils/purchases.ts';
+import { Ionicons } from '@expo/vector-icons';
 
 // iPad/tablet detection
 const screenWidth = Dimensions.get('window').width;
 const isTablet = screenWidth >= 768;
 
+type RouteParams = {
+  onProUpgrade?: () => void;
+};
+
+// Safe price formatter
+const fmtPrice = (pkg?: PurchasesPackage) =>
+  pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || '';
+
+// ---- Helper: unwrap CustomerInfo from possible shapes ----
+type CustomerInfoLike = CustomerInfo | { customerInfo: CustomerInfo };
+function unwrapCustomerInfo(res: CustomerInfoLike): CustomerInfo {
+  return (res as any)?.customerInfo ? (res as any).customerInfo as CustomerInfo : (res as CustomerInfo);
+}
+
 export default function SubscriptionScreen() {
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
+  const { onProUpgrade } = (route.params || {}) as RouteParams;
+
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [loading, setLoading] = useState(true);
-  const [subStatus, setSubStatus] = useState<string>('Unknown');
-  const navigation = useNavigation();
-  const route = useRoute();
+  const [purchasing, setPurchasing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [subStatus, setSubStatus] = useState<'Pro' | 'Free' | 'Unknown'>('Unknown');
 
-  // Always check for entitlement 'Pro' (capital P)
-  const fetchSubStatus = async () => {
+  // --- Fetch customer info + active offering ---
+  const fetchCustomerInfo = useCallback(async () => {
     try {
-      // @ts-ignore
       const info = await Purchases.getCustomerInfo();
-      if (info.entitlements.active['Pro']) {
-        setSubStatus('Active');
-      } else {
-        setSubStatus('Not Active');
-      }
+      const isPro = !!info.entitlements?.active?.['Pro']; // Capital P per your project
+      setSubStatus(isPro ? 'Pro' : 'Free');
     } catch {
       setSubStatus('Unknown');
     }
-  };
-
-  useEffect(() => {
-    const fetchOfferings = async () => {
-      try {
-        // @ts-ignore
-        const offerings = await Purchases.getOfferings();
-        if (offerings?.current) {
-          setOffering(offerings.current);
-        } else {
-          Alert.alert('No active subscriptions found.');
-        }
-      } catch (e) {
-        Alert.alert('Error fetching subscription info.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchOfferings();
-    fetchSubStatus();
   }, []);
 
-  // Callback to unlock Pro status in parent screen after successful purchase/restore
-  const callOnProUpgrade = () => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
-      route.params.onProUpgrade();
-    }
-  };
-
-  const handlePurchase = async (pack: PurchasesPackage) => {
+  const fetchOfferings = useCallback(async () => {
     try {
-      // @ts-ignore
-      const purchaseResult = await Purchases.purchasePackage(pack);
-      if (!purchaseResult?.customerInfo) {
-        Alert.alert('Purchase error', 'No customer info returned.');
-        return;
+      const offerings = await Purchases.getOfferings();
+      setOffering(offerings.current ?? null);
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to fetch subscription options.');
+      setOffering(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() => setLoading(false));
+  }, [fetchCustomerInfo, fetchOfferings]);
+
+  // Listen for entitlement updates (e.g., purchase completes elsewhere)
+  useEffect(() => {
+    const remove = Purchases.addCustomerInfoUpdateListener((info: CustomerInfo) => {
+      const isPro = !!info.entitlements?.active?.['Pro'];
+      setSubStatus(isPro ? 'Pro' : 'Free');
+      if (isPro && typeof onProUpgrade === 'function') {
+        try {
+          onProUpgrade();
+        } catch {}
       }
-      const { customerInfo } = purchaseResult;
-      const isPro = !!customerInfo.entitlements?.active['Pro'];
+    });
+    return () => {
+      // wrapper returns a no-op cleanup in older SDKs
+      remove && remove();
+    };
+  }, [onProUpgrade]);
+
+  // Identify common packages; still render any others too
+  const { monthly, annual, lifetime, other } = useMemo(() => {
+    const pkgs = offering?.availablePackages || [];
+    const byId = (id: string) => pkgs.find(p => p.identifier === id);
+
+    // Common RevenueCat identifiers (adjust if your dashboard uses different IDs)
+    const monthlyGuess =
+      byId('rc_monthly') ||
+      pkgs.find(p => /month/i.test(p.identifier)) ||
+      pkgs.find(p => /month/i.test(p.product?.title || ''));
+
+    const annualGuess =
+      byId('rc_annual') ||
+      pkgs.find(p => /year|annual/i.test(p.identifier)) ||
+      pkgs.find(p => /year|annual/i.test(p.product?.title || ''));
+
+    const lifetimeGuess =
+      byId('rc_lifetime') ||
+      pkgs.find(p => /lifetime/i.test(p.identifier)) ||
+      undefined;
+
+    const known = new Set([monthlyGuess, annualGuess, lifetimeGuess].filter(Boolean));
+    const rest = pkgs.filter(p => !known.has(p));
+
+    return { monthly: monthlyGuess, annual: annualGuess, lifetime: lifetimeGuess, other: rest };
+  }, [offering]);
+
+  const handlePurchase = async (pkg: PurchasesPackage) => {
+    try {
+      setPurchasing(true);
+      const res = await Purchases.purchasePackage(pkg);
+      const customerInfo = unwrapCustomerInfo(res as any);
+      const isPro = !!customerInfo.entitlements?.active?.['Pro'];
+      setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
-        callOnProUpgrade();
-        setSubStatus('Active');
-        Alert.alert('Success!', 'You now have Pro access.', [
-          { text: 'Continue', onPress: () => navigation.goBack() }
+        Alert.alert('Success', 'You’re now Pro! 🎉', [
+          { text: 'Continue', onPress: () => navigation.goBack() },
         ]);
-      } else {
-        setSubStatus('Not Active');
-        Alert.alert('Purchase error', 'Pro access not granted.');
+        if (typeof onProUpgrade === 'function') {
+          try {
+            onProUpgrade();
+          } catch {}
+        }
       }
     } catch (e: any) {
-      if (!e.userCancelled) {
-        Alert.alert('Purchase Error', e.message);
-      }
+      if (e?.userCancelled) return; // user cancelled, no need to alert
+      Alert.alert('Purchase Error', e?.message || 'Unable to complete purchase.');
+    } finally {
+      setPurchasing(false);
     }
   };
 
   const handleRestore = async () => {
     try {
-      // @ts-ignore
-      const restoreResult = await Purchases.restorePurchases();
-      if (!restoreResult?.customerInfo) {
-        Alert.alert('Restore error', 'No customer info returned.');
-        return;
-      }
-      const { customerInfo } = restoreResult;
-      const isPro = !!customerInfo.entitlements?.active['Pro'];
+      setRestoring(true);
+      const res = await Purchases.restorePurchases();
+      const customerInfo = unwrapCustomerInfo(res as any);
+      const isPro = !!customerInfo.entitlements?.active?.['Pro'];
+      setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
-        callOnProUpgrade();
-        setSubStatus('Active');
         Alert.alert('Restored', 'Your Pro access has been restored.', [
-          { text: 'Continue', onPress: () => navigation.goBack() }
+          { text: 'Continue', onPress: () => navigation.goBack() },
         ]);
+        if (typeof onProUpgrade === 'function') {
+          try {
+            onProUpgrade();
+          } catch {}
+        }
       } else {
-        setSubStatus('Not Active');
-        Alert.alert('Not Subscribed', 'No active subscription found.');
+        Alert.alert('No Purchases', 'We could not find an active Pro subscription to restore.');
       }
     } catch (e: any) {
-      Alert.alert('Restore Failed', e.message);
-    }
-  };
-
-  const checkSubscriptionStatus = async () => {
-    fetchSubStatus();
-    try {
-      // @ts-ignore
-      const info = await Purchases.getCustomerInfo();
-      if (info.entitlements.active['Pro']) {
-        Alert.alert('Subscription Active', 'You have an active Pro subscription!');
-      } else {
-        Alert.alert('No Subscription', 'You do not have an active subscription.');
-      }
-    } catch (e) {
-      Alert.alert('Error', 'Failed to fetch subscription status.');
+      Alert.alert('Restore Error', e?.message || 'Unable to restore purchases.');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -156,10 +193,11 @@ export default function SubscriptionScreen() {
   return (
     <ScrollView contentContainerStyle={[styles.container, isTablet && styles.containerTablet]}>
       <BackButton />
+
       <View style={[styles.headerSection, { marginTop: isTablet ? 60 : 36 }, isTablet && styles.headerSectionTablet]}>
         <Ionicons name="star" size={isTablet ? 72 : 52} color="#3887fd" style={{ marginBottom: 8 }} />
         <Text style={[styles.title, isTablet && styles.titleTablet]}>Unlock Wardrobe Savvy Pro</Text>
-        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>7-Day Free Trial • Cancel Anytime</Text>
+        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>7‑Day Free Trial • Cancel Anytime</Text>
       </View>
 
       <View style={[styles.featuresList, isTablet && styles.featuresListTablet]}>
@@ -169,44 +207,110 @@ export default function SubscriptionScreen() {
         <Text style={[styles.featureItem, isTablet && styles.featureItemTablet]}>✔️ Priority support & early access</Text>
       </View>
 
-      {offering?.availablePackages?.length ? (
-        offering.availablePackages.map((pack) => (
-          <View key={pack.identifier} style={[styles.card, isTablet && styles.cardTablet]}>
-            <Text style={[styles.packageTitle, isTablet && styles.packageTitleTablet]}>{pack.product.title}</Text>
-            <Text style={[styles.packageDesc, isTablet && styles.packageDescTablet]}>{pack.product.description}</Text>
-            <Text style={[styles.packagePrice, isTablet && styles.packagePriceTablet]}>{pack.product.priceString}</Text>
-            <TouchableOpacity
-              style={[styles.upgradeButton, isTablet && styles.upgradeButtonTablet]}
-              onPress={() => handlePurchase(pack)}
-            >
-              <Text style={[styles.upgradeButtonText, isTablet && styles.upgradeButtonTextTablet]}>
-                {pack.product.introPrice ? 'Start Free Trial' : 'Go Pro'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ))
-      ) : (
+      {/* Primary packages if available */}
+      {monthly && (
+        <PlanCard
+          label="Monthly"
+          price={fmtPrice(monthly)}
+          caption="Full access, billed monthly"
+          disabled={purchasing}
+          onPress={() => handlePurchase(monthly)}
+        />
+      )}
+      {annual && (
+        <PlanCard
+          label="Annual"
+          price={fmtPrice(annual)}
+          caption="Best value — 12 months access"
+          disabled={purchasing}
+          highlight
+          onPress={() => handlePurchase(annual)}
+        />
+      )}
+      {lifetime && (
+        <PlanCard
+          label="Lifetime"
+          price={fmtPrice(lifetime)}
+          caption="One‑time purchase"
+          disabled={purchasing}
+          onPress={() => handlePurchase(lifetime)}
+        />
+      )}
+
+      {/* Any other packages listed by your offering */}
+      {(!monthly && !annual && !lifetime && offering?.availablePackages?.length === 0) && (
         <Text style={[styles.noPackages, isTablet && styles.noPackagesTablet]}>
           No subscription options available right now. Please check back soon.
         </Text>
       )}
+      {offering?.availablePackages && (
+        <View style={{ marginTop: 10 }}>
+          {other.map(p => (
+            <PlanCard
+              key={p.identifier}
+              label={p.product?.title || p.identifier}
+              price={fmtPrice(p)}
+              caption={p.product?.description || 'Subscription'}
+              disabled={purchasing}
+              onPress={() => handlePurchase(p)}
+            />
+          ))}
+        </View>
+      )}
 
-      <TouchableOpacity style={[styles.restoreBtn, isTablet && styles.restoreBtnTablet]} onPress={handleRestore}>
-        <Text style={[styles.restoreBtnText, isTablet && styles.restoreBtnTextTablet]}>Restore Purchase</Text>
+      <TouchableOpacity
+        style={[styles.restoreBtn, isTablet && styles.restoreBtnTablet]}
+        onPress={handleRestore}
+        disabled={restoring}
+      >
+        {restoring ? (
+          <ActivityIndicator />
+        ) : (
+          <Text style={[styles.restoreBtnText, isTablet && styles.restoreBtnTextTablet]}>Restore Purchase</Text>
+        )}
       </TouchableOpacity>
 
-      <TouchableOpacity style={[styles.checkBtn, isTablet && styles.checkBtnTablet]} onPress={checkSubscriptionStatus}>
-        <Text style={[styles.checkBtnText, isTablet && styles.checkBtnTextTablet]}>Check Subscription Status</Text>
-      </TouchableOpacity>
-      <Text style={[styles.statusLabel, isTablet && styles.statusLabelTablet]}>
-        Current Status: <Text style={[styles.statusText, isTablet && styles.statusTextTablet]}>{subStatus}</Text>
-      </Text>
+      <View style={[styles.statusPill, subStatus === 'Pro' ? styles.statusPro : styles.statusFree]}>
+        <Text style={styles.statusText}>Status: {subStatus}</Text>
+      </View>
 
       <Text style={[styles.disclaimer, isTablet && styles.disclaimerTablet]}>
-        After your 7-day trial, your subscription will automatically continue unless canceled.
-        You can manage or cancel anytime in your app store account.
+        After your 7‑day trial, your subscription will automatically continue unless canceled at
+        least 24 hours before the end of the period. Manage or cancel in your account settings.
+        By subscribing, you agree to our Terms of Use and Privacy Policy.
       </Text>
     </ScrollView>
+  );
+}
+
+function PlanCard({
+  label,
+  price,
+  caption,
+  onPress,
+  disabled,
+  highlight,
+}: {
+  label: string;
+  price: string;
+  caption: string;
+  onPress: () => void;
+  disabled?: boolean;
+  highlight?: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.card, highlight && styles.cardHighlight, isTablet && styles.cardTablet]}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {highlight && <Ionicons name="star" size={20} color="#ffb020" style={{ marginRight: 6 }} />}
+        <Text style={styles.cardTitle}>{label}</Text>
+      </View>
+      <Text style={styles.cardPrice}>{price}</Text>
+      <Text style={styles.cardCaption}>{caption}</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -239,6 +343,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#f9f9f9',
   },
   headerSection: {
     alignItems: 'center',
@@ -297,57 +402,19 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     elevation: 2,
   },
+  cardHighlight: {
+    borderWidth: 2,
+    borderColor: '#3887fd',
+  },
   cardTablet: {
     borderRadius: 22,
     padding: 32,
     marginBottom: 32,
   },
-  packageTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#3887fd',
-  },
-  packageTitleTablet: {
-    fontSize: 24,
-  },
-  packageDesc: {
-    fontSize: 14,
-    color: '#555',
-    marginTop: 4,
-    marginBottom: 2,
-  },
-  packageDescTablet: {
-    fontSize: 19,
-    marginTop: 10,
-  },
-  packagePrice: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#222',
-  },
-  packagePriceTablet: {
-    fontSize: 22,
-  },
-  upgradeButton: {
-    backgroundColor: '#3887fd',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  upgradeButtonTablet: {
-    borderRadius: 12,
-    paddingVertical: 22,
-    marginTop: 18,
-  },
-  upgradeButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  upgradeButtonTextTablet: {
-    fontSize: 22,
-  },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: '#222' },
+  cardPrice: { fontSize: 20, fontWeight: '800', color: '#3887fd', marginTop: 4 },
+  cardCaption: { color: '#666', marginTop: 2 },
+
   restoreBtn: {
     marginTop: 12,
     alignSelf: 'center',
@@ -369,53 +436,19 @@ const styles = StyleSheet.create({
   restoreBtnTextTablet: {
     fontSize: 19,
   },
-  checkBtn: {
-    marginTop: 14,
+
+  statusPill: {
     alignSelf: 'center',
-    backgroundColor: '#3887fd',
-    borderRadius: 7,
-    padding: 12,
+    marginTop: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#e8f0fe',
   },
-  checkBtnTablet: {
-    marginTop: 22,
-    borderRadius: 12,
-    padding: 20,
-  },
-  checkBtnText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-  checkBtnTextTablet: {
-    fontSize: 18,
-  },
-  statusLabel: {
-    fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginTop: 9,
-  },
-  statusLabelTablet: {
-    fontSize: 19,
-    marginTop: 18,
-  },
-  statusText: {
-    fontWeight: 'bold',
-    color: '#3887fd',
-    fontSize: 15,
-  },
-  statusTextTablet: {
-    fontSize: 20,
-  },
-  disclaimer: {
-    fontSize: 12,
-    color: '#aaa',
-    textAlign: 'center',
-    marginTop: 25,
-  },
-  disclaimerTablet: {
-    fontSize: 16,
-    marginTop: 40,
-  },
+  statusPro: { backgroundColor: '#e3f7ea' },
+  statusFree: { backgroundColor: '#e8f0fe' },
+  statusText: { color: '#222', fontWeight: '600' },
+
   noPackages: {
     color: '#888',
     fontSize: 15,
@@ -425,5 +458,16 @@ const styles = StyleSheet.create({
   noPackagesTablet: {
     fontSize: 20,
     marginVertical: 36,
+  },
+
+  disclaimer: {
+    fontSize: 12,
+    color: '#aaa',
+    textAlign: 'center',
+    marginTop: 25,
+  },
+  disclaimerTablet: {
+    fontSize: 16,
+    marginTop: 40,
   },
 });
