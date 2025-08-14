@@ -1,7 +1,9 @@
 /// <reference types="react-native-toast-message" />
+import 'react-native-gesture-handler';
 
-import React, { useEffect, useRef } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Platform } from 'react-native';
+import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext.tsx';
@@ -31,6 +33,20 @@ import {
   addCustomerInfoUpdateListener,
 } from './src/utils/purchases.ts';
 import type { CustomerInfo } from 'react-native-purchases';
+
+/** Brand-aware nav theme (no explicit Theme type needed) */
+const AppTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: '#3A86FF',
+    background: '#FFFFFF',
+    card: '#FFFFFF',
+    text: '#1A1D21',
+    border: '#E5E7EB',
+    notification: Platform.OS === 'ios' ? '#0E1420' : '#111827',
+  },
+};
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -63,17 +79,17 @@ function RootNavigator() {
   );
 }
 
-export default function App() {
+function RevenueCatBootstrapper() {
   const configuredRef = useRef(false);
+  const { user } = useAuth();
 
+  // Configure once on cold start (anonymous)
   useEffect(() => {
     if (configuredRef.current) return;
     configuredRef.current = true;
 
-    // 1) Configure RevenueCat once (anonymous; you can logIn later after auth if desired)
     configurePurchases(null);
 
-    // 2) Log current entitlements on cold start (optional)
     (async () => {
       try {
         const info = await getCustomerInfo();
@@ -83,31 +99,46 @@ export default function App() {
           !!info?.entitlements?.active?.Premium;
         console.log('[RC] initial entitlement →', hasPro ? 'ACTIVE' : 'INACTIVE');
       } catch (e) {
-        console.warn('[RC] getCustomerInfo failed:', e);
+        console.warn('[RC] getCustomerInfo (initial) failed:', e);
       }
     })();
+  }, []);
 
-    // 3) Listen for entitlement changes (unlocked/renewed/restored)
-    const removeListener = addCustomerInfoUpdateListener((info: CustomerInfo) => {
+  // Identify with UID whenever auth changes
+  useEffect(() => {
+    const uid = user?.uid ?? null;
+    configurePurchases(uid);
+  }, [user?.uid]);
+
+  // Listen for entitlement changes
+  useEffect(() => {
+    const remove = addCustomerInfoUpdateListener((info: CustomerInfo) => {
       const hasPro =
         !!info?.entitlements?.active?.Pro ||
         !!info?.entitlements?.active?.premium ||
         !!info?.entitlements?.active?.Premium;
       console.log('[RC] entitlement update →', hasPro ? 'ACTIVE' : 'INACTIVE');
-      // If you store "isPro" in context/Redux, update it here.
+      // If using a store/context for isPro, update it here.
     });
 
     return () => {
       try {
-        removeListener && removeListener();
+        remove && remove();
       } catch {}
     };
   }, []);
 
+  return null;
+}
+
+export default function App() {
+  const theme = useMemo(() => AppTheme, []);
+
   return (
     <AuthProvider>
       <GamificationProvider>
-        <NavigationContainer>
+        <NavigationContainer theme={theme}>
+          <RevenueCatBootstrapper />
           <RootNavigator />
         </NavigationContainer>
         <ToastWrapper position="top" />

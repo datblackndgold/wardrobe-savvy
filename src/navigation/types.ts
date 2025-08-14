@@ -1,25 +1,8 @@
 // src/navigation/types.ts
 
-// Main navigator routes
-export type RootStackParamList = {
-  Auth: undefined;
-  Home: undefined;
-  AddItem: undefined;
-  Wardrobe: undefined;
-  ProfileSetup: undefined;
-  OutfitSuggestions: undefined;
-  Favorites: undefined;
-  EditItem: { item: WardrobeItem }; // Now typed!
-  WardrobeInsights: undefined;
-  SavedOutfits: undefined;
-  Onboarding: undefined;
-  ForgotPassword: undefined;
-  Register: undefined;
-  Subscription: { onProUpgrade?: () => void } | undefined; // Support Pro callback
-  CalendarPlanner: undefined;
-};
+// ---------- Core domain types ----------
 
-// Core wardrobe item structure
+/** Minimal Wardrobe item shape used throughout navigation & screens */
 export type WardrobeItem = {
   id: string;
   imageUrl: string;
@@ -29,30 +12,30 @@ export type WardrobeItem = {
   confidence?: number;
   aiRawCategory?: string;
   aiRawColor?: string;
-  [key: string]: any; // For any extra fields (safe for extension)
+  // Allow forward-compat fields without breaking TS
+  [key: string]: any;
 };
 
-// Outfit feedback for AI learning per occasion
+/** Feedback stored to improve suggestions; can be occasion-specific */
 export type OutfitFeedback = {
   items: { id: string; category: string; color: string }[];
   liked: boolean;
   createdAt: Date | string;
-  occasion?: string; // Occasion-specific feedback
+  occasion?: string;
   weather?: string;
 };
 
-// For user learning history (occasion now included!)
+/** A single “learning” entry connected to an outfit */
 export type OutfitHistoryEntry = {
-  outfitIds: string[]; // sorted ids
-  date: string; // ISO
+  outfitIds: string[]; // stable ids for items in the outfit
+  date: string;        // ISO string
   liked?: boolean;
   occasion?: string;
 };
 
-// List of outfit history
 export type OutfitHistory = OutfitHistoryEntry[];
 
-// For saved outfits (optional: tag with occasion)
+/** Persisted saved outfit (optionally tagged with occasion) */
 export type SavedOutfit = {
   id: string;
   items: {
@@ -66,4 +49,38 @@ export type SavedOutfit = {
   createdAt: Date | string;
   averageConfidence?: number;
   occasion?: string;
+};
+
+// ---------- Navigation route param list ----------
+
+/**
+ * Root stack routes and their params.
+ * Keep names in sync with your actual navigator registrations.
+ */
+export type RootStackParamList = {
+  Auth: undefined;
+  Home: undefined;
+  AddItem: undefined;
+  Wardrobe: undefined;
+  ProfileSetup: undefined;
+  OutfitSuggestions: undefined;
+  Favorites: undefined;
+
+  /** EditItem receives the full WardrobeItem you’re editing */
+  EditItem: { item: WardrobeItem };
+
+  WardrobeInsights: undefined;
+  SavedOutfits: undefined;
+  Onboarding: undefined;
+  ForgotPassword: undefined;
+  Register: undefined;
+
+  /**
+   * Subscription accepts an optional callback that screens can pass in.
+   * Example:
+   *   navigation.navigate('Subscription', { onProUpgrade: refreshUser })
+   */
+  Subscription: { onProUpgrade?: () => void } | undefined;
+
+  CalendarPlanner: undefined;
 };

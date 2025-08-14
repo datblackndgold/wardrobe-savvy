@@ -1,3 +1,4 @@
+// src/screens/ForgotPasswordScreen.tsx
 import React, { useState } from 'react';
 import {
   View,
@@ -7,11 +8,18 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../firebase.ts';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+
+function isValidEmail(email: string) {
+  // lightweight validation — good enough for client-side checks
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState('');
@@ -19,64 +27,91 @@ export default function ForgotPasswordScreen() {
   const navigation = useNavigation();
 
   const handleReset = async () => {
-    if (!email.trim()) {
+    const trimmed = email.trim();
+
+    if (!trimmed) {
       Alert.alert('Missing Email', 'Please enter your email address.');
+      return;
+    }
+    if (!isValidEmail(trimmed)) {
+      Alert.alert('Invalid Email', 'Please enter a valid email address.');
       return;
     }
 
     try {
       setSubmitting(true);
-      await sendPasswordResetEmail(auth, email.trim());
-      Alert.alert('Check your email', 'A password reset link has been sent.');
-      navigation.goBack();
+      await sendPasswordResetEmail(auth, trimmed.toLowerCase());
+      Alert.alert('Check your email', 'A password reset link has been sent.', [
+        { text: 'OK', onPress: () => navigation.goBack() },
+      ]);
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to send reset email.');
+      const code = err?.code || '';
+      let message = err?.message || 'Failed to send reset email. Please try again.';
+      if (code === 'auth/invalid-email') message = 'That email address looks invalid.';
+      if (code === 'auth/user-not-found') message = 'No account found for that email.';
+      if (code === 'auth/too-many-requests') message = 'Too many attempts. Please try again later.';
+      Alert.alert('Error', message);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      {/* Floating Back Button */}
-      <TouchableOpacity
-        style={styles.backButton}
-        onPress={() => navigation.goBack()}
-        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-      >
-        <Ionicons name="arrow-back" size={28} color="#222" />
-      </TouchableOpacity>
-
-      <View style={{ paddingTop: 36 }}>
-        <Text style={styles.title}>Forgot Password</Text>
-        <Text style={styles.subtitle}>
-          Enter your email below and we’ll send you a reset link.
-        </Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="Email address"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          value={email}
-          onChangeText={setEmail}
-          editable={!submitting}
-          placeholderTextColor="#999"
-        />
-
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1 }}
+    >
+      <View style={styles.container}>
+        {/* Floating Back Button */}
         <TouchableOpacity
-          style={[styles.button, submitting && styles.buttonDisabled]}
-          onPress={handleReset}
-          disabled={submitting}
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Text style={styles.buttonText}>
-            {submitting ? 'Sending...' : 'Send Reset Link'}
-          </Text>
+          <Ionicons name="arrow-back" size={28} color="#222" />
         </TouchableOpacity>
 
-        {submitting && <ActivityIndicator size="small" color="#3887fd" style={{ marginTop: 14 }} />}
+        <View style={{ paddingTop: 36 }}>
+          <Text style={styles.title}>Forgot Password</Text>
+          <Text style={styles.subtitle}>
+            Enter your email below and we’ll send you a reset link.
+          </Text>
+
+          <TextInput
+            style={styles.input}
+            placeholder="Email address"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="email"
+            value={email}
+            onChangeText={setEmail}
+            editable={!submitting}
+            placeholderTextColor="#999"
+            returnKeyType="send"
+            onSubmitEditing={!submitting ? handleReset : undefined}
+          />
+
+          <TouchableOpacity
+            style={[styles.button, submitting && styles.buttonDisabled]}
+            onPress={handleReset}
+            disabled={submitting}
+            accessibilityRole="button"
+            accessibilityLabel="Send password reset link"
+          >
+            <Text style={styles.buttonText}>
+              {submitting ? 'Sending...' : 'Send Reset Link'}
+            </Text>
+          </TouchableOpacity>
+
+          {submitting && (
+            <ActivityIndicator size="small" color="#3887fd" style={{ marginTop: 14 }} />
+          )}
+        </View>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

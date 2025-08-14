@@ -23,13 +23,12 @@ import { formatDistanceToNow } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
 import Purchases from 'react-native-purchases';
 import { useNavigation, useRoute } from '@react-navigation/native';
-// @ts-ignore
-const Toast = require('react-native-toast-message').default;
+import Toast from 'react-native-toast-message';
+import { theme } from '../theme.ts';
 
-// ---- SET YOUR SOFT CAP HERE ----
 const FREE_LIMITS = {
-  favorites: 3,        // Up to 3 favorited items (wardrobe)
-  favoritesOutfits: 1, // Up to 1 favorited outfit
+  favorites: 3,
+  favoritesOutfits: 1,
 };
 
 type WardrobeItem = {
@@ -57,10 +56,9 @@ export default function FavoritesScreen() {
   const route = useRoute();
   const uid = auth.currentUser?.uid;
 
-  // Pro status checker
   const fetchProStatus = async () => {
     try {
-      // @ts-ignore
+      // @ts-ignore - RevenueCat type definitions might be outdated
       const customerInfo = await Purchases.getCustomerInfo();
       setIsPro(!!customerInfo.entitlements.active['Pro']);
     } catch {
@@ -68,15 +66,13 @@ export default function FavoritesScreen() {
     }
   };
 
-  // Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
+    if (route.params && typeof (route.params as any).onProUpgrade === 'function') {
       fetchProStatus();
       navigation.setParams({ onProUpgrade: undefined });
     }
   }, [route.params]);
 
-  // Check Pro status on mount
   useEffect(() => {
     fetchProStatus();
   }, []);
@@ -84,7 +80,6 @@ export default function FavoritesScreen() {
   useEffect(() => {
     if (!uid) return;
     loadFavorites();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, isPro]);
 
   const loadFavorites = async () => {
@@ -133,6 +128,7 @@ export default function FavoritesScreen() {
   };
 
   const showToast = (message: string) => {
+    // @ts-ignore - Toast typings incomplete
     Toast.show({
       type: 'success',
       text1: message,
@@ -161,33 +157,23 @@ export default function FavoritesScreen() {
     }
   };
 
-  // Soft cap logic: over limit?
   const overItemLimit = !isPro && wardrobeFavorites.length >= FREE_LIMITS.favorites;
   const overOutfitLimit = !isPro && outfitFavorites.length >= FREE_LIMITS.favoritesOutfits;
 
-  // Show upgrade message if not Pro and no favorites yet
   if (!isPro && wardrobeFavorites.length === 0 && outfitFavorites.length === 0 && !loading) {
     return (
       <View style={styles.center}>
-        {/* Back Button */}
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-        >
-          <Ionicons name="arrow-back" size={28} color="#222" />
+        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+          <Ionicons name="arrow-back" size={28} color={theme.black} />
         </TouchableOpacity>
-
-        <Ionicons name="star" size={60} color="#ffd700" style={{ marginBottom: 16 }} />
+        <Ionicons name="star" size={60} color={theme.accent} style={{ marginBottom: 16 }} />
         <Text style={[styles.heading, { marginTop: 36 }]}>Unlock Favorites</Text>
-        <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
+        <Text style={styles.infoText}>
           Save and view your favorite items and outfits by upgrading to Wardrobe Savvy Pro.
         </Text>
         <TouchableOpacity
           style={styles.upgradeButton}
-          onPress={() => navigation.navigate('Subscription', {
-            onProUpgrade: fetchProStatus
-          })}
+          onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
         >
           <Text style={styles.upgradeText}>Go Pro to Unlock Favorites</Text>
         </TouchableOpacity>
@@ -197,19 +183,14 @@ export default function FavoritesScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* === Back Button === */}
-      <TouchableOpacity
-        style={styles.backButton}
-        onPress={() => navigation.goBack()}
-        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-      >
-        <Ionicons name="arrow-back" size={28} color="#222" />
+      <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+        <Ionicons name="arrow-back" size={28} color={theme.black} />
       </TouchableOpacity>
 
       {/* Wardrobe Items */}
       {wardrobeFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={[styles.heading, { marginTop: 36 }]}>
+          <Text style={styles.heading}>
             Favorite Items <Text style={styles.counter}>({wardrobeFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favorites})</Text>
           </Text>
           <FlatList
@@ -229,28 +210,22 @@ export default function FavoritesScreen() {
                     </Text>
                   )}
                 </View>
-                <TouchableOpacity
-                  style={styles.removeIcon}
-                  onPress={() => confirmDelete('item', item._docId!)}
-                >
+                <TouchableOpacity style={styles.removeIcon} onPress={() => confirmDelete('item', item._docId!)}>
                   <Ionicons name="trash" size={18} color="#cc0000" />
                 </TouchableOpacity>
               </View>
             )}
           />
-          {/* Gating message */}
           {overItemLimit && (
             <View style={styles.lockedBanner}>
-              <Ionicons name="lock-closed" size={28} color="#3887fd" />
+              <Ionicons name="lock-closed" size={28} color={theme.primary} />
               <View style={{ marginLeft: 8 }}>
                 <Text style={styles.lockedText}>
                   Free limit reached! Go Pro to save unlimited favorite items.
                 </Text>
                 <TouchableOpacity
                   style={styles.upgradeButtonSmall}
-                  onPress={() => navigation.navigate('Subscription', {
-                    onProUpgrade: fetchProStatus
-                  })}
+                  onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
                 >
                   <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
                 </TouchableOpacity>
@@ -263,7 +238,7 @@ export default function FavoritesScreen() {
       {/* Outfits */}
       {outfitFavorites.length > 0 && (
         <View style={styles.section}>
-          <Text style={[styles.heading, { marginTop: 36 }]}>
+          <Text style={styles.heading}>
             Saved Outfits <Text style={styles.counter}>({outfitFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favoritesOutfits})</Text>
           </Text>
           {outfitFavorites.map((outfit, idx) => (
@@ -295,19 +270,16 @@ export default function FavoritesScreen() {
               />
             </View>
           ))}
-          {/* Gating message */}
           {overOutfitLimit && (
             <View style={styles.lockedBanner}>
-              <Ionicons name="lock-closed" size={28} color="#3887fd" />
+              <Ionicons name="lock-closed" size={28} color={theme.primary} />
               <View style={{ marginLeft: 8 }}>
                 <Text style={styles.lockedText}>
                   Free limit reached! Go Pro to save unlimited favorite outfits.
                 </Text>
                 <TouchableOpacity
                   style={styles.upgradeButtonSmall}
-                  onPress={() => navigation.navigate('Subscription', {
-                    onProUpgrade: fetchProStatus
-                  })}
+                  onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
                 >
                   <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
                 </TouchableOpacity>
@@ -317,10 +289,9 @@ export default function FavoritesScreen() {
         </View>
       )}
 
-      {/* Loader */}
       {loading && (
         <View style={{ marginTop: 32 }}>
-          <ActivityIndicator size="large" color="#3887fd" />
+          <ActivityIndicator size="large" color={theme.primary} />
         </View>
       )}
     </ScrollView>
@@ -334,7 +305,7 @@ const styles = StyleSheet.create({
     top: 12,
     left: 5,
     zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
+    backgroundColor: theme.white,
     borderRadius: 24,
     padding: 4,
     elevation: 2,
@@ -344,23 +315,26 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '600',
     marginBottom: 10,
-    color: '#222',
-    // marginTop: 36, // Now set inline above for clarity
+    color: theme.black,
+  },
+  infoText: {
+    textAlign: 'center',
+    color: theme.black,
+    marginBottom: 24,
+    fontSize: 16,
   },
   counter: {
     fontSize: 15,
     fontWeight: 'bold',
-    color: '#3887fd',
+    color: theme.primary,
     marginLeft: 5,
   },
-  section: {
-    marginBottom: 32,
-  },
+  section: { marginBottom: 32 },
   itemCard: {
     width: 120,
     marginRight: 14,
     borderRadius: 10,
-    backgroundColor: '#fefefe',
+    backgroundColor: theme.white,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.1,
@@ -369,21 +343,10 @@ const styles = StyleSheet.create({
     elevation: 3,
     position: 'relative',
   },
-  image: {
-    width: '100%',
-    height: 120,
-    backgroundColor: '#ddd',
-  },
-  label: {
-    fontSize: 13,
-    color: '#333',
-  },
-  itemInfo: {
-    padding: 8,
-  },
-  outfitGroup: {
-    marginBottom: 24,
-  },
+  image: { width: '100%', height: 120, backgroundColor: theme.muted },
+  label: { fontSize: 13, color: theme.black },
+  itemInfo: { padding: 8 },
+  outfitGroup: { marginBottom: 24 },
   outfitHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -391,15 +354,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 4,
   },
-  date: {
-    fontSize: 12,
-    color: '#666',
-  },
+  date: { fontSize: 12, color: theme.muted },
   removeIcon: {
     position: 'absolute',
     top: 6,
     right: 6,
-    backgroundColor: '#fff',
+    backgroundColor: theme.white,
     borderRadius: 12,
     padding: 4,
     elevation: 4,
@@ -413,35 +373,31 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   lockedText: {
-    color: '#3887fd',
+    color: theme.primary,
     fontWeight: 'bold',
     fontSize: 15,
     marginBottom: 6,
   },
   upgradeButton: {
     marginTop: 12,
-    backgroundColor: '#3887fd',
+    backgroundColor: theme.primary,
     paddingHorizontal: 28,
     paddingVertical: 13,
     borderRadius: 8,
   },
   upgradeText: {
-    color: '#fff',
+    color: theme.white,
     fontWeight: 'bold',
     fontSize: 16,
     letterSpacing: 0.3,
     textAlign: 'center',
   },
   upgradeButtonSmall: {
-    backgroundColor: '#3887fd',
+    backgroundColor: theme.primary,
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 6,
     alignSelf: 'flex-start',
   },
-  upgradeTextSmall: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+  upgradeTextSmall: { color: theme.white, fontWeight: 'bold', fontSize: 14 },
 });

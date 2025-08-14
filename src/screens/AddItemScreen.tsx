@@ -1,39 +1,49 @@
-import React, { useState, useEffect } from 'react';
+// src/screens/AddItemScreen.tsx
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   View,
   Text,
   Image,
   ActivityIndicator,
-  StyleSheet,
   Alert,
   ScrollView,
-  TouchableOpacity,
   Animated,
-} from 'react-native';
-import { Picker } from '@react-native-picker/picker';
-import * as ImagePicker from 'expo-image-picker';
-import NetInfo from '@react-native-community/netinfo';
-import { auth, db, storage } from '../firebase.ts';
-import { collection, addDoc, setDoc, getDocs } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { analyzeImage } from '../utils/analyzeImage.ts';
-import { categoryMap } from '../utils/categoryMap.ts';
-import { colors, colorSwatchHex, colorMap } from '../utils/colorMap.ts';
-import Purchases from 'react-native-purchases';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+  StatusBar,
+  StyleSheet,
+  Switch,
+  TextInput,
+  TouchableOpacity,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Picker } from "@react-native-picker/picker";
+import * as ImagePicker from "expo-image-picker";
+import NetInfo from "@react-native-community/netinfo";
+import { auth, db, storage } from "../firebase.ts";
+import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
+import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { analyzeImage } from "../utils/analyzeImage.ts";
+import { categoryMap } from "../utils/categoryMap.ts";
+import { colors as colorList, colorSwatchHex, colorMap } from "../utils/colorMap.ts";
+import Purchases from "react-native-purchases";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../context/ThemeContext.tsx";
+import PrimaryButton from "../components/PrimaryButton.tsx";
+import SecondaryButton from "../components/SecondaryButton.tsx";
+import { FREE_LIMITS } from "../utils/proLimits.ts";
 
+// ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
 
+// ---------- Helpers ----------
 function fuzzyMap(val: string, map: Record<string, string>): string {
-  if (!val) return '';
-  const key = val.replace(/[\s\-]/g, '').toLowerCase();
+  if (!val) return "";
+  const key = val.replace(/[\s\-]/g, "").toLowerCase();
   if (map[key]) return map[key];
   for (const k in map) if (key.includes(k)) return map[k];
   for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v;
-  return '';
+  return "";
 }
-
 function getEditDistance(a: string, b: string): number {
   if (!a || !b) return 99;
   const matrix = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
@@ -41,16 +51,17 @@ function getEditDistance(a: string, b: string): number {
   for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
-      matrix[i][j] = a[i - 1] === b[j - 1]
-        ? matrix[i - 1][j - 1]
-        : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
+      matrix[i][j] =
+        a[i - 1] === b[j - 1]
+          ? matrix[i - 1][j - 1]
+          : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1]);
     }
   }
   return matrix[a.length][b.length];
 }
-
 function suggestLikely(val: string, pool: string[]): string[] {
-  const valL = val.toLowerCase();
+  const valL = (val || "").toLowerCase();
+  if (!valL) return [];
   return pool.filter(
     (c: string) =>
       c.toLowerCase().includes(valL) ||
@@ -58,99 +69,260 @@ function suggestLikely(val: string, pool: string[]): string[] {
       getEditDistance(valL, c.toLowerCase()) <= 2
   );
 }
-
 function ambiguousCategory(raw: string, mapped: string, conf: number | null): boolean {
-  return !mapped || (conf !== null && conf < 0.7) || ['balance', 'sleeve', 'clothing', 'textile'].includes(raw?.toLowerCase?.());
+  return (
+    !mapped ||
+    (conf !== null && conf < 0.7) ||
+    ["balance", "sleeve", "clothing", "textile"].includes(raw?.toLowerCase?.())
+  );
+}
+function ambiguousColor(raw: string, mapped: string, conf: number | null): boolean {
+  return (
+    !mapped ||
+    (conf !== null && conf < 0.7) ||
+    ["textile", "linen", "material"].includes(raw?.toLowerCase?.())
+  );
+}
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+function normalizeHex(input: string): string | null {
+  if (!input) return null;
+  let v = input.trim();
+  if (v[0] !== "#") v = `#${v}`;
+  const short = /^#([0-9a-f]{3})$/i;
+  const long = /^#([0-9a-f]{6})$/i;
+  if (short.test(v)) {
+    const s = v.slice(1);
+    const e = `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
+    return e;
+  }
+  if (long.test(v)) return v.toUpperCase();
+  return null;
+}
+/** pick first suggestion if high confidence or only one option */
+function pickBest(conf: number | null, suggestions: string[]): string {
+  if (!suggestions?.length) return "";
+  if ((conf ?? 0) >= 0.7) return suggestions[0];
+  if (suggestions.length === 1) return suggestions[0];
+  return ""; // leave empty to let the user choose
 }
 
-function ambiguousColor(raw: string, mapped: string, conf: number | null): boolean {
-  return !mapped || (conf !== null && conf < 0.7) || ['textile', 'linen', 'material'].includes(raw?.toLowerCase?.());
+// —— Visual helpers for grid overlay
+function gridLineStyle(t: ReturnType<typeof useTheme>) {
+  return {
+    position: "absolute" as const,
+    top: 0,
+    bottom: 0,
+    width: 1,
+    backgroundColor: withAlpha("#FFFFFF", 0.65),
+  };
+}
+function gridDotStyle(t: ReturnType<typeof useTheme>) {
+  return {
+    position: "absolute" as const,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: withAlpha("#FFFFFF", 0.9),
+  };
+}
+
+// ---------- Header (uses TouchableOpacity) ----------
+function Header({ onBack }: { onBack: () => void }) {
+  const t = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: t.spacing(2),
+        paddingTop: t.spacing(1),
+        paddingBottom: t.spacing(1.5),
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: withAlpha(t.colors.muted, 0.4),
+        backgroundColor: t.colors.white,
+      }}
+    >
+      {/* Back button */}
+      <TouchableOpacity
+        onPress={onBack}
+        activeOpacity={0.8}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: withAlpha(t.colors.textSecondary, 0.08),
+        }}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        accessibilityLabel="Go back"
+        accessibilityRole="button"
+      >
+        <Ionicons name="arrow-back" size={22} color={t.colors.textPrimary} />
+      </TouchableOpacity>
+
+      <View style={{ flex: 1, marginLeft: t.spacing(1) }}>
+        <Text style={[t.textStyles.h2, { color: t.colors.textPrimary, fontWeight: "700" }]}>
+          Add New Wardrobe Item
+        </Text>
+        <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 2 }]}>
+          Snap or pick a photo • Let AI prefill details
+        </Text>
+      </View>
+
+      <View style={{ width: 24 }} />
+    </View>
+  );
 }
 
 export default function AddItemScreen() {
+  const t = useTheme();
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
+
   const [image, setImage] = useState<string | null>(null);
-  const [category, setCategory] = useState<string>('');
-  const [color, setColor] = useState<string>('');
+  const [category, setCategory] = useState<string>("");
+  const [color, setColor] = useState<string>("");
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [aiRawColor, setAiRawColor] = useState<string>('');
-  const [aiRawCategory, setAiRawCategory] = useState<string>('');
+  const [aiRawColor, setAiRawColor] = useState<string>("");
+  const [aiRawCategory, setAiRawCategory] = useState<string>("");
+  const [aiPalette, setAiPalette] = useState<Array<{ name?: string; hex: string }>>([]);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [addSuccess, setAddSuccess] = useState<boolean>(false);
   const [wardrobeCount, setWardrobeCount] = useState<number>(0);
   const [isPro, setIsPro] = useState(false);
+  const [showGrid, setShowGrid] = useState<boolean>(false);
+  const [hexInput, setHexInput] = useState<string>("");
 
-  const fadeAnim = useState(new Animated.Value(0))[0];
-  const navigation = useNavigation();
-  const route = useRoute();
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
-  // 🚩 Universal function to fetch wardrobe count AND Pro status
-  const fetchWardrobeCountAndPro = async () => {
+  const atCap = useMemo(
+    () => !isPro && wardrobeCount >= FREE_LIMITS.wardrobeItems,
+    [isPro, wardrobeCount]
+  );
+
+  const fetchWardrobeCountAndPro = useCallback(async () => {
     try {
       const uid = auth.currentUser?.uid;
       if (!uid) return;
-      const snap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
+      const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       setWardrobeCount(snap.size);
-
-      // === Use entitlement ID from dashboard (update to 'pro' if needed) ===
       // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo.entitlements.active['Pro']);
-    } catch (e) {
+      setIsPro(!!customerInfo.entitlements.active["Pro"]);
+    } catch {
       setIsPro(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchWardrobeCountAndPro();
-  }, []);
+  }, [fetchWardrobeCountAndPro]);
 
-  // 🔥 Listen for a Pro upgrade callback after purchase/restore
+  // Handle onProUpgrade callback (from Subscription)
   useEffect(() => {
     if (route.params && typeof route.params.onProUpgrade === "function") {
-      // Refetch Pro status immediately after SubscriptionScreen success
-      route.params.onProUpgrade();
-      // Clear the callback so it doesn't re-run on every render
+      try {
+        route.params.onProUpgrade();
+      } catch {}
       navigation.setParams({ onProUpgrade: undefined });
     }
-  }, [route.params]);
+  }, [route.params, navigation]);
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setImage(null);
-    setCategory('');
-    setColor('');
-    setAiRawColor('');
-    setAiRawCategory('');
+    setCategory("");
+    setColor("");
+    setAiRawColor("");
+    setAiRawCategory("");
+    setAiPalette([]);
     setConfidence(null);
     setAddSuccess(false);
+    setShowGrid(false);
+    setHexInput("");
     fadeAnim.setValue(0);
-  };
+  }, [fadeAnim]);
 
-  const runAnalysis = async (uri: string) => {
-    setAnalyzing(true);
-    try {
-      const ai = await analyzeImage(uri);
-      setAiRawCategory(ai.category || '');
-      setAiRawColor(ai.color || '');
-      setCategory(fuzzyMap(ai.category, categoryMap));
-      setColor(fuzzyMap(ai.color, colorMap));
-      setConfidence(ai.confidence ?? null);
-    } catch (e: any) {
-      Alert.alert('Image analysis failed', e.message || String(e));
-    }
-    setAnalyzing(false);
-  };
+  const runAnalysis = useCallback(
+    async (uri: string) => {
+      setAnalyzing(true);
+      try {
+        const ai: any = await analyzeImage(uri);
+        const rawCat = ai.category || "";
+        const rawCol = ai.color || "";
+        const conf = ai.confidence ?? null;
+
+        setAiRawCategory(rawCat);
+        setAiRawColor(rawCol);
+        setConfidence(conf);
+
+        // 1) try exact/fuzzy map
+        let mappedCategory = fuzzyMap(rawCat, categoryMap);
+        let mappedColor = fuzzyMap(rawCol, colorMap);
+
+        // 2) if mapping failed, try auto-pick from suggestions
+        if (!mappedCategory) {
+          const sugCat = suggestLikely(rawCat, categories);
+          const best = pickBest(conf, sugCat);
+          if (best) mappedCategory = best;
+        }
+        if (!mappedColor) {
+          const sugCol = suggestLikely(rawCol, colorList);
+          const best = pickBest(conf, sugCol);
+          if (best) mappedColor = best;
+        }
+
+        // 3) set UI states so fields are actually selected
+        if (mappedCategory) setCategory(mappedCategory);
+        if (mappedColor) {
+          setColor(mappedColor);
+          if (colorSwatchHex[mappedColor]) {
+            setHexInput(colorSwatchHex[mappedColor].toUpperCase());
+          }
+        }
+
+        // 4) Palette support (preferred) with graceful fallback
+        if (Array.isArray(ai.palette)) {
+          const cleaned = ai.palette
+            .filter((p: any) => p && typeof p.hex === "string")
+            .slice(0, 8);
+          setAiPalette(cleaned);
+        } else {
+          const fromName = suggestLikely(rawCol, colorList).slice(0, 6);
+          const popularBasics = ["Black", "White", "Gray", "Navy", "Beige", "Brown"].filter(
+            (n) => !fromName.includes(n)
+          );
+          const merged = [...fromName, ...popularBasics].slice(0, 8);
+          setAiPalette(merged.map((n) => ({ name: n, hex: colorSwatchHex[n] || "#888888" })));
+        }
+      } catch (e: any) {
+        Alert.alert("Image analysis failed", e?.message || String(e));
+      } finally {
+        setAnalyzing(false);
+      }
+    },
+    []
+  );
 
   const pickImage = async () => {
+    if (uploading || analyzing) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Permission required', 'Please allow access to your photos.');
+      Alert.alert("Permission required", "Please allow access to your photos.");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
-      quality: 0.8,
+      quality: 0.85,
     });
     if (!result.canceled) {
       const uri = result.assets[0].uri;
@@ -161,14 +333,15 @@ export default function AddItemScreen() {
   };
 
   const takePhoto = async () => {
+    if (uploading || analyzing) return;
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Permission required', 'Please allow camera access.');
+      Alert.alert("Permission required", "Please allow camera access.");
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
       allowsEditing: true,
-      quality: 0.8,
+      quality: 0.85,
     });
     if (!result.canceled) {
       const uri = result.assets[0].uri;
@@ -178,206 +351,464 @@ export default function AddItemScreen() {
     }
   };
 
-  // 🚩 Pro Gating Logic: Block free users at 20 items, auto-refresh after upgrade
+  /** Final guard: if category/color still empty, try to auto-pick a single suggestion before blocking save */
+  function ensureSelections(): { ok: boolean; finalCategory: string; finalColor: string } {
+    let finalCategory = category;
+    let finalColor = color;
+
+    if (!finalCategory) {
+      const sug = suggestLikely(aiRawCategory, categories);
+      const best = pickBest(confidence, sug);
+      if (best) finalCategory = best;
+    }
+    if (!finalColor) {
+      const sug = suggestLikely(aiRawColor, colorList);
+      const best = pickBest(confidence, sug);
+      if (best) finalColor = best;
+    }
+
+    if (!finalCategory || !finalColor) {
+      return { ok: false, finalCategory, finalColor };
+    }
+    // push the auto-picked values into state so the UI reflects them
+    if (finalCategory !== category) setCategory(finalCategory);
+    if (finalColor !== color) {
+      setColor(finalColor);
+      if (colorSwatchHex[finalColor]) setHexInput(colorSwatchHex[finalColor].toUpperCase());
+    }
+    return { ok: true, finalCategory, finalColor };
+  }
+
   const handleSave = async () => {
-    if (!isPro && wardrobeCount >= 20) {
+    if (atCap) {
       Alert.alert(
         "Upgrade Required",
-        "Free accounts can add up to 20 wardrobe items. Upgrade to Pro for unlimited items.",
+        `Free accounts can add up to ${FREE_LIMITS.wardrobeItems} wardrobe items. Upgrade to Pro for unlimited items.`,
         [
           {
             text: "Go Pro",
-            onPress: () =>
-              navigation.navigate('Subscription', {
-                onProUpgrade: fetchWardrobeCountAndPro
-              }),
+            onPress: () => navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro }),
           },
-          { text: "Cancel", style: "cancel" }
+          { text: "Cancel", style: "cancel" },
         ]
       );
       return;
     }
 
-    if (!image || !category || !color) {
-      Alert.alert('Missing Info', 'Please complete all required fields.');
+    // New: last-chance auto-pick based on AI if fields are still empty
+    const ready = ensureSelections();
+    if (!ready.ok) {
+      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto‑select).");
       return;
     }
+
+    if (!image) {
+      Alert.alert("Missing Photo", "Please add a photo of the item.");
+      return;
+    }
+
     setUploading(true);
     try {
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not authenticated.');
+      if (!uid) throw new Error("User not authenticated.");
+
       const net = await NetInfo.fetch();
-      if (!net.isConnected) throw new Error('No network connection.');
-      const blob = await (await fetch(image)).blob();
+      if (!net.isConnected) throw new Error("No network connection.");
+
+      // Upload image
+      const response = await fetch(image);
+      const blob = await response.blob();
       const refPath = ref(storage, `wardrobeItems/${uid}/${Date.now()}`);
       await uploadBytes(refPath, blob);
       const imageUrl = await getDownloadURL(refPath);
 
-      const docRef = await addDoc(collection(db, 'users', uid, 'wardrobeItems'), {
-        category,
-        color,
+      // Create doc
+      const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
+        category: ready.finalCategory,
+        color: ready.finalColor,
         imageUrl,
         confidence,
         aiRawColor,
         aiRawCategory,
         createdAt: new Date(),
       });
+
+      // Attach ID for convenience
       await setDoc(docRef, { id: docRef.id }, { merge: true });
+
       setAddSuccess(true);
-      setWardrobeCount(count => count + 1);
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }).start();
+      setWardrobeCount((count) => count + 1);
+      Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }).start();
     } catch (e: any) {
-      Alert.alert('Error', e.message);
+      Alert.alert("Error", e?.message || "Failed to save item.");
+    } finally {
+      setUploading(false);
     }
-    setUploading(false);
   };
 
-  const suggestedCat = ambiguousCategory(aiRawCategory, category, confidence)
-    ? suggestLikely(aiRawCategory, categories)
-    : [];
-  const suggestedCol = ambiguousColor(aiRawColor, color, confidence)
-    ? suggestLikely(aiRawColor, colors)
-    : [];
+  const suggestedCat = useMemo(
+    () =>
+      ambiguousCategory(aiRawCategory, category, confidence)
+        ? suggestLikely(aiRawCategory, categories)
+        : [],
+    [aiRawCategory, category, confidence]
+  );
+
+  const suggestedCol = useMemo(
+    () =>
+      ambiguousColor(aiRawColor, color, confidence)
+        ? suggestLikely(aiRawColor, colorList)
+        : [],
+    [aiRawColor, color, confidence]
+  );
+
+  const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      {/* === Back Button === */}
-      <TouchableOpacity
-        style={styles.backButton}
-        onPress={() => navigation.goBack()}
-        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-      >
-        <Ionicons name="arrow-back" size={28} color="#222" />
-      </TouchableOpacity>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+      <StatusBar barStyle="dark-content" />
+      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+        <Header onBack={() => navigation.goBack()} />
 
-      <Text style={styles.title}>Add New Wardrobe Item</Text>
-
-      <View style={styles.buttonGroup}>
-        <TouchableOpacity style={styles.button} onPress={pickImage}>
-          <Text style={styles.buttonText}>Pick from Gallery</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.button} onPress={takePhoto}>
-          <Text style={styles.buttonText}>Take a Photo</Text>
-        </TouchableOpacity>
-      </View>
-
-      {image && (
-        <View style={styles.card}>
-          <Image source={{ uri: image }} style={styles.image} />
-          {confidence !== null && (
-            <Text style={styles.meta}>AI Confidence: {(confidence * 100).toFixed(1)}%</Text>
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: t.spacing(2),
+            paddingTop: t.spacing(2),
+            paddingBottom: t.spacing(4),
+          }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Pro Cap Banner */}
+          {atCap && (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                backgroundColor: withAlpha(t.colors.primary, 0.12),
+                borderRadius: t.radius.lg,
+                padding: t.spacing(1.5),
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: withAlpha(t.colors.primary, 0.25),
+                marginBottom: t.spacing(2),
+              }}
+            >
+              <Ionicons name="lock-closed" size={20} color={t.colors.primary} style={{ marginRight: t.spacing(1) }} />
+              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, flex: 1 }]}>
+                You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}). Upgrade to add more items.
+              </Text>
+              <PrimaryButton
+                title="Go Pro"
+                onPress={() => navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro })}
+                style={{ height: 40, paddingHorizontal: t.spacing(2), borderRadius: t.radius.md }}
+              />
+            </View>
           )}
-        </View>
-      )}
 
-      {aiRawColor !== '' && (
-        <Text style={styles.meta}>AI Detected Color: <Text style={styles.metaValue}>{aiRawColor}</Text></Text>
-      )}
-      {suggestedCol.length > 0 && (
-        <View style={styles.suggestionRow}>
-          {suggestedCol.map((col) => (
-            <TouchableOpacity
-              key={col}
-              style={[styles.tag, { backgroundColor: colorSwatchHex[col] || '#ccc' }]}
-              onPress={() => setColor(col)}>
-              <Text style={styles.tagText}>{col}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+          {/* Image actions */}
+          <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
+            <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
+            <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
+          </View>
 
-      {aiRawCategory !== '' && (
-        <Text style={styles.meta}>AI Detected Category: <Text style={styles.metaValue}>{aiRawCategory}</Text></Text>
-      )}
-      {suggestedCat.length > 0 && (
-        <View style={styles.suggestionRow}>
-          {suggestedCat.map((cat) => (
-            <TouchableOpacity
-              key={cat}
-              style={styles.tag}
-              onPress={() => setCategory(cat)}>
-              <Text style={styles.tagText}>{cat}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+          {/* AI activity inline */}
+          {analyzing && (
+            <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
+              <ActivityIndicator />
+              <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
+                Analyzing image…
+              </Text>
+            </View>
+          )}
 
-      <Text style={styles.label}>Category</Text>
-      <View style={styles.pickerWrapper}>
-        <Picker selectedValue={category} onValueChange={setCategory} enabled={!!image}>
-          <Picker.Item label="Select Category" value="" />
-          {categories.map((cat) => (
-            <Picker.Item key={cat} label={cat} value={cat} />
-          ))}
-        </Picker>
+          {/* Image preview card + grid toggle + retake */}
+          {!!image && (
+            <View
+              style={{
+                backgroundColor: t.colors.cardBackground,
+                borderRadius: t.radius.lg,
+                padding: t.spacing(2),
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: withAlpha(t.colors.muted, 0.2),
+                marginBottom: t.spacing(2),
+              }}
+            >
+              <View style={{ position: "relative" }}>
+                <Image
+                  source={{ uri: image }}
+                  style={{ width: "100%", height: 260, borderRadius: t.radius.md, backgroundColor: withAlpha("#000", 0.05) }}
+                />
+                {/* Rule-of-thirds grid overlay */}
+                {showGrid && (
+                  <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
+                    {/* Vertical lines */}
+                    <View style={[gridLineStyle(t), { left: "33.33%" }]} />
+                    <View style={[gridLineStyle(t), { left: "66.66%" }]} />
+                    {/* Horizontal lines */}
+                    <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "33.33%" }]} />
+                    <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "66.66%" }]} />
+                    {/* Center guide */}
+                    <View style={[gridDotStyle(t), { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] }]} />
+                  </View>
+                )}
+              </View>
+
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: t.spacing(1) }}>
+                <Switch
+                  value={showGrid}
+                  onValueChange={setShowGrid}
+                  trackColor={{ true: withAlpha(t.colors.primary, 0.4), false: withAlpha(t.colors.muted, 0.2) }}
+                  thumbColor={showGrid ? t.colors.primary : "#f4f3f4"}
+                />
+                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
+                  Show alignment grid
+                </Text>
+                <View style={{ flex: 1 }} />
+                <SecondaryButton
+                  title="Retake"
+                  onPress={takePhoto}
+                  style={{ height: 40, paddingHorizontal: t.spacing(2) }}
+                />
+              </View>
+
+              {confidence !== null && (
+                <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
+                  AI confidence: {(confidence * 100).toFixed(1)}%
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* AI findings */}
+          {(aiRawColor || aiRawCategory) && (
+            <View style={{ marginBottom: t.spacing(1) }}>
+              {!!aiRawColor && (
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                  AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
+                </Text>
+              )}
+              {!!aiRawCategory && (
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                  AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* Dominant Palette (from AI or fallback) */}
+          {aiPalette.length > 0 && (
+            <View style={{ marginBottom: t.spacing(2) }}>
+              <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                Suggested Palette
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {aiPalette.map((p, idx) => (
+                  <SecondaryButton
+                    key={`${p.hex}-${idx}`}
+                    title={p.name ? `${p.name}` : p.hex}
+                    onPress={() => {
+                      const knownName =
+                        Object.keys(colorSwatchHex).find((k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()) || "";
+                      if (knownName) {
+                        setColor(knownName);
+                        setHexInput(colorSwatchHex[knownName]);
+                      } else {
+                        setColor(p.name || "Custom");
+                        setHexInput(p.hex.toUpperCase());
+                      }
+                    }}
+                    style={{
+                      backgroundColor: p.hex,
+                      marginRight: t.spacing(1),
+                      marginBottom: t.spacing(1),
+                      borderColor: "transparent",
+                    }}
+                    textStyle={{ color: "#fff", fontWeight: "700" }}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Extra suggestions (name-based) */}
+          {suggestedCol.length > 0 && (
+            <View style={{ marginBottom: t.spacing(1) }}>
+              <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                Quick Picks
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {suggestedCol.map((col) => (
+                  <SecondaryButton
+                    key={col}
+                    title={col}
+                    onPress={() => {
+                      setColor(col);
+                      setHexInput((colorSwatchHex[col] || "#").toUpperCase());
+                    }}
+                    style={{
+                      backgroundColor: colorSwatchHex[col] || t.colors.background,
+                      marginRight: t.spacing(1),
+                      marginBottom: t.spacing(1),
+                      borderColor: "transparent",
+                    }}
+                    textStyle={{ color: "#fff", fontWeight: "700" }}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Category Picker */}
+          <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+            Category
+          </Text>
+          <View
+            style={{
+              backgroundColor: t.colors.cardBackground,
+              borderRadius: t.radius.md,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.muted, 0.25),
+              overflow: "hidden",
+            }}
+          >
+            <Picker selectedValue={category} onValueChange={setCategory} enabled={!!image}>
+              <Picker.Item label="Select Category" value="" />
+              {categories.map((cat) => (
+                <Picker.Item key={cat} label={cat} value={cat} />
+              ))}
+            </Picker>
+          </View>
+
+          {/* Color Swatches */}
+          <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+            Color
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
+            {colorList.map((col) => {
+              const selected = color === col;
+              return (
+                <SecondaryButton
+                  key={col}
+                  title={selected ? `✓ ${col}` : col}
+                  onPress={() => {
+                    setColor(col);
+                    setHexInput((colorSwatchHex[col] || "").toUpperCase());
+                  }}
+                  style={{
+                    backgroundColor: colorSwatchHex[col],
+                    borderColor: selected ? t.colors.accent : "transparent",
+                    marginRight: t.spacing(1),
+                    marginBottom: t.spacing(1),
+                  }}
+                  textStyle={{ color: "#fff", fontWeight: "700" }}
+                />
+              );
+            })}
+          </View>
+
+          {/* Manual HEX entry */}
+          <View
+            style={{
+              marginTop: t.spacing(1),
+              backgroundColor: t.colors.cardBackground,
+              borderRadius: t.radius.md,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.muted, 0.25),
+              padding: t.spacing(1.5),
+            }}
+          >
+            <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
+              Or enter a HEX color
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 6,
+                  backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: withAlpha(t.colors.muted, 0.3),
+                  marginRight: 8,
+                }}
+              />
+              <TextInput
+                value={hexInput}
+                onChangeText={setHexInput}
+                placeholder="#RRGGBB"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={7}
+                style={{
+                  flex: 1,
+                  height: 44,
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: withAlpha(t.colors.muted, 0.3),
+                  backgroundColor: t.colors.white,
+                  color: t.colors.textPrimary,
+                }}
+              />
+              <PrimaryButton
+                title="Use HEX"
+                onPress={() => {
+                  const norm = normalizeHex(hexInput);
+                  if (!norm) {
+                    Alert.alert("Invalid HEX", "Enter a color like #112233 or #123.");
+                    return;
+                  }
+                  setColor("Custom");
+                  setHexInput(norm);
+                }}
+                style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
+              />
+            </View>
+            {!hexIsValid && hexInput.length > 0 && (
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                Invalid HEX — try formats like #1A2B3C or #ABC
+              </Text>
+            )}
+          </View>
+
+          {/* Save */}
+          <PrimaryButton
+            title={uploading ? "Saving..." : "💾 Save Item"}
+            onPress={handleSave}
+            disabled={uploading || analyzing}
+            style={{ marginTop: t.spacing(2) }}
+          />
+
+          {/* Success message */}
+          {addSuccess && (
+            <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
+              <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
+                Item added!
+              </Text>
+              <SecondaryButton title="Add Another" onPress={resetForm} />
+            </Animated.View>
+          )}
+        </ScrollView>
+
+        {/* Upload overlay */}
+        {uploading && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              backgroundColor: withAlpha("#000", 0.1),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <ActivityIndicator size="large" color={t.colors.primary} />
+          </View>
+        )}
       </View>
-
-      <Text style={styles.label}>Color</Text>
-      <View style={styles.swatchRow}>
-        {colors.map((col) => (
-          <TouchableOpacity
-            key={col}
-            style={[
-              styles.swatch,
-              { backgroundColor: colorSwatchHex[col] },
-              color === col && styles.selectedSwatch
-            ]}
-            onPress={() => setColor(col)}>
-            {color === col && <Text style={styles.check}>✓</Text>}
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <TouchableOpacity style={[styles.button, uploading && { backgroundColor: '#aaa' }]} onPress={handleSave} disabled={uploading}>
-        <Text style={styles.buttonText}>{uploading ? 'Saving...' : 'Save Item'}</Text>
-      </TouchableOpacity>
-
-      {addSuccess && (
-        <Animated.View style={[styles.successWrap, { opacity: fadeAnim }]}>
-          <Text style={styles.successText}>Item added!</Text>
-          <TouchableOpacity onPress={resetForm}>
-            <Text style={styles.resetText}>Add Another</Text>
-          </TouchableOpacity>
-        </Animated.View>
-      )}
-    </ScrollView>
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { padding: 20, backgroundColor: '#f9f9f9', flexGrow: 1 },
-  backButton: {
-    position: 'absolute',
-    top: 12,
-    left: 5,
-    zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 24,
-    padding: 4,
-    elevation: 2,
-  },
-  title: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 16, marginTop: 36 },
-  button: { backgroundColor: '#3887fd', padding: 14, borderRadius: 10, marginVertical: 6, alignItems: 'center' },
-  buttonText: { color: '#fff', fontWeight: 'bold' },
-  card: { backgroundColor: '#fff', padding: 10, borderRadius: 12, marginTop: 12, marginBottom: 20 },
-  image: { width: '100%', height: 220, borderRadius: 8 },
-  meta: { marginTop: 10, color: '#444' },
-  metaValue: { color: '#3887fd', fontWeight: 'bold' },
-  label: { fontWeight: '600', marginTop: 20, marginBottom: 6 },
-  pickerWrapper: { backgroundColor: '#fff', borderRadius: 6 },
-  swatchRow: { flexDirection: 'row', flexWrap: 'wrap', marginVertical: 10 },
-  swatch: { width: 32, height: 32, borderRadius: 16, margin: 5, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: '#ccc' },
-  selectedSwatch: { borderColor: '#3887fd', borderWidth: 3 },
-  check: { color: '#fff', fontWeight: 'bold' },
-  suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
-  tag: { paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#eee', borderRadius: 16, marginRight: 8, marginBottom: 8 },
-  tagText: { fontWeight: 'bold', color: '#3887fd' },
-  successWrap: { alignItems: 'center', marginTop: 20 },
-  successText: { color: 'green', fontWeight: 'bold', marginBottom: 8 },
-  resetText: { color: '#3887fd', fontWeight: 'bold' },
-  buttonGroup: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
-});

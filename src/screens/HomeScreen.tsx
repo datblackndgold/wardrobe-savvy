@@ -1,45 +1,45 @@
-import React, { useState } from 'react';
+// src/screens/HomeScreen.tsx
+import React, { useState } from "react";
 import {
   View,
   Text,
   Image,
   ScrollView,
-  TouchableOpacity,
-  StyleSheet,
   Alert,
-  Dimensions,
-  Linking, // <-- Added Linking here
-} from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { auth } from '../firebase.ts';
-import { signOut } from 'firebase/auth/cordova';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../navigation/types.ts';
-import { images } from '../../assets/images.ts';
+  Linking,
+  StyleSheet,
+} from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { auth } from "../firebase.ts";
+import { signOut } from "firebase/auth/cordova";
+import { useNavigation } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { RootStackParamList } from "../navigation/types.ts";
+import { images } from "../../assets/images.ts";
+import { useTheme } from "../context/ThemeContext.tsx";
+import PrimaryButton from "../components/PrimaryButton.tsx";
+import SecondaryButton from "../components/SecondaryButton.tsx";
 
-// Responsive check
-const isTablet = Dimensions.get('window').width >= 768;
-
-type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, 'Home'>;
+type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, "Home">;
 
 export default function HomeScreen() {
   const navigation = useNavigation<HomeScreenNav>();
+  const t = useTheme();
   const [loading, setLoading] = useState(false);
 
   const handleLogout = () => {
-    Alert.alert('Confirm Logout', 'Are you sure you want to log out?', [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert("Confirm Logout", "Are you sure you want to log out?", [
+      { text: "Cancel", style: "cancel" },
       {
-        text: 'Logout',
-        style: 'destructive',
+        text: "Logout",
+        style: "destructive",
         onPress: async () => {
           setLoading(true);
           try {
             await signOut(auth);
           } catch (error: any) {
-            Alert.alert('Logout Failed', error.message);
+            Alert.alert("Logout Failed", error.message);
           } finally {
             setLoading(false);
           }
@@ -49,234 +49,123 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1 }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }}>
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={[
-        styles.container,
-        isTablet && styles.containerTablet,
-      ]}>
-        <Image source={images.splashArt} style={[styles.banner, isTablet && styles.bannerTablet]} />
+      <ScrollView
+        contentContainerStyle={{
+          flexGrow: 1,
+          alignItems: "center",
+          padding: t.spacing(6),
+          paddingBottom: t.spacing(10),
+        }}
+      >
+        {/* Banner */}
+        <Image
+          source={images.splashArt}
+          style={{
+            width: "100%",
+            height: 180,
+            resizeMode: "cover",
+            borderRadius: t.radius.lg,
+            marginBottom: t.spacing(6),
+          }}
+        />
 
-        <Text style={[styles.title, isTablet && styles.titleTablet]}>
-          Welcome to Wardrobe Savvy
+        {/* Title + Tagline */}
+        <Text style={[t.textStyles.h1, { textAlign: "center" }]}>
+          Wardrobe Savvy
         </Text>
-        <Text style={[styles.subtitle, isTablet && styles.subtitleTablet]}>
-          Where AI meets your style ✨
+        <Text
+          style={[
+            t.textStyles.muted,
+            { textAlign: "center", marginTop: t.spacing(2), marginBottom: t.spacing(6) },
+          ]}
+        >
+          What would AI wear? ✨
         </Text>
 
-        <View style={[styles.buttonGroup, isTablet && styles.buttonGroupTablet]}>
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('AddItem')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>👕 Add New Item</Text>
-          </TouchableOpacity>
+        {/* Main Actions */}
+        <PrimaryButton
+          title="👕 Add New Item"
+          onPress={() => navigation.navigate("AddItem")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('Wardrobe')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>👚 View Wardrobe</Text>
-          </TouchableOpacity>
+        <PrimaryButton
+          title="🤖 Suggested Outfits"
+          onPress={() => navigation.navigate("OutfitSuggestions")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('OutfitSuggestions')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>🤖 Suggested Outfits</Text>
-          </TouchableOpacity>
+        <SecondaryButton
+          title="👚 View Wardrobe"
+          onPress={() => navigation.navigate("Wardrobe")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('CalendarPlanner')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>🗓️ Outfit Calendar</Text>
-          </TouchableOpacity>
+        <SecondaryButton
+          title="🗓️ Outfit Calendar"
+          onPress={() => navigation.navigate("CalendarPlanner")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('Favorites')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>❤️ Favorites</Text>
-          </TouchableOpacity>
+        <SecondaryButton
+          title="❤️ Favorites"
+          onPress={() => navigation.navigate("Favorites")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            style={[styles.actionButton, isTablet && styles.actionButtonTablet]}
-            onPress={() => navigation.navigate('ProfileSetup')}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>👤 Profile Setup</Text>
-          </TouchableOpacity>
+        <SecondaryButton
+          title="👤 Profile Setup"
+          onPress={() => navigation.navigate("ProfileSetup")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          {/* --- NEW SUBSCRIBE BUTTON --- */}
-          <TouchableOpacity
-            style={[styles.subscriptionButton, isTablet && styles.subscriptionButtonTablet]}
-            onPress={() => navigation.navigate('Subscription')}
-          >
-            <Text style={[styles.subscriptionButtonText, isTablet && styles.subscriptionButtonTextTablet]}>
-              ✨ Go Pro (Subscribe)
-            </Text>
-          </TouchableOpacity>
-          {/* --------------------------- */}
+        {/* Subscribe CTA */}
+        <PrimaryButton
+          title="✨ Go Pro (Subscribe)"
+          onPress={() => navigation.navigate("Subscription")}
+          style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
 
-          <TouchableOpacity
-            disabled={loading}
+        {/* Logout */}
+        <PrimaryButton
+          title={loading ? "Logging Out..." : "🚪 Logout"}
+          onPress={handleLogout}
+          disabled={loading}
+          style={{
+            backgroundColor: t.colors.muted,
+            alignSelf: "stretch",
+          }}
+        />
+
+        {/* Footer Links */}
+        <View style={{ marginTop: t.spacing(8), alignItems: "center" }}>
+          <Text
+            style={[t.textStyles.muted, { textDecorationLine: "underline" }]}
+            onPress={() =>
+              Linking.openURL(
+                "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
+              )
+            }
+          >
+            Terms of Use
+          </Text>
+          <Text
             style={[
-              styles.actionButton,
-              styles.logoutButton,
-              isTablet && styles.actionButtonTablet,
-              loading && { opacity: 0.5 },
+              t.textStyles.muted,
+              { textDecorationLine: "underline", marginTop: t.spacing(2) },
             ]}
-            onPress={handleLogout}
-          >
-            <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>🚪 Logout</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Terms of Use and Privacy Policy links */}
-        <View style={styles.linksContainer}>
-          <TouchableOpacity
             onPress={() =>
-              Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')
+              Linking.openURL(
+                "https://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd"
+              )
             }
           >
-            <Text style={styles.linkText}>
-              Terms of Use
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() =>
-              Linking.openURL('hhttps://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd')
-            }
-            style={{ marginTop: 8 }}
-          >
-            <Text style={styles.linkText}>
-              Privacy Policy
-            </Text>
-          </TouchableOpacity>
+            Privacy Policy
+          </Text>
         </View>
-        {/* --- END LINKS --- */}
       </ScrollView>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flexGrow: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    padding: 20,
-    paddingBottom: 40,
-  },
-  containerTablet: {
-    paddingHorizontal: 80,
-    paddingTop: 60,
-    paddingBottom: 80,
-  },
-  banner: {
-    width: '100%',
-    height: 150,
-    resizeMode: 'cover',
-    borderRadius: 12,
-    marginBottom: 20,
-  },
-  bannerTablet: {
-    height: 240,
-    marginBottom: 32,
-    borderRadius: 18,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 6,
-    textAlign: 'center',
-  },
-  titleTablet: {
-    fontSize: 36,
-    marginBottom: 14,
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#666',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  subtitleTablet: {
-    fontSize: 22,
-    marginBottom: 36,
-  },
-  buttonGroup: {
-    width: '100%',
-  },
-  buttonGroupTablet: {
-    marginTop: 16,
-    width: '80%',
-    alignSelf: 'center',
-  },
-  actionButton: {
-    backgroundColor: '#3887fd',
-    paddingVertical: 14,
-    borderRadius: 10,
-    marginBottom: 12,
-    alignItems: 'center',
-    elevation: 2,
-  },
-  actionButtonTablet: {
-    paddingVertical: 22,
-    borderRadius: 16,
-    marginBottom: 20,
-    minWidth: 350,
-    alignSelf: 'center',
-  },
-  subscriptionButton: {
-    backgroundColor: '#FF9800',
-    paddingVertical: 14,
-    borderRadius: 10,
-    marginBottom: 12,
-    alignItems: 'center',
-    elevation: 2,
-    marginTop: 6,
-  },
-  subscriptionButtonTablet: {
-    paddingVertical: 22,
-    borderRadius: 16,
-    marginBottom: 24,
-    minWidth: 350,
-    alignSelf: 'center',
-  },
-  subscriptionButtonText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
-    letterSpacing: 0.2,
-  },
-  subscriptionButtonTextTablet: {
-    fontSize: 22,
-    letterSpacing: 0.6,
-  },
-  logoutButton: {
-    backgroundColor: '#D32F2F',
-  },
-  buttonText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 16,
-  },
-  buttonTextTablet: {
-    fontSize: 22,
-    letterSpacing: 0.3,
-  },
-  linksContainer: {
-    marginTop: 32,
-    marginBottom: 18,
-    alignItems: 'center',
-  },
-  linkText: {
-    color: '#3887fd',
-    textDecorationLine: 'underline',
-    fontSize: 15,
-    fontWeight: '600',
-    letterSpacing: 0.15,
-  },
-});

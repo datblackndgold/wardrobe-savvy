@@ -1,99 +1,417 @@
-import React, { useEffect, useState, useCallback } from 'react';
+// src/screens/SavedOutfitsScreen.tsx
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
-  ScrollView,
   Image,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
-  StyleSheet,
   Alert,
+  Dimensions,
+  StatusBar,
+  StyleSheet,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/FontAwesome';
-import { auth, db } from '../firebase.ts';
-import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
-import Purchases from 'react-native-purchases';
-import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { FREE_LIMITS } from '../utils/proLimits.ts';
+import { Ionicons } from '@expo/vector-icons';
+import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { auth, db } from '../firebase.ts';
+import { useTheme } from '../context/ThemeContext.tsx';
 
+// If you already have a SavedOutfit type in navigation/types.ts, feel free to import it instead
 type SavedOutfit = {
   id: string;
-  items: {
-    id: string;
-    category: string;
-    color: string;
-    imageUrl: string;
-    confidence?: number;
-    score?: number;
-  }[];
-  savedAt: string;
-  averageConfidence?: number;
+  imageUrl?: string;
+  title?: string;
+  tags?: string[]; // e.g., ["smart-casual", "blue", "summer"]
+  // any other fields are ignored safely
 };
 
+// ---------- Responsive ----------
+const screenWidth = Dimensions.get('window').width;
+const isTablet = screenWidth >= 768;
+const numColumns = isTablet ? 3 : 2;
+
+// ---------- Utils ----------
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// ---------- Small UI bits ----------
+function PrimaryButton({
+  label,
+  onPress,
+  disabled,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.85}
+      disabled={disabled}
+      style={[
+        {
+          height: 52, // ≥48pt for HIG
+          borderRadius: theme.radius.lg,
+          backgroundColor: theme.colors.primary,
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: theme.spacing(2),
+        },
+        theme.shadow.md,
+        disabled && { opacity: 0.6 },
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+    >
+      <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function DangerButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.85}
+      style={[
+        {
+          height: 52,
+          paddingHorizontal: theme.spacing(2),
+          borderRadius: theme.radius.lg,
+          backgroundColor: theme.colors.danger,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        theme.shadow.sm,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+    >
+      <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+// ---------- Header ----------
+function Header({ count, onBack }: { count: number; onBack: () => void }) {
+  const theme = useTheme();
+  const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: H_PAD,
+        paddingTop: theme.spacing(1),
+        paddingBottom: theme.spacing(1.5),
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: withAlpha(theme.colors.muted, 0.4),
+        backgroundColor: theme.colors.white,
+      }}
+    >
+      <TouchableOpacity
+        onPress={onBack}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginRight: theme.spacing(1),
+          backgroundColor: withAlpha(theme.colors.textSecondary, 0.08),
+        }}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        accessibilityLabel="Go back"
+        accessibilityRole="button"
+      >
+        <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+      </TouchableOpacity>
+
+      <View style={{ flex: 1 }}>
+        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+          Saved Outfits
+        </Text>
+        <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
+          {count} saved
+        </Text>
+      </View>
+
+      <View style={{ width: 24 }} />
+    </View>
+  );
+}
+
+// ---------- Tag Chip ----------
+function TagChip({ text }: { text: string }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: theme.radius.md,
+        backgroundColor: withAlpha(theme.colors.info, 0.15),
+        marginRight: 6,
+        marginBottom: 6,
+      }}
+    >
+      <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+// ---------- Outfit Card ----------
+function OutfitCard({
+  item,
+  selected,
+  onToggleSelect,
+  onUnsave,
+  onOpen,
+}: {
+  item: SavedOutfit;
+  selected: boolean;
+  onToggleSelect: () => void;
+  onUnsave: () => void;
+  onOpen?: () => void; // optional, if you wire a detail screen later
+}) {
+  const theme = useTheme();
+  const CARD_IMAGE_HEIGHT = isTablet ? 220 : 180;
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.9}
+      onPress={onToggleSelect}
+      onLongPress={onToggleSelect}
+      delayLongPress={200}
+      style={[
+        {
+          backgroundColor: theme.colors.cardBackground,
+          borderColor: withAlpha(theme.colors.muted, 0.25),
+          borderWidth: 1,
+          borderRadius: theme.radius.lg,
+          padding: theme.spacing(1.5),
+        },
+        selected && { borderColor: theme.colors.primary, backgroundColor: withAlpha(theme.colors.primary, 0.08) },
+        theme.shadow.card,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={item.title || 'Saved outfit'}
+      accessibilityHint="Tap to select. Use the Unsave button to remove."
+    >
+      <View
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: CARD_IMAGE_HEIGHT,
+          borderRadius: theme.radius.md,
+          overflow: 'hidden',
+          backgroundColor: withAlpha(theme.colors.muted, 0.2),
+        }}
+      >
+        <Image
+          source={
+            item.imageUrl
+              ? { uri: item.imageUrl }
+              : require('../../assets/placeholder.png')
+          }
+          style={{ width: '100%', height: '100%', resizeMode: 'cover' }}
+        />
+
+        {selected && (
+          <View
+            style={{
+              position: 'absolute',
+              top: 8,
+              right: 8,
+              backgroundColor: withAlpha('#000000', 0.4),
+              borderRadius: 16,
+              paddingHorizontal: 8,
+              paddingVertical: 4,
+            }}
+          >
+            <Text style={[theme.textStyles.small, { color: theme.colors.white }]}>Selected</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Title */}
+      {(item.title || selected) && (
+        <Text
+          numberOfLines={1}
+          style={[
+            theme.textStyles.body,
+            { color: theme.colors.textPrimary, fontWeight: '700', marginTop: theme.spacing(1.25) },
+          ]}
+        >
+          {selected ? '✅ ' : ''}
+          {item.title || 'Saved outfit'}
+        </Text>
+      )}
+
+      {/* Tags */}
+      {!!item.tags?.length && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 }}>
+          {item.tags!.slice(0, 3).map((tag, idx) => (
+            <TagChip key={idx} text={tag} />
+          ))}
+        </View>
+      )}
+
+      {/* Actions */}
+      <View
+        style={{
+          marginTop: theme.spacing(1.25),
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: theme.spacing(1),
+        }}
+      >
+        <TouchableOpacity
+          onPress={onUnsave}
+          activeOpacity={0.85}
+          style={{
+            flex: 1,
+            height: 44,
+            borderRadius: theme.radius.md,
+            backgroundColor: withAlpha(theme.colors.danger, 0.12),
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Unsave outfit"
+        >
+          <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: '700' }]}>
+            Unsave
+          </Text>
+        </TouchableOpacity>
+
+        {onOpen ? (
+          <TouchableOpacity
+            onPress={onOpen}
+            activeOpacity={0.85}
+            style={{
+              flex: 1,
+              height: 44,
+              borderRadius: theme.radius.md,
+              backgroundColor: withAlpha(theme.colors.primary, 0.12),
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Open outfit details"
+          >
+            <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: '700' }]}>
+              Open
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+// ---------- Screen ----------
 export default function SavedOutfitsScreen() {
-  const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isPro, setIsPro] = useState(false);
-  const navigation = useNavigation();
+  const theme = useTheme();
+  const navigation = useNavigation<any>();
 
-  // Pro status checker
-  const fetchProStatus = async () => {
-    try {
-      // @ts-ignore
-      const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo.entitlements.active['Pro']);
-    } catch {
-      setIsPro(false);
-    }
-  };
+  const [items, setItems] = useState<SavedOutfit[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Fetch saved outfits
-  const fetchSavedOutfits = async () => {
-    setLoading(true);
+  const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
+  const gap = isTablet ? theme.spacing(3) : theme.spacing(2);
+  const cardWidth = useMemo(() => {
+    return (screenWidth - H_PAD * 2 - gap * (numColumns - 1)) / numColumns;
+  }, [H_PAD, gap]);
+
+  const fetchSaved = useCallback(async () => {
     try {
+      setLoading(true);
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('Not logged in');
-      const snap = await getDocs(collection(db, 'users', uid, 'savedOutfits'));
-      const data = snap.docs.map(d => ({
-        id: d.id,
-        ...(d.data() as Omit<SavedOutfit, 'id'>),
-      }));
-      setSavedOutfits(data);
-    } catch (err) {
-      console.error('Error loading saved outfits', err);
-      Alert.alert('Error', 'Could not load your saved outfits.');
+      if (!uid) throw new Error('User not logged in');
+
+      // If your collection name differs, change 'savedOutfits' to match.
+      const snapshot = await getDocs(collection(db, 'users', uid, 'savedOutfits'));
+      const rows: SavedOutfit[] = snapshot.docs.map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          imageUrl: data.imageUrl,
+          title: data.title,
+          tags: Array.isArray(data.tags) ? data.tags : undefined,
+        };
+      });
+      setItems(rows);
+      setSelectedIds([]);
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to load saved outfits.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Pro and data refresh on focus
   useFocusEffect(
     useCallback(() => {
-      fetchProStatus();
-      fetchSavedOutfits();
-    }, [])
+      fetchSaved();
+    }, [fetchSaved])
   );
 
-  // Delete outfit handler
-  const deleteOutfit = (outfitId: string) => {
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleUnsaveOne = async (id: string) => {
+    try {
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error('User not logged in');
+      await deleteDoc(doc(db, 'users', uid, 'savedOutfits', id));
+      setItems((prev) => prev.filter((x) => x.id !== id));
+      setSelectedIds((prev) => prev.filter((x) => x !== id));
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Unable to unsave outfit.');
+    }
+  };
+
+  const handleDeleteSelected = () => {
+    if (!selectedIds.length) return;
     Alert.alert(
-      'Delete Outfit',
-      'Are you sure you want to remove this saved outfit?',
+      'Remove Saved Outfits',
+      `Remove ${selectedIds.length} selected outfit(s)?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete',
+          text: 'Remove',
           style: 'destructive',
           onPress: async () => {
             try {
-              const uid = auth.currentUser!.uid;
-              await deleteDoc(doc(db, 'users', uid, 'savedOutfits', outfitId));
-              fetchSavedOutfits();
-            } catch (err) {
-              console.error('Delete failed', err);
-              Alert.alert('Error', 'Could not delete outfit.');
+              const uid = auth.currentUser?.uid;
+              if (!uid) throw new Error('User not logged in');
+              await Promise.all(
+                selectedIds.map((id) => deleteDoc(doc(db, 'users', uid, 'savedOutfits', id)))
+              );
+              setItems((prev) => prev.filter((x) => !selectedIds.includes(x.id)));
+              setSelectedIds([]);
+              Alert.alert('Removed', 'Selected outfits have been removed.');
+            } catch (e: any) {
+              Alert.alert('Error', e?.message || 'Unable to remove selected outfits.');
             }
           },
         },
@@ -101,274 +419,111 @@ export default function SavedOutfitsScreen() {
     );
   };
 
-  // Soft cap logic
-  const atFreeLimit = !isPro && savedOutfits.length >= FREE_LIMITS.savedOutfits;
+  // Optional: wire to a detail/planner route if you have one
+  const openOutfit = (outfit: SavedOutfit) => {
+    // navigation.navigate('OutfitDetail', { outfit }) // <- if you have this route
+  };
 
-  // Back Button component
-  const BackButton = () => (
-    <TouchableOpacity
-      style={styles.backButton}
-      onPress={() => navigation.goBack()}
-      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-    >
-      <Ionicons name="arrow-back" size={28} color="#222" />
-    </TouchableOpacity>
-  );
-
-  // Show lock screen for non-Pro users with zero outfits
-  if (!isPro && savedOutfits.length === 0 && !loading) {
+  const renderItem = ({ item }: { item: SavedOutfit }) => {
+    const selected = selectedIds.includes(item.id);
     return (
-      <View style={styles.center}>
-        <BackButton />
-        <Ionicons name="lock-closed" size={60} color="#3887fd" style={{ marginBottom: 16, marginTop: 36 }} />
-        <Text style={styles.heading}>Unlock Saved Outfits</Text>
-        <Text style={{ textAlign: 'center', color: '#444', marginBottom: 24, fontSize: 16 }}>
-          Save and revisit your favorite outfits by upgrading to Wardrobe Savvy Pro.
-        </Text>
-        <TouchableOpacity
-          style={styles.upgradeButton}
-          onPress={() => navigation.navigate('Subscription')}
-        >
-          <Text style={styles.upgradeText}>Go Pro to Save Outfits</Text>
-        </TouchableOpacity>
+      <View style={{ width: cardWidth }}>
+        <OutfitCard
+          item={item}
+          selected={selected}
+          onToggleSelect={() => toggleSelect(item.id)}
+          onUnsave={() => handleUnsaveOne(item.id)}
+          onOpen={() => openOutfit(item)}
+        />
       </View>
     );
-  }
+  };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <BackButton />
-      {/* Soft cap/limit banner */}
-      {!isPro && (
-        <View style={[styles.limitBanner, atFreeLimit && styles.limitBannerWarn, { marginTop: 36 }]}>
-          <Ionicons
-            name={atFreeLimit ? 'alert-circle' : 'information-circle'}
-            size={18}
-            color={atFreeLimit ? '#E53935' : '#3887fd'}
-            style={{ marginRight: 8 }}
-          />
-          <Text style={[styles.limitBannerText, atFreeLimit && { color: '#E53935' }]}>
-            {atFreeLimit
-              ? `Free limit: ${FREE_LIMITS.savedOutfits} saved outfits reached. Upgrade for unlimited!`
-              : `Free users can save up to ${FREE_LIMITS.savedOutfits} outfits. Upgrade for unlimited!`
-            }
-          </Text>
-          <TouchableOpacity
-            style={styles.upgradeButtonMini}
-            onPress={() => navigation.navigate('Subscription')}
-          >
-            <Text style={styles.upgradeTextMini}>Go Pro</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="dark-content" />
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <Header count={items.length} onBack={() => navigation.goBack()} />
 
-      {/* Loader */}
-      {loading && (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#3887fd" />
-        </View>
-      )}
+        {loading && (
+          <ActivityIndicator size="large" color={theme.colors.textSecondary} style={{ marginTop: theme.spacing(1.5) }} />
+        )}
 
-      {/* Main content */}
-      {(!loading && savedOutfits.length === 0) ? (
-        <View style={styles.center}>
-          <Text style={styles.emptyText}>You haven’t saved any outfits yet.</Text>
-        </View>
-      ) : (
-        savedOutfits
-          .slice(0, isPro ? savedOutfits.length : FREE_LIMITS.savedOutfits)
-          .map(outfit => (
-            <View key={outfit.id} style={styles.outfitBlock}>
-              <TouchableOpacity
-                style={styles.deleteBtn}
-                onPress={() => deleteOutfit(outfit.id)}
+        <FlatList
+          data={items}
+          keyExtractor={(it) => it.id}
+          renderItem={renderItem}
+          numColumns={numColumns}
+          contentContainerStyle={{
+            paddingHorizontal: H_PAD,
+            paddingTop: theme.spacing(1.5),
+            paddingBottom: theme.spacing(12), // room for bottom bar
+            rowGap: gap,
+          }}
+          columnWrapperStyle={numColumns > 1 ? { justifyContent: 'space-between', columnGap: gap } : undefined}
+          refreshing={loading}
+          onRefresh={fetchSaved}
+          ListEmptyComponent={
+            !loading ? (
+              <View
+                style={{
+                    alignItems: 'center',
+                    paddingVertical: theme.spacing(6),
+                    paddingHorizontal: theme.spacing(3),
+                    gap: theme.spacing(1),
+                }}
               >
-                <Icon name="trash" size={18} color="#d32f2f" />
-              </TouchableOpacity>
-              <Text style={styles.savedAt}>
-                Saved: {new Date(outfit.savedAt).toLocaleString()}
-              </Text>
-              <View style={styles.itemGrid}>
-                {outfit.items.map((item, i) => (
-                  <View key={i} style={styles.itemCard}>
-                    <Image source={{ uri: item.imageUrl }} style={styles.image} />
-                    <View style={styles.info}>
-                      <Text style={styles.label}>{item.category}</Text>
-                      <Text style={styles.subLabel}>{item.color}</Text>
-                      {item.confidence != null && (
-                        <Text style={styles.meta}>
-                          Confidence: {(item.confidence * 100).toFixed(1)}%
-                        </Text>
-                      )}
-                      {item.score != null && (
-                        <Text style={styles.meta}>
-                          Score: {(item.score * 100).toFixed(1)}%
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                ))}
-              </View>
-              {outfit.averageConfidence != null && (
-                <Text style={styles.avg}>
-                  Avg. Confidence:{' '}
-                  {(outfit.averageConfidence * 100).toFixed(1)}%
+                <Ionicons
+                  name="heart-outline"
+                  size={48}
+                  color={theme.colors.textSecondary}
+                  style={{ marginBottom: theme.spacing(1) }}
+                />
+                <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+                  No saved outfits yet
                 </Text>
-              )}
-            </View>
-          ))
-      )}
-    </ScrollView>
+                <Text
+                  style={[
+                    theme.textStyles.small,
+                    { color: theme.colors.textSecondary, textAlign: 'center', marginBottom: theme.spacing(1) },
+                  ]}
+                >
+                  Save your favorite looks to find them faster later.
+                </Text>
+                <PrimaryButton
+                  label="Go to Wardrobe"
+                  onPress={() => navigation.navigate('Wardrobe' as never)}
+                />
+              </View>
+            ) : null
+          }
+        />
+
+        {/* Bottom bulk action bar (appears when selecting) */}
+        {selectedIds.length > 0 && (
+          <View
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              paddingHorizontal: H_PAD,
+              paddingVertical: theme.spacing(1.5),
+              backgroundColor: theme.colors.white,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: withAlpha(theme.colors.muted, 0.4),
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: '700' }]}>
+              {selectedIds.length} selected
+            </Text>
+            <DangerButton label="Remove Selected" onPress={handleDeleteSelected} />
+          </View>
+        )}
+      </View>
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    paddingBottom: 40,
-    backgroundColor: '#f9f9f9',
-  },
-  backButton: {
-    position: 'absolute',
-    top: 12,
-    left: 5,
-    zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 24,
-    padding: 4,
-    elevation: 2,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: '#666',
-  },
-  heading: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 10,
-    color: '#222',
-  },
-  upgradeButton: {
-    marginTop: 12,
-    backgroundColor: '#3887fd',
-    paddingHorizontal: 28,
-    paddingVertical: 13,
-    borderRadius: 8,
-  },
-  upgradeText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
-    letterSpacing: 0.3,
-    textAlign: 'center',
-  },
-  upgradeButtonMini: {
-    marginLeft: 12,
-    backgroundColor: '#3887fd',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
-  },
-  upgradeTextMini: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  outfitBlock: {
-    marginBottom: 24,
-    padding: 16,
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    borderColor: '#ddd',
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
-    position: 'relative',
-  },
-  deleteBtn: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    padding: 8,
-    zIndex: 10,
-  },
-  savedAt: {
-    fontSize: 12,
-    color: '#888',
-    marginBottom: 10,
-    textAlign: 'right',
-  },
-  itemGrid: {
-    flexDirection: 'column',
-    gap: 12,
-  },
-  itemCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-    backgroundColor: '#f4f4f4',
-    borderRadius: 8,
-    padding: 8,
-  },
-  image: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
-    marginRight: 12,
-    backgroundColor: '#eee',
-  },
-  info: {
-    flex: 1,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  subLabel: {
-    fontSize: 14,
-    color: '#555',
-    marginTop: 2,
-  },
-  meta: {
-    fontSize: 12,
-    color: '#999',
-  },
-  avg: {
-    marginTop: 12,
-    textAlign: 'right',
-    fontStyle: 'italic',
-    color: '#3887fd',
-  },
-  // Soft cap banner
-  limitBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#e6f0fb',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 12,
-    marginHorizontal: 2,
-  },
-  limitBannerWarn: {
-    backgroundColor: '#fff1f0',
-    borderColor: '#E53935',
-    borderWidth: 1,
-  },
-  limitBannerText: {
-    flex: 1,
-    color: '#3887fd',
-    fontSize: 14,
-    marginLeft: 4,
-  },
-});

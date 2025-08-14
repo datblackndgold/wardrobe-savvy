@@ -1,23 +1,24 @@
-import React, { useEffect, useState } from 'react';
+// src/screens/WardrobeInsightsScreen.tsx
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   View,
   Text,
   ScrollView,
-  FlatList,
   ActivityIndicator,
-  StyleSheet,
   TouchableOpacity,
+  StatusBar,
+  Dimensions,
+  StyleSheet,
+  Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { db, auth } from '../firebase.ts';
 import { collection, getDocs } from 'firebase/firestore';
 import Purchases from 'react-native-purchases';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useTheme } from '../context/ThemeContext.tsx';
 import { FREE_LIMITS } from '../utils/proLimits.ts';
-
-const CELL_SIZE = 16;
-const CELL_MARGIN = 2;
-const HEAT_COLORS = ['#eeeeee', '#c6e48b', '#7bc96f', '#239a3b', '#196127'];
 
 type UsageLog = {
   uid: string;
@@ -32,16 +33,102 @@ type WardrobeItem = {
   color: string;
 };
 
+const screenWidth = Dimensions.get('window').width;
+const isTablet = screenWidth >= 768;
+
+const CELL_BASE = 16;          // base size for day cell
+const CELL_GAP = 2;            // gap between cells
+
+// Add alpha to hex (#RRGGBB)
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// Start-of-day helper
+function startOfDay(d: Date) {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+// Align a date to the **previous Sunday** (GitHub-style heatmap)
+function alignToPreviousSunday(d: Date) {
+  const x = startOfDay(d);
+  const day = x.getDay(); // 0=Sun
+  x.setDate(x.getDate() - day);
+  return x;
+}
+
+// ---------- Header ----------
+function Header({ onBack }: { onBack: () => void }) {
+  const theme = useTheme();
+  const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: H_PAD,
+        paddingTop: theme.spacing(1),
+        paddingBottom: theme.spacing(1.5),
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: withAlpha(theme.colors.muted, 0.4),
+        backgroundColor: theme.colors.white,
+      }}
+    >
+      <TouchableOpacity
+        onPress={onBack}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginRight: theme.spacing(1),
+          backgroundColor: withAlpha(theme.colors.textSecondary, 0.08),
+        }}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        accessibilityLabel="Go back"
+        accessibilityRole="button"
+      >
+        <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+      </TouchableOpacity>
+
+      <View style={{ flex: 1 }}>
+        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+          Wardrobe Insights
+        </Text>
+        <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
+          Usage trends & under‑used items
+        </Text>
+      </View>
+
+      <View style={{ width: 24 }} />
+    </View>
+  );
+}
+
 export default function WardrobeInsightsScreen() {
+  const theme = useTheme();
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
+
   const [loading, setLoading] = useState(true);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [logs, setLogs] = useState<UsageLog[]>([]);
   const [isPro, setIsPro] = useState(false);
-  const navigation = useNavigation();
-  const route = useRoute();
 
-  // Pro status checker (Capital "P")
-  const fetchProStatus = async () => {
+  const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
+  const CELL = isTablet ? CELL_BASE + 2 : CELL_BASE; // slightly bigger on tablet
+  const COLUMN_WIDTH = CELL + CELL_GAP; // used for month label spacing
+
+  // Pro status
+  const fetchProStatus = useCallback(async () => {
     try {
       // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo();
@@ -49,302 +136,415 @@ export default function WardrobeInsightsScreen() {
     } catch {
       setIsPro(false);
     }
-  };
+  }, []);
 
   // Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
+    if (route.params && typeof route.params.onProUpgrade === 'function') {
       fetchProStatus();
       navigation.setParams({ onProUpgrade: undefined });
     }
-  }, [route.params]);
+  }, [route.params, fetchProStatus, navigation]);
 
-  // Check Pro status on mount
+  // Check Pro on mount
   useEffect(() => {
     fetchProStatus();
-  }, []);
+  }, [fetchProStatus]);
 
+  // Fetch wardrobe + logs
   useEffect(() => {
     async function fetchData() {
       const uid = auth.currentUser?.uid;
-      if (!uid) return;
-
+      if (!uid) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
 
-      const clothesSnap = await getDocs(collection(db, 'clothes'));
-      const clothes: WardrobeItem[] = [];
-      clothesSnap.forEach(doc => {
-        const data = doc.data();
-        if (data.uid === uid) {
-          clothes.push({ id: doc.id, uid: data.uid, category: data.category, color: data.color });
-        }
-      });
+      try {
+        const clothesSnap = await getDocs(collection(db, 'clothes'));
+        const clothes: WardrobeItem[] = [];
+        clothesSnap.forEach((docSnap) => {
+          const data: any = docSnap.data();
+          if (data.uid === uid) {
+            clothes.push({
+              id: docSnap.id,
+              uid: data.uid,
+              category: data.category,
+              color: data.color,
+            });
+          }
+        });
 
-      const logsSnap = await getDocs(collection(db, 'usageLogs'));
-      const usage: UsageLog[] = [];
-      logsSnap.forEach(doc => {
-        const data = doc.data();
-        if (data.uid === uid) {
-          usage.push({ uid: data.uid, itemId: data.itemId, timestamp: data.timestamp });
-        }
-      });
+        const logsSnap = await getDocs(collection(db, 'usageLogs'));
+        const usage: UsageLog[] = [];
+        logsSnap.forEach((docSnap) => {
+          const data: any = docSnap.data();
+          if (data.uid === uid) {
+            usage.push({
+              uid: data.uid,
+              itemId: data.itemId,
+              timestamp: data.timestamp,
+            });
+          }
+        });
 
-      setWardrobe(clothes);
-      setLogs(usage);
-      setLoading(false);
+        setWardrobe(clothes);
+        setLogs(usage);
+      } catch (e: any) {
+        Alert.alert('Error', e?.message || 'Failed to load insights.');
+      } finally {
+        setLoading(false);
+      }
     }
 
     fetchData();
   }, []);
 
-  // Floating Back Button
-  const BackButton = () => (
-    <TouchableOpacity
-      style={styles.backButton}
-      onPress={() => navigation.goBack()}
-      hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-    >
-      <Ionicons name="arrow-back" size={28} color="#222" />
-    </TouchableOpacity>
-  );
-
   if (loading) {
     return (
-      <View style={styles.loaderContainer}>
-        <BackButton />
-        <ActivityIndicator size="large" color="#3887fd" />
-      </View>
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}
+        edges={['top', 'left', 'right']}
+      >
+        <StatusBar barStyle="dark-content" />
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </SafeAreaView>
     );
   }
 
-  const counts: Record<string, number> = {};
-  const lastUsed: Record<string, Date> = {};
+  // --------- Build heatmap data (aligned to previous Sunday) ----------
+  const {
+    weeks,               // DayHeat[week][day] (7 per column)
+    monthLabels,         // array of { label, columnIndex }
+    underUsed,
+    visibleUnderused,
+    atFreeLimit,
+  } = useMemo(() => {
+    // Aggregate counts per day & last used per item
+    const counts: Record<string, number> = {};
+    const lastUsed: Record<string, Date> = {};
 
-  logs.forEach(log => {
-    const dt = typeof log.timestamp === 'object' && 'toDate' in log.timestamp
-      ? log.timestamp.toDate()
-      : new Date(log.timestamp as Date);
+    logs.forEach((log) => {
+      const dt =
+        typeof log.timestamp === 'object' && 'toDate' in log.timestamp
+          ? log.timestamp.toDate()
+          : new Date(log.timestamp as Date);
 
-    const key = dt.toISOString().slice(0, 10);
-    counts[key] = (counts[key] || 0) + 1;
+      const dayKey = startOfDay(dt).toISOString().slice(0, 10);
+      counts[dayKey] = (counts[dayKey] || 0) + 1;
 
-    if (!lastUsed[log.itemId] || dt > lastUsed[log.itemId]) {
-      lastUsed[log.itemId] = dt;
+      if (!lastUsed[log.itemId] || dt > lastUsed[log.itemId]) {
+        lastUsed[log.itemId] = dt;
+      }
+    });
+
+    const today = startOfDay(new Date());
+    const oneYearAgo = new Date(today);
+    oneYearAgo.setDate(oneYearAgo.getDate() - 365);
+
+    // Align the start to the previous Sunday
+    const alignedStart = alignToPreviousSunday(oneYearAgo);
+
+    // Build the full range day-by-day up to *today*, then pad to complete the last week
+    const days: Date[] = [];
+    let cursor = new Date(alignedStart);
+    while (cursor <= today) {
+      days.push(new Date(cursor));
+      cursor.setDate(cursor.getDate() + 1);
     }
-  });
+    // pad to complete a week (7)
+    const remainder = days.length % 7;
+    if (remainder !== 0) {
+      const padCount = 7 - remainder;
+      for (let i = 0; i < padCount; i++) {
+        days.push(new Date(days[days.length - 1].getTime() + (i + 1) * 24 * 60 * 60 * 1000));
+      }
+    }
 
-  const today = new Date();
-  const yearAgo = new Date(today.getTime() - 365 * 24 * 60 * 60 * 1000);
-  const allDays: Date[] = [];
+    type DayHeat = { date: Date; heat: number };
+    const heatDays: DayHeat[] = days.map((date) => {
+      const key = date.toISOString().slice(0, 10);
+      const count = counts[key] || 0;
+      const heat = count === 0 ? 0 : count < 2 ? 1 : count < 4 ? 2 : count < 6 ? 3 : 4;
+      return { date, heat };
+    });
 
-  for (let d = new Date(yearAgo); d <= today; d.setDate(d.getDate() + 1)) {
-    allDays.push(new Date(d));
-  }
+    // Convert into columns (weeks), each with 7 rows (Sun..Sat)
+    const weeks: DayHeat[][] = [];
+    for (let i = 0; i < heatDays.length; i += 7) {
+      weeks.push(heatDays.slice(i, i + 7));
+    }
 
-  type DayHeat = { date: Date; heat: number };
-  const dayHeat: DayHeat[] = allDays.map(date => {
-    const key = date.toISOString().slice(0, 10);
-    const count = counts[key] || 0;
-    const heat = count === 0 ? 0 : count < 2 ? 1 : count < 4 ? 2 : count < 6 ? 3 : 4;
-    return { date: new Date(date), heat };
-  });
+    // Month labels: label at the first column where the month changes
+    const monthLabels: { label: string; columnIndex: number }[] = [];
+    let prevMonth = -1;
+    weeks.forEach((week, idx) => {
+      const firstDay = week[0]?.date;
+      if (!firstDay) return;
+      const m = firstDay.getMonth();
+      if (m !== prevMonth) {
+        monthLabels.push({
+          label: firstDay.toLocaleString(undefined, { month: 'short' }),
+          columnIndex: idx,
+        });
+        prevMonth = m;
+      }
+    });
 
-  const weeks: DayHeat[][] = [];
-  dayHeat.forEach(day => {
-    const weekIndex = Math.floor((day.date.getTime() - yearAgo.getTime()) / (7 * 24 * 60 * 60 * 1000));
-    if (!weeks[weekIndex]) weeks[weekIndex] = [];
-    weeks[weekIndex].push(day);
-  });
+    // Under-used items (not worn in last 30 days)
+    const threshold = new Date(today);
+    threshold.setDate(threshold.getDate() - 30);
 
-  const threshold = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const underUsed = wardrobe.filter(item => {
-    const lu = lastUsed[item.id];
-    return !lu || lu < threshold;
-  });
+    const underUsed = wardrobe.filter((item) => {
+      const lu = lastUsed[item.id];
+      return !lu || lu < threshold;
+    });
 
-  // Soft cap for non-Pro users
-  const visibleUnderused = isPro
-    ? underUsed
-    : underUsed.slice(0, FREE_LIMITS.insightUnderused);
+    const visibleUnderused = isPro ? underUsed : underUsed.slice(0, FREE_LIMITS.insightUnderused);
+    const atFreeLimit = !isPro && underUsed.length > FREE_LIMITS.insightUnderused;
 
-  const atFreeLimit = !isPro && underUsed.length > FREE_LIMITS.insightUnderused;
+    return { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit };
+  }, [logs, wardrobe, isPro]);
+
+  // Heat colors using theme
+  const HEAT_COLORS = [
+    withAlpha(theme.colors.muted, 0.2), // 0
+    withAlpha(theme.colors.info, 0.25),
+    withAlpha(theme.colors.info, 0.45),
+    withAlpha(theme.colors.info, 0.65),
+    withAlpha(theme.colors.info, 0.9),  // 4+
+  ];
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
-      <BackButton />
-      <Text style={[styles.sectionTitle, { marginTop: 36 }]}>🗓️ Usage Heatmap (Last 12 Months)</Text>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="dark-content" />
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <Header onBack={() => navigation.goBack()} />
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={styles.calendar}>
-          {weeks.map((week, wi) => (
-            <View key={wi} style={styles.weekColumn}>
-              {week.map(({ heat }, di) => (
-                <View
-                  key={di}
-                  style={[styles.dayCell, { backgroundColor: HEAT_COLORS[heat] }]}
-                />
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: H_PAD,
+            paddingTop: theme.spacing(2),
+            paddingBottom: theme.spacing(5),
+            rowGap: theme.spacing(2),
+          }}
+        >
+          {/* Usage Heatmap */}
+          <View>
+            <Text
+              style={[
+                theme.textStyles.h3,
+                { color: theme.colors.textPrimary, fontWeight: '700', marginBottom: theme.spacing(1) },
+              ]}
+            >
+              🗓️ Usage Heatmap (Last 12 Months)
+            </Text>
+
+            {/* Month labels row */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View>
+                <View style={{ flexDirection: 'row', marginLeft: CELL_GAP / 2, marginBottom: 4 }}>
+                  {monthLabels.map(({ label, columnIndex }) => (
+                    <View
+                      key={`${label}-${columnIndex}`}
+                      style={{ width: COLUMN_WIDTH * Math.max(columnIndex - (monthLabels.findIndex(m => m.columnIndex === columnIndex) > 0 ? monthLabels[monthLabels.findIndex(m => m.columnIndex === columnIndex) - 1].columnIndex : columnIndex), 1), }}
+                    />
+                  ))}
+                </View>
+              </View>
+            </ScrollView>
+
+            {/* Labels + Heatmap (labels rendered separately for predictable spacing) */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View>
+                {/* Month labels spaced to columns */}
+                <View style={{ flexDirection: 'row', marginLeft: CELL_GAP / 2, marginBottom: 4 }}>
+                  {(() => {
+                    const nodes: React.ReactNode[] = [];
+                    let lastIdx = 0;
+                    monthLabels.forEach(({ label, columnIndex }, i) => {
+                      const gapCols = columnIndex - lastIdx;
+                      if (gapCols > 0) {
+                        nodes.push(<View key={`gap-${i}`} style={{ width: gapCols * COLUMN_WIDTH }} />);
+                      }
+                      nodes.push(
+                        <Text
+                          key={`ml-${label}-${columnIndex}`}
+                          style={[theme.textStyles.small, { color: theme.colors.textSecondary, minWidth: COLUMN_WIDTH }]}
+                          numberOfLines={1}
+                        >
+                          {label}
+                        </Text>
+                      );
+                      lastIdx = columnIndex + 1;
+                    });
+                    return nodes;
+                  })()}
+                </View>
+
+                {/* Heatmap grid */}
+                <View style={{ flexDirection: 'row', paddingVertical: 4 }}>
+                  {weeks.map((week, wi) => (
+                    <View key={wi} style={{ flexDirection: 'column' }}>
+                      {week.map(({ heat }, di) => (
+                        <View
+                          key={di}
+                          style={{
+                            width: CELL,
+                            height: CELL,
+                            margin: CELL_GAP / 2,
+                            borderRadius: 3,
+                            backgroundColor: HEAT_COLORS[heat],
+                          }}
+                        />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </View>
+            </ScrollView>
+
+            {/* Legend */}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                marginTop: theme.spacing(1),
+                marginBottom: theme.spacing(2),
+              }}
+            >
+              {HEAT_COLORS.map((color, i) => (
+                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 12 }}>
+                  <View
+                    style={{
+                      width: CELL,
+                      height: CELL,
+                      marginRight: 4,
+                      borderRadius: 3,
+                      backgroundColor: color,
+                    }}
+                  />
+                  <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
+                    {i === 0 ? '0' : i === HEAT_COLORS.length - 1 ? '4+' : `${i}`}
+                  </Text>
+                </View>
               ))}
             </View>
-          ))}
-        </View>
-      </ScrollView>
-
-      <View style={styles.legendRow}>
-        {HEAT_COLORS.map((color, i) => (
-          <View key={i} style={styles.legendItem}>
-            <View style={[styles.legendSwatch, { backgroundColor: color }]} />
-            <Text style={styles.legendLabel}>
-              {i === 0 ? '0' : i === HEAT_COLORS.length - 1 ? '4+' : `${i}`}
-            </Text>
           </View>
-        ))}
-      </View>
 
-      <Text style={styles.sectionTitle}>🚨 Items Not Worn in Last 30 Days</Text>
+          {/* Under-used Items */}
+          <View>
+            <Text
+              style={[
+                theme.textStyles.h3,
+                { color: theme.colors.textPrimary, fontWeight: '700', marginBottom: theme.spacing(1) },
+              ]}
+            >
+              🚨 Items Not Worn in Last 30 Days
+            </Text>
 
-      {underUsed.length === 0 ? (
-        <Text style={styles.alertText}>✅ All items have been used recently!</Text>
-      ) : (
-        <>
-          <FlatList
-            data={visibleUnderused}
-            keyExtractor={item => item.id}
-            renderItem={({ item }) => (
-              <View style={styles.alertItemBox}>
-                <Text style={styles.alertItem}>• {item.category} ({item.color})</Text>
+            {underUsed.length === 0 ? (
+              <Text style={[theme.textStyles.body, { color: theme.colors.success }]}>
+                ✅ All items have been used recently!
+              </Text>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: theme.colors.cardBackground,
+                  borderRadius: theme.radius.lg,
+                  padding: theme.spacing(2),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: withAlpha(theme.colors.muted, 0.2),
+                }}
+              >
+                {visibleUnderused.map((item) => (
+                  <View
+                    key={item.id}
+                    style={{
+                      paddingVertical: 10,
+                      paddingHorizontal: 12,
+                      backgroundColor: withAlpha(theme.colors.muted, 0.06),
+                      borderRadius: theme.radius.md,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}>
+                      • {item.category} ({item.color})
+                    </Text>
+                  </View>
+                ))}
+
+                {/* Gating Banner */}
+                {atFreeLimit && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      backgroundColor: withAlpha(theme.colors.primary, 0.12),
+                      borderRadius: theme.radius.lg,
+                      padding: theme.spacing(1.5),
+                      marginTop: theme.spacing(1),
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: withAlpha(theme.colors.primary, 0.25),
+                    }}
+                  >
+                    <Ionicons
+                      name="lock-closed"
+                      size={22}
+                      color={theme.colors.primary}
+                      style={{ marginRight: theme.spacing(1) }}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          theme.textStyles.body,
+                          { color: theme.colors.primary, fontWeight: '700', marginBottom: 2 },
+                        ]}
+                      >
+                        Only the first {FREE_LIMITS.insightUnderused} under‑used items are shown.
+                      </Text>
+                      <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
+                        Unlock Pro to see all insights and get smarter recommendations.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() =>
+                        navigation.navigate('Subscription' as never, {
+                          onProUpgrade: fetchProStatus,
+                        } as never)
+                      }
+                      activeOpacity={0.9}
+                      style={{
+                        height: 44,
+                        paddingHorizontal: theme.spacing(2),
+                        borderRadius: theme.radius.md,
+                        backgroundColor: theme.colors.primary,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        marginLeft: theme.spacing(1),
+                      }}
+                    >
+                      <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>Go Pro</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
-          />
-          {/* Gating Banner */}
-          {atFreeLimit && (
-            <View style={styles.lockBanner}>
-              <Ionicons name="lock-closed" size={24} color="#3887fd" style={{ marginRight: 8 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.lockBannerText}>
-                  Only the first {FREE_LIMITS.insightUnderused} under-used items are shown.
-                </Text>
-                <Text style={styles.lockBannerSub}>
-                  Unlock Pro to see all your wardrobe insights and get smarter recommendations!
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.upgradeBtn}
-                onPress={() => navigation.navigate('Subscription', {
-                  onProUpgrade: fetchProStatus
-                })}
-              >
-                <Text style={styles.upgradeText}>Go Pro</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </>
-      )}
 
-      {logs.length === 0 && (
-        <Text style={[styles.alertText, { marginTop: 16 }]}>No usage logs yet — start saving outfits to track wear patterns!</Text>
-      )}
-    </ScrollView>
+            {logs.length === 0 && (
+              <Text
+                style={[
+                  theme.textStyles.body,
+                  { color: theme.colors.textSecondary, marginTop: theme.spacing(2), fontStyle: 'italic' },
+                ]}
+              >
+                No usage logs yet — start saving outfits to track wear patterns!
+              </Text>
+            )}
+          </View>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff', padding: 16 },
-  backButton: {
-    position: 'absolute',
-    top: 12,
-    left: 5,
-    zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 24,
-    padding: 4,
-    elevation: 2,
-  },
-  loaderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginTop: 16,
-    marginBottom: 10,
-    color: '#222',
-    // marginTop: 36 now set inline above for top element
-  },
-  calendar: { flexDirection: 'row', paddingVertical: 4 },
-  weekColumn: { flexDirection: 'column' },
-  dayCell: {
-    width: CELL_SIZE,
-    height: CELL_SIZE,
-    minWidth: 16,
-    margin: CELL_MARGIN / 2,
-    borderRadius: 2,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  legendSwatch: {
-    width: CELL_SIZE,
-    height: CELL_SIZE,
-    marginRight: 4,
-    borderRadius: 2,
-  },
-  legendLabel: { fontSize: 12, color: '#333' },
-  alertText: {
-    fontSize: 14,
-    fontStyle: 'italic',
-    paddingVertical: 8,
-    color: '#555',
-  },
-  alertItemBox: {
-    padding: 10,
-    backgroundColor: '#f9f9f9',
-    borderRadius: 6,
-    marginVertical: 4,
-  },
-  alertItem: {
-    fontSize: 15,
-    color: '#333',
-  },
-  lockBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#e6f0fb',
-    borderRadius: 8,
-    marginTop: 12,
-    padding: 12,
-    marginBottom: 10,
-    elevation: 2,
-  },
-  lockBannerText: {
-    color: '#3887fd',
-    fontSize: 15,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  lockBannerSub: {
-    color: '#555',
-    fontSize: 13,
-  },
-  upgradeBtn: {
-    backgroundColor: '#3887fd',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginLeft: 8,
-  },
-  upgradeText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-});

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+// src/screens/EditItemScreen.tsx
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -16,6 +17,7 @@ import { deleteObject, ref as storageRef } from 'firebase/storage';
 import { auth, db, storage } from '../firebase.ts';
 import { Ionicons } from '@expo/vector-icons';
 
+/** Color options for the picker */
 const colors: string[] = [
   'Beige', 'Black', 'Blue', 'Brown', 'Burgundy', 'Charcoal', 'Coral', 'Gold',
   'Gray', 'Green', 'Ivory', 'Khaki', 'Maroon', 'Navy', 'Olive', 'Orange',
@@ -23,6 +25,7 @@ const colors: string[] = [
   'White', 'Yellow',
 ];
 
+/** Category options for the picker */
 const categories: string[] = [
   'ankle boots', 'apron', 'armband', 'athletic shoes', 'athletic socks', 'baby bodysuit', 'backpack', 'bag',
   'ballet flats', 'baseball cap', 'basketball shoes', 'beanie', 'belt', 'beret', 'bikini', 'blazer', 'blouse',
@@ -39,7 +42,7 @@ const categories: string[] = [
   'rompers', 'running shoes', 'sandals', 'sarong', 'scarf', 'scrubs', 'shawl', 'shirt', 'shorts', 'shoes',
   'singlet', 'skate shoes', 'skirt', 'slides', 'slacks', 'slippers', 'snow boots', 'socks', 'sports bra',
   'stockings', 'suit', 'sun hat', 'suspenders', 'sweater', 'sweatpants', 'sweatshirt', 'swimsuit', 't-shirt',
-  'tank top', 'tan', 'tennis shoes', 'thobe', 'thigh high socks', 'tie', 'tights', 'trench coat', 'trousers',
+  'tank top', 'tennis shoes', 'thobe', 'thigh high socks', 'tie', 'tights', 'trench coat', 'trousers',
   'tube top', 'tutu', 'umbrella', 'undershirt', 'uniform', 'vest', 'visor', 'wallet', 'watch', 'wedges',
   'wellington boots', 'windbreaker', 'work boots', 'wristband'
 ];
@@ -61,22 +64,23 @@ export default function EditItemScreen() {
   const [imageUrl, setImageUrl] = useState<string>(item.imageUrl);
   const [loading, setLoading] = useState<boolean>(false);
 
+  // Load the latest copy from Firestore in case it changed
   useEffect(() => {
     const fetchItem = async () => {
-      setLoading(true);
       try {
+        setLoading(true);
         const uid = auth.currentUser?.uid;
-        if (!uid) throw new Error('User not logged in');
-        const docRef = doc(db, 'users', uid, 'wardrobeItems', item.id);
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data() as WardrobeItem;
-          setCategory(data.category);
-          setColor(data.color);
-          setImageUrl(data.imageUrl);
+        if (!uid) throw new Error('User not logged in.');
+        const ref = doc(db, 'users', uid, 'wardrobeItems', item.id);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const data = snap.data() as WardrobeItem;
+          setCategory(data.category || '');
+          setColor(data.color || '');
+          setImageUrl(data.imageUrl || '');
         }
-      } catch (e) {
-        Alert.alert('Error loading item', e instanceof Error ? e.message : String(e));
+      } catch (e: any) {
+        Alert.alert('Error', e?.message || 'Failed to load item.');
       } finally {
         setLoading(false);
       }
@@ -86,10 +90,14 @@ export default function EditItemScreen() {
   }, [item.id]);
 
   const handleSave = async () => {
-    setLoading(true);
     try {
+      setLoading(true);
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
+      if (!uid) throw new Error('User not logged in.');
+      if (!category || !color) {
+        Alert.alert('Missing fields', 'Please select a category and a color.');
+        return;
+      }
       await setDoc(
         doc(db, 'users', uid, 'wardrobeItems', item.id),
         { category, color, imageUrl },
@@ -97,30 +105,52 @@ export default function EditItemScreen() {
       );
       Alert.alert('Saved', 'Wardrobe item updated successfully.');
       navigation.goBack();
-    } catch (e) {
-      Alert.alert('Update Failed', e instanceof Error ? e.message : String(e));
+    } catch (e: any) {
+      Alert.alert('Update failed', e?.message || 'Unable to save changes.');
     } finally {
       setLoading(false);
     }
   };
 
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete Item',
+      'Are you sure you want to permanently delete this item?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: handleDelete },
+      ]
+    );
+  };
+
   const handleDelete = async () => {
-    setLoading(true);
     try {
+      setLoading(true);
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
+      if (!uid) throw new Error('User not logged in.');
+
+      // Delete Firestore doc
       await deleteDoc(doc(db, 'users', uid, 'wardrobeItems', item.id));
+
+      // Best-effort delete of image from Storage (if it's one of ours)
       if (imageUrl) {
-        const decodePath = decodeURIComponent(imageUrl.split('/o/')[1]?.split('?')[0] || '');
-        if (decodePath) {
-          const imageRef = storageRef(storage, decodePath);
-          await deleteObject(imageRef);
+        // Extract the path portion after /o/ and before ? to get the encoded full path
+        const pathEncoded = imageUrl.split('/o/')[1]?.split('?')[0];
+        if (pathEncoded) {
+          const pathDecoded = decodeURIComponent(pathEncoded);
+          const imgRef = storageRef(storage, pathDecoded);
+          try {
+            await deleteObject(imgRef);
+          } catch {
+            // Non-fatal if the image was already removed or path is external
+          }
         }
       }
+
       Alert.alert('Deleted', 'Item and its image have been removed.');
       navigation.goBack();
-    } catch (e) {
-      Alert.alert('Deletion Failed', e instanceof Error ? e.message : String(e));
+    } catch (e: any) {
+      Alert.alert('Deletion failed', e?.message || 'Unable to delete this item.');
     } finally {
       setLoading(false);
     }
@@ -128,7 +158,7 @@ export default function EditItemScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* === Back Button === */}
+      {/* Floating Back Button */}
       <TouchableOpacity
         style={styles.backButton}
         onPress={() => navigation.goBack()}
@@ -138,8 +168,14 @@ export default function EditItemScreen() {
       </TouchableOpacity>
 
       <Text style={styles.header}>Edit Wardrobe Item</Text>
+
       <Image
-        source={imageUrl ? { uri: imageUrl } : require('../../assets/placeholder.png')}
+        source={
+          imageUrl
+            ? { uri: imageUrl }
+            // @ts-ignore – if you don't have a placeholder image, this will be ignored
+            : require('../../assets/placeholder.png')
+        }
         style={styles.image}
       />
 
@@ -157,8 +193,8 @@ export default function EditItemScreen() {
       <View style={styles.pickerWrapper}>
         <Picker selectedValue={color} onValueChange={setColor} enabled={!loading}>
           <Picker.Item label="Select Color" value="" />
-          {colors.map((col) => (
-            <Picker.Item key={col} label={col} value={col} />
+          {colors.map((c) => (
+            <Picker.Item key={c} label={c} value={c} />
           ))}
         </Picker>
       </View>
@@ -167,24 +203,12 @@ export default function EditItemScreen() {
         <ActivityIndicator size="large" color="#3887fd" style={{ marginTop: 20 }} />
       ) : (
         <>
-          <TouchableOpacity style={styles.button} onPress={handleSave}>
-            <Text style={styles.buttonText}>Save Changes</Text>
+          <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
+            <Text style={styles.primaryBtnText}>Save Changes</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.button, styles.deleteButton]}
-            onPress={() =>
-              Alert.alert(
-                'Confirm Deletion',
-                'Are you sure you want to permanently delete this item?',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Delete', style: 'destructive', onPress: handleDelete },
-                ]
-              )
-            }
-          >
-            <Text style={styles.buttonText}>Delete Item</Text>
+          <TouchableOpacity style={[styles.primaryBtn, styles.deleteBtn]} onPress={confirmDelete}>
+            <Text style={styles.primaryBtnText}>Delete Item</Text>
           </TouchableOpacity>
         </>
       )}
@@ -204,36 +228,45 @@ const styles = StyleSheet.create({
     padding: 4,
     elevation: 2,
   },
-  header: { fontSize: 22, fontWeight: 'bold', marginBottom: 20, textAlign: 'center', marginTop: 36 },
+  header: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 20,
+    textAlign: 'center',
+    marginTop: 36,
+    color: '#222',
+  },
   image: {
     width: '100%',
-    height: 200,
-    borderRadius: 10,
+    height: 220,
+    borderRadius: 12,
     marginBottom: 20,
     backgroundColor: '#eee',
   },
-  label: { fontSize: 16, marginTop: 12 },
+  label: { fontSize: 16, marginTop: 12, marginBottom: 6, color: '#222', fontWeight: '600' },
   pickerWrapper: {
     borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 6,
+    borderColor: '#ddd',
+    borderRadius: 8,
     marginBottom: 16,
     overflow: 'hidden',
     backgroundColor: '#f9f9f9',
   },
-  button: {
+  primaryBtn: {
     backgroundColor: '#3887fd',
     paddingVertical: 14,
-    borderRadius: 8,
+    borderRadius: 10,
     marginVertical: 8,
     alignItems: 'center',
+    elevation: 2,
   },
-  deleteButton: {
+  deleteBtn: {
     backgroundColor: '#d32f2f',
   },
-  buttonText: {
+  primaryBtnText: {
     color: '#fff',
-    fontWeight: '600',
+    fontWeight: '700',
     fontSize: 16,
+    letterSpacing: 0.2,
   },
 });
