@@ -24,7 +24,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   onAuthStateChanged,
   deleteUser,
-  User,
+  type User,
 } from 'firebase/auth';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -73,7 +73,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
   const H_PAD = useMemo(() => 16, []);
 
-  // ----- AUTH LISTENER -----
+  // ---- AUTH LISTENER ----
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user ?? null);
@@ -82,7 +82,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     return unsub;
   }, []);
 
-  // ----- LOAD PROFILE (after auth is ready + we have a user) -----
+  // ---- LOAD PROFILE (post‑auth) ----
   const loadProfile = useCallback(async (uid: string) => {
     try {
       setLoading(true);
@@ -95,7 +95,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         setBodyType(typeof data.bodyType === 'string' ? data.bodyType : '');
         setPreferredStyles(Array.isArray(data.preferredStyles) ? data.preferredStyles : []);
       } else {
-        // Create a minimal doc so future saves always have a place to merge
+        // Create base doc so future saves can merge safely
         await setDoc(
           ref,
           {
@@ -109,7 +109,8 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         );
       }
     } catch (err: any) {
-      console.error('Load profile failed:', err?.code, err?.message);
+      console.error('Load profile failed RAW:', err);
+      console.error('Load profile failed code:', err?.code, 'message:', err?.message);
       Alert.alert('Error', 'Could not load profile.');
     } finally {
       setLoading(false);
@@ -127,14 +128,14 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     }
   }, [authReady, currentUser, loadProfile, nav]);
 
-  // ----- UI state helpers -----
+  // ---- UI helpers ----
   const toggleStyle = (style: string) => {
     setPreferredStyles((prev) =>
       prev.includes(style) ? prev.filter((s) => s !== style) : [...prev, style]
     );
   };
 
-  // ----- SAVE PROFILE -----
+  // ---- SAVE PROFILE ----
   const saveProfile = async () => {
     if (!currentUser?.uid) {
       Alert.alert('Not signed in', 'Please log in before saving your profile.');
@@ -165,12 +166,12 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         { text: 'OK', onPress: () => (nav.canGoBack?.() ? nav.goBack() : null) },
       ]);
     } catch (err: any) {
-      console.error('Save profile failed:', err?.code, err?.message);
+      console.error('Save profile failed:', err?.code, err?.message, err);
       const code = err?.code || '';
       if (code === 'permission-denied') {
         Alert.alert(
           'Permission denied',
-          'Your account is not allowed to update this profile. Please check Firestore rules for /users/{uid}.'
+          'Your account is not allowed to update this profile. Check Firestore rules for /users/{uid}.'
         );
       } else if (code === 'unauthenticated') {
         Alert.alert('Not signed in', 'Please log in again and try saving.');
@@ -184,7 +185,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     }
   };
 
-  // ----- RESET -----
+  // ---- RESET ----
   const handleReset = () => {
     setSkinTone('');
     setBodyType('');
@@ -192,7 +193,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     Alert.alert('Reset', 'Your selections have been cleared.');
   };
 
-  // ----- DELETE ACCOUNT -----
+  // ---- DELETE ACCOUNT ----
   const handleDeleteAccount = async () => {
     if (!currentUser?.uid) {
       Alert.alert('Error', 'No user is currently signed in.');
@@ -266,7 +267,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     </View>
   );
 
-  // ---------- Loading state ----------
+  // ---------- Loading ----------
   if (loading || !authReady) {
     return (
       <SafeAreaView
