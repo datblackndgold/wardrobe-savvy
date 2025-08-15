@@ -1,12 +1,11 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "target": "esnext",
-    "module": "Node16",                         // ✅ Capital 'N' required here
-    "moduleResolution": "Node16",
-    "allowImportingTsExtensions": true,         // ✅ Required for .ts/.tsx extensions
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
 
-    "lib": ["esnext"],
+    "lib": ["ESNext"],
     "jsx": "react-native",
 
     "strict": true,
@@ -17,17 +16,21 @@
     "allowJs": true,
     "noEmit": true,
 
+    "allowImportingTsExtensions": true,
     "types": ["react", "react-native", "node"]
   },
   "include": [
-    "**/*.ts",
-    "**/*.tsx",
-    "declarations.d.ts"
-, "plugins/withPurchases.cjs"  ],
+    "App.tsx",
+    "src",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/types/**/*.d.ts"
+  ],
   "exclude": [
     "node_modules",
     "babel.config.js",
     "metro.config.js",
-    "jest.config.js"
+    "jest.config.js",
+    "plugins"
   ]
 }

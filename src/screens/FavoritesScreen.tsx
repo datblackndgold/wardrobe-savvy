@@ -22,9 +22,31 @@ import {
 import { formatDistanceToNow } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
 import Purchases from 'react-native-purchases';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Toast from 'react-native-toast-message';
 import { theme } from '../theme.ts';
+
+/**
+ * ===== Navigation Types =====
+ * If you already have RootStackParamList declared in ../navigation/types.ts, you can
+ * remove this local declaration and import it instead. Otherwise this local type will
+ * satisfy TypeScript for this screen.
+ */
+type RootStackParamList = {
+  // This screen can receive an optional callback param that tells it a Pro upgrade happened
+  Favorites: { onProUpgrade?: () => void } | undefined;
+
+  // Your Subscription screen expects an optional onProUpgrade callback (Promise<void> OK too)
+  Subscription: { onProUpgrade?: () => Promise<void> | void } | undefined;
+
+  // Add other screens you navigate to if needed:
+  // Home?: undefined;
+  // Wardrobe?: undefined;
+};
+
+type FavoritesNav = NativeStackNavigationProp<RootStackParamList, 'Favorites'>;
+type FavoritesRoute = RouteProp<RootStackParamList, 'Favorites'>;
 
 const FREE_LIMITS = {
   favorites: 3,
@@ -52,13 +74,13 @@ export default function FavoritesScreen() {
   const [loading, setLoading] = useState(true);
   const [isPro, setIsPro] = useState(false);
 
-  const navigation = useNavigation();
-  const route = useRoute();
+  const navigation = useNavigation<FavoritesNav>();
+  const route = useRoute<FavoritesRoute>();
   const uid = auth.currentUser?.uid;
 
   const fetchProStatus = async () => {
     try {
-      // @ts-ignore - RevenueCat type definitions might be outdated
+      // @ts-ignore - RevenueCat type definitions might be outdated in your setup
       const customerInfo = await Purchases.getCustomerInfo();
       setIsPro(!!customerInfo.entitlements.active['Pro']);
     } catch {
@@ -66,13 +88,18 @@ export default function FavoritesScreen() {
     }
   };
 
+  // If this screen was opened with { onProUpgrade } and it triggers, refresh Pro state once.
   useEffect(() => {
-    if (route.params && typeof (route.params as any).onProUpgrade === 'function') {
-      fetchProStatus();
-      navigation.setParams({ onProUpgrade: undefined });
+    if (route.params?.onProUpgrade && typeof route.params.onProUpgrade === 'function') {
+      // Run it then clear param so we don't re-run on every render
+      Promise.resolve(route.params.onProUpgrade()).finally(() => {
+        navigation.setParams({ onProUpgrade: undefined });
+      });
     }
-  }, [route.params]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.params?.onProUpgrade]);
 
+  // Also query Pro status on mount
   useEffect(() => {
     fetchProStatus();
   }, []);
@@ -87,20 +114,28 @@ export default function FavoritesScreen() {
       setLoading(true);
       const wardrobeRef = collection(db, 'users', uid!, 'favorites');
       const wardrobeSnap = await getDocs(wardrobeRef);
-      const wardrobeItems: WardrobeItem[] = wardrobeSnap.docs.map((docSnap: QueryDocumentSnapshot<DocumentData>) => ({
-        ...(docSnap.data() as WardrobeItem),
-        _docId: docSnap.id,
-      }));
-      wardrobeItems.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      const wardrobeItems: WardrobeItem[] = wardrobeSnap.docs.map(
+        (docSnap: QueryDocumentSnapshot<DocumentData>) => ({
+          ...(docSnap.data() as WardrobeItem),
+          _docId: docSnap.id,
+        })
+      );
+      wardrobeItems.sort(
+        (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+      );
       setWardrobeFavorites(wardrobeItems);
 
       const outfitsRef = collection(doc(db, 'users', uid!), 'favoritesOutfits');
       const outfitsSnap = await getDocs(outfitsRef);
-      const outfits: Outfit[] = outfitsSnap.docs.map((docSnap: QueryDocumentSnapshot<DocumentData>) => ({
-        ...(docSnap.data() as Outfit),
-        _docId: docSnap.id,
-      }));
-      outfits.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      const outfits: Outfit[] = outfitsSnap.docs.map(
+        (docSnap: QueryDocumentSnapshot<DocumentData>) => ({
+          ...(docSnap.data() as Outfit),
+          _docId: docSnap.id,
+        })
+      );
+      outfits.sort(
+        (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+      );
       setOutfitFavorites(outfits);
     } catch (err) {
       console.error('Failed to load favorites:', err);
@@ -140,7 +175,7 @@ export default function FavoritesScreen() {
   const removeWardrobeItem = async (docId: string) => {
     try {
       await deleteDoc(doc(db, 'users', uid!, 'favorites', docId));
-      setWardrobeFavorites(favs => favs.filter(item => item._docId !== docId));
+      setWardrobeFavorites((favs) => favs.filter((item) => item._docId !== docId));
       showToast('Item removed from favorites');
     } catch (err) {
       Alert.alert('Failed to remove favorite item', String(err));
@@ -150,7 +185,7 @@ export default function FavoritesScreen() {
   const removeOutfit = async (docId: string) => {
     try {
       await deleteDoc(doc(db, 'users', uid!, 'favoritesOutfits', docId));
-      setOutfitFavorites(favs => favs.filter(item => item._docId !== docId));
+      setOutfitFavorites((favs) => favs.filter((item) => item._docId !== docId));
       showToast('Outfit removed from favorites');
     } catch (err) {
       Alert.alert('Failed to remove favorite outfit', String(err));
@@ -158,7 +193,8 @@ export default function FavoritesScreen() {
   };
 
   const overItemLimit = !isPro && wardrobeFavorites.length >= FREE_LIMITS.favorites;
-  const overOutfitLimit = !isPro && outfitFavorites.length >= FREE_LIMITS.favoritesOutfits;
+  const overOutfitLimit =
+    !isPro && outfitFavorites.length >= FREE_LIMITS.favoritesOutfits;
 
   if (!isPro && wardrobeFavorites.length === 0 && outfitFavorites.length === 0 && !loading) {
     return (
@@ -173,7 +209,9 @@ export default function FavoritesScreen() {
         </Text>
         <TouchableOpacity
           style={styles.upgradeButton}
-          onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
+          onPress={() =>
+            navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })
+          }
         >
           <Text style={styles.upgradeText}>Go Pro to Unlock Favorites</Text>
         </TouchableOpacity>
@@ -191,11 +229,14 @@ export default function FavoritesScreen() {
       {wardrobeFavorites.length > 0 && (
         <View style={styles.section}>
           <Text style={styles.heading}>
-            Favorite Items <Text style={styles.counter}>({wardrobeFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favorites})</Text>
+            Favorite Items{' '}
+            <Text style={styles.counter}>
+              ({wardrobeFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favorites})
+            </Text>
           </Text>
           <FlatList
             data={wardrobeFavorites}
-            keyExtractor={item => item._docId!}
+            keyExtractor={(item) => item._docId!}
             horizontal
             showsHorizontalScrollIndicator={false}
             renderItem={({ item }) => (
@@ -210,7 +251,10 @@ export default function FavoritesScreen() {
                     </Text>
                   )}
                 </View>
-                <TouchableOpacity style={styles.removeIcon} onPress={() => confirmDelete('item', item._docId!)}>
+                <TouchableOpacity
+                  style={styles.removeIcon}
+                  onPress={() => confirmDelete('item', item._docId!)}
+                >
                   <Ionicons name="trash" size={18} color="#cc0000" />
                 </TouchableOpacity>
               </View>
@@ -225,7 +269,9 @@ export default function FavoritesScreen() {
                 </Text>
                 <TouchableOpacity
                   style={styles.upgradeButtonSmall}
-                  onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
+                  onPress={() =>
+                    navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })
+                  }
                 >
                   <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
                 </TouchableOpacity>
@@ -239,7 +285,10 @@ export default function FavoritesScreen() {
       {outfitFavorites.length > 0 && (
         <View style={styles.section}>
           <Text style={styles.heading}>
-            Saved Outfits <Text style={styles.counter}>({outfitFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favoritesOutfits})</Text>
+            Saved Outfits{' '}
+            <Text style={styles.counter}>
+              ({outfitFavorites.length}/{isPro ? '∞' : FREE_LIMITS.favoritesOutfits})
+            </Text>
           </Text>
           {outfitFavorites.map((outfit, idx) => (
             <View key={outfit._docId || idx} style={styles.outfitGroup}>
@@ -255,7 +304,7 @@ export default function FavoritesScreen() {
               </View>
               <FlatList
                 data={outfit.items}
-                keyExtractor={item => item.id}
+                keyExtractor={(item) => item.id}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 renderItem={({ item }) => (
@@ -279,7 +328,9 @@ export default function FavoritesScreen() {
                 </Text>
                 <TouchableOpacity
                   style={styles.upgradeButtonSmall}
-                  onPress={() => navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })}
+                  onPress={() =>
+                    navigation.navigate('Subscription', { onProUpgrade: fetchProStatus })
+                  }
                 >
                   <Text style={styles.upgradeTextSmall}>Unlock Pro</Text>
                 </TouchableOpacity>

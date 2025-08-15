@@ -122,8 +122,16 @@ export default function ProfileSetupScreen({ navigation }: Props) {
       loadProfile(currentUser.uid);
     } else if (authReady && !currentUser) {
       setLoading(false);
+      // Navigate to nested Auth->Login instead of a top-level 'Login'
       Alert.alert('Not signed in', 'Please log in to complete your style profile.', [
-        { text: 'OK', onPress: () => nav.navigate?.('Login') },
+        {
+          text: 'OK',
+          onPress: () =>
+            nav.reset?.({
+              index: 0,
+              routes: [{ name: 'Auth', params: { screen: 'Login' } }],
+            }),
+        },
       ]);
     }
   }, [authReady, currentUser, loadProfile, nav]);
@@ -205,7 +213,11 @@ export default function ProfileSetupScreen({ navigation }: Props) {
       Alert.alert('Account Deleted', 'Your account has been removed.', [
         {
           text: 'OK',
-          onPress: () => nav.reset?.({ index: 0, routes: [{ name: 'Login' }] }),
+          onPress: () =>
+            nav.reset?.({
+              index: 0,
+              routes: [{ name: 'Auth', params: { screen: 'Login' } }],
+            }),
         },
       ]);
     } catch (error: any) {

@@ -1,13 +1,23 @@
-// src/firebase.ts
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeApp, getApp, getApps } from 'firebase/app';
+
+import {
+  initializeAuth,
+  getAuth,
+  type Persistence, // <-- for clarity
+} from 'firebase/auth';
+import { getReactNativePersistence } from 'firebase/auth/react-native';
+
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
+// ---------- Env & flags ----------
 const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase(); // 'development' | 'preview' | 'production'
-const USE_EMULATOR = RUNTIME_ENV === 'development'; // adjust if you prefer a manual flag
+const USE_EMULATOR = RUNTIME_ENV === 'development';
 
+// ---------- Firebase web config (your project) ----------
 const firebaseConfig = {
   apiKey: 'AIzaSyBhNl-9eAIZKQhKiqLpD3f7foBlxR8LQCU',
   authDomain: 'wardrobe-savvy.firebaseapp.com',
@@ -17,12 +27,24 @@ const firebaseConfig = {
   appId: '1:259921065417:web:7ad3d6b6372a5a3288a418',
 };
 
+// ---------- Single app instance ----------
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+// ---------- Auth with native persistence ----------
+let authInstance;
+try {
+  const persistence: Persistence = getReactNativePersistence(AsyncStorage);
+  authInstance = initializeAuth(app, { persistence });
+} catch {
+  // If already initialized (hot reload / duplicate import), reuse it
+  authInstance = getAuth(app);
+}
+
+export const auth = authInstance;
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
+// ---------- Optional: connect to emulators in development ----------
 if (USE_EMULATOR) {
   const HOST =
     process.env.EXPO_PUBLIC_EMULATOR_HOST ||
@@ -39,12 +61,12 @@ if (USE_EMULATOR) {
   }
 }
 
-// debug (remove later)
+// ---------- Debug logs (remove when stable) ----------
 setTimeout(() => {
   console.log('[BOOT] EXPO_PUBLIC_ENV =', RUNTIME_ENV);
   console.log('[BOOT] Firebase projectId =', app.options.projectId);
   console.log('[BOOT] Using emulators =', USE_EMULATOR);
   console.log('[BOOT] currentUser at boot =', auth.currentUser?.uid || 'null');
-}, 1000);
+}, 800);
 
 export default app;

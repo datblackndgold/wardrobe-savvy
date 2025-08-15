@@ -64,7 +64,12 @@ export type RootStackParamList = {
   Wardrobe: undefined;
   ProfileSetup: undefined;
   OutfitSuggestions: undefined;
-  Favorites: undefined;
+
+  /**
+   * Favorites can receive an optional onProUpgrade callback (sync or async)
+   * so it can refresh state after a successful upgrade. Allows setParams().
+   */
+  Favorites: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
   /** EditItem receives the full WardrobeItem you’re editing */
   EditItem: { item: WardrobeItem };
@@ -80,7 +85,7 @@ export type RootStackParamList = {
    * Example:
    *   navigation.navigate('Subscription', { onProUpgrade: refreshUser })
    */
-  Subscription: { onProUpgrade?: () => void } | undefined;
+  Subscription: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
   CalendarPlanner: undefined;
 };
