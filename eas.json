@@ -9,7 +9,10 @@
       "distribution": "internal",
       "ios": { "simulator": true },
       "env": {
-        "EXPO_PUBLIC_ENV": "development"
+        "EXPO_PUBLIC_ENV": "development",
+        "EXPO_PUBLIC_EMULATOR_HOST": "10.0.2.2",
+        "EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT": "8080",
+        "EXPO_PUBLIC_STORAGE_EMULATOR_PORT": "9199"
       }
     },
     "internal": {
