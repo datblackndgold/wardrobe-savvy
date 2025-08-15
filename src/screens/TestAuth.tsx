@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { auth } from '../firebase.ts';
-import { onAuthStateChanged, User } from 'firebase/auth/cordova';
+import { onAuthStateChanged, User } from 'firebase/auth';
 
 export default function TestAuth() {
   const [user, setUser] = useState<User | null>(null);

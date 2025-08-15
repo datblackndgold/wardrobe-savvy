@@ -13,9 +13,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Picker } from '@react-native-picker/picker';
 import { auth, db } from '../firebase.ts';
-import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
-import { getAuth, deleteUser } from 'firebase/auth';
+import {
+  onAuthStateChanged,
+  deleteUser,
+  User,
+} from 'firebase/auth';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/types.ts';
@@ -41,6 +51,12 @@ type Props = {
   navigation?: NativeStackNavigationProp<RootStackParamList, 'ProfileSetup'>;
 };
 
+type ProfilePayload = {
+  skinTone: string;
+  bodyType: string;
+  preferredStyles: string[];
+};
+
 export default function ProfileSetupScreen({ navigation }: Props) {
   const theme = useTheme();
   const nav = navigation ?? (useNavigation() as any);
@@ -48,25 +64,52 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   const [skinTone, setSkinTone] = useState('');
   const [bodyType, setBodyType] = useState('');
   const [preferredStyles, setPreferredStyles] = useState<string[]>([]);
+
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const H_PAD = useMemo(() => (/* phone vs tablet padding */ 16), []);
+  const H_PAD = useMemo(() => 16, []);
 
-  const loadProfile = useCallback(async () => {
+  // ----- AUTH LISTENER -----
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user ?? null);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // ----- LOAD PROFILE (after auth is ready + we have a user) -----
+  const loadProfile = useCallback(async (uid: string) => {
     try {
       setLoading(true);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
-      const docRef = doc(db, 'users', uid);
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const data = docSnap.data() || {};
-        setSkinTone(data.skinTone || '');
-        setBodyType(data.bodyType || '');
+      const ref = doc(db, 'users', uid);
+      const snap = await getDoc(ref);
+
+      if (snap.exists()) {
+        const data = snap.data() || {};
+        setSkinTone(typeof data.skinTone === 'string' ? data.skinTone : '');
+        setBodyType(typeof data.bodyType === 'string' ? data.bodyType : '');
         setPreferredStyles(Array.isArray(data.preferredStyles) ? data.preferredStyles : []);
+      } else {
+        // Create a minimal doc so future saves always have a place to merge
+        await setDoc(
+          ref,
+          {
+            skinTone: '',
+            bodyType: '',
+            preferredStyles: [],
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       }
-    } catch (err) {
+    } catch (err: any) {
+      console.error('Load profile failed:', err?.code, err?.message);
       Alert.alert('Error', 'Could not load profile.');
     } finally {
       setLoading(false);
@@ -74,39 +117,74 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   }, []);
 
   useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
+    if (authReady && currentUser?.uid) {
+      loadProfile(currentUser.uid);
+    } else if (authReady && !currentUser) {
+      setLoading(false);
+      Alert.alert('Not signed in', 'Please log in to complete your style profile.', [
+        { text: 'OK', onPress: () => nav.navigate?.('Login') },
+      ]);
+    }
+  }, [authReady, currentUser, loadProfile, nav]);
 
+  // ----- UI state helpers -----
   const toggleStyle = (style: string) => {
-    setPreferredStyles(prev =>
-      prev.includes(style) ? prev.filter(s => s !== style) : [...prev, style]
+    setPreferredStyles((prev) =>
+      prev.includes(style) ? prev.filter((s) => s !== style) : [...prev, style]
     );
   };
 
+  // ----- SAVE PROFILE -----
   const saveProfile = async () => {
+    if (!currentUser?.uid) {
+      Alert.alert('Not signed in', 'Please log in before saving your profile.');
+      return;
+    }
     if (!skinTone || !bodyType) {
       Alert.alert('Missing Info', 'Please select both skin tone and body type.');
       return;
     }
     try {
       setSaving(true);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
+      const payload: ProfilePayload = {
+        skinTone,
+        bodyType,
+        preferredStyles: Array.isArray(preferredStyles) ? preferredStyles : [],
+      };
+
       await setDoc(
-        doc(db, 'users', uid),
-        { skinTone, bodyType, preferredStyles },
+        doc(db, 'users', currentUser.uid),
+        {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        },
         { merge: true }
       );
+
       Alert.alert('Success', 'Your profile has been saved.', [
-        { text: 'OK', onPress: () => nav.canGoBack?.() ? nav.goBack() : null },
+        { text: 'OK', onPress: () => (nav.canGoBack?.() ? nav.goBack() : null) },
       ]);
-    } catch (err) {
-      Alert.alert('Error', 'Failed to save profile.');
+    } catch (err: any) {
+      console.error('Save profile failed:', err?.code, err?.message);
+      const code = err?.code || '';
+      if (code === 'permission-denied') {
+        Alert.alert(
+          'Permission denied',
+          'Your account is not allowed to update this profile. Please check Firestore rules for /users/{uid}.'
+        );
+      } else if (code === 'unauthenticated') {
+        Alert.alert('Not signed in', 'Please log in again and try saving.');
+      } else if (code === 'unavailable') {
+        Alert.alert('Network issue', 'Network unavailable. Please try again later.');
+      } else {
+        Alert.alert('Error', 'Failed to save profile.');
+      }
     } finally {
       setSaving(false);
     }
   };
 
+  // ----- RESET -----
   const handleReset = () => {
     setSkinTone('');
     setBodyType('');
@@ -114,19 +192,23 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     Alert.alert('Reset', 'Your selections have been cleared.');
   };
 
+  // ----- DELETE ACCOUNT -----
   const handleDeleteAccount = async () => {
+    if (!currentUser?.uid) {
+      Alert.alert('Error', 'No user is currently signed in.');
+      return;
+    }
     try {
-      const user = getAuth().currentUser;
-      if (!user) {
-        Alert.alert('Error', 'No user is currently signed in.');
-        return;
-      }
-      await deleteDoc(doc(db, 'users', user.uid));
-      await deleteUser(user);
+      await deleteDoc(doc(db, 'users', currentUser.uid));
+      await deleteUser(currentUser); // may require recent login
       Alert.alert('Account Deleted', 'Your account has been removed.', [
-        { text: 'OK', onPress: () => nav.reset?.({ index: 0, routes: [{ name: 'Login' }] }) },
+        {
+          text: 'OK',
+          onPress: () => nav.reset?.({ index: 0, routes: [{ name: 'Login' }] }),
+        },
       ]);
-    } catch (error) {
+    } catch (error: any) {
+      console.error('Delete account error:', error?.code, error?.message);
       Alert.alert('Error', 'Re-authentication required before deletion.');
     }
   };
@@ -184,7 +266,8 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     </View>
   );
 
-  if (loading) {
+  // ---------- Loading state ----------
+  if (loading || !authReady) {
     return (
       <SafeAreaView
         style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}
@@ -310,7 +393,11 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
           {/* Actions */}
           <View style={{ marginTop: theme.spacing(2), gap: 12 }}>
-            <PrimaryButton label={saving ? 'Saving…' : 'Save Profile'} onPress={saveProfile} disabled={saving} />
+            <PrimaryButton
+              label={saving ? 'Saving…' : 'Save Profile'}
+              onPress={saveProfile}
+              disabled={saving || !authReady || !currentUser?.uid}
+            />
             <SecondaryButton label="Reset" onPress={handleReset} disabled={saving} />
             <DangerButton label="Delete My Account" onPress={confirmDelete} />
           </View>
@@ -320,7 +407,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   );
 }
 
-// ---------- Reusable Buttons (consistent ≥48pt targets) ----------
+// ---------- Reusable Buttons ----------
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   const theme = useTheme();
   return (
