@@ -99,3 +99,8 @@ firebase-emulator-suite.*
 
 # Misc
 npm-package-lock.json  # ignore if you only use yarn, otherwise keep package-lock.json
+
+# Firebase emulator logs
+firebase-debug.log
+.firebaserc.local
+.firebase/

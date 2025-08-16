@@ -1,11 +1,19 @@
 // src/firebase.ts
 import { initializeApp, getApp, getApps } from 'firebase/app';
-import { initializeAuth, getAuth } from 'firebase/auth';
-import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import {
+  initializeAuth,
+  getAuth,
+  connectAuthEmulator,
+  type Persistence,
+} from 'firebase/auth';
+import {
+  initializeFirestore,
+  connectFirestoreEmulator,
+} from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { Platform } from 'react-native';
 
-const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase();
+const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase(); // 'development' | 'preview' | 'production'
 const USE_EMULATOR = RUNTIME_ENV === 'development';
 
 const firebaseConfig = {
@@ -17,17 +25,16 @@ const firebaseConfig = {
   appId: '1:259921065417:web:7ad3d6b6372a5a3288a418',
 };
 
+// ---------- Single app instance ----------
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-// ---------- Auth with AsyncStorage (runtime require; try 2 paths) ----------
+// ---------- Auth with AsyncStorage persistence (RN-safe, fail-loud) ----------
 let authInstance: ReturnType<typeof getAuth>;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { default: AsyncStorage } = require('@react-native-async-storage/async-storage');
 
-  // Some environments can’t resolve "firebase/auth/react-native".
-  // Try it first, then fall back to the internal RN entrypoint.
-  let getReactNativePersistence: any;
+  let getReactNativePersistence: (storage: unknown) => Persistence;
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     ({ getReactNativePersistence } = require('firebase/auth/react-native'));
@@ -40,8 +47,9 @@ try {
     throw new Error('Missing AsyncStorage or getReactNativePersistence');
   }
 
-  const persistence = getReactNativePersistence(AsyncStorage);
-  authInstance = initializeAuth(app, { persistence });
+  authInstance = initializeAuth(app, {
+    persistence: getReactNativePersistence(AsyncStorage),
+  });
   console.log('[Auth] Using React-Native AsyncStorage persistence');
 } catch (e: any) {
   const msg = e?.message || String(e);
@@ -52,30 +60,54 @@ try {
       `[AuthInit] Could not initialize RN persistence: ${msg}
 • Ensure '@react-native-async-storage/async-storage@1.24.0' is installed
 • Ensure 'firebase@^11' is installed
-• Run a *Development Client* (Expo Go won’t work)
+• Use a Development Client (Expo Go won't work for native Auth)
 • Rebuild & reinstall the dev client after native changes`
     );
   }
 }
-
 export const auth = authInstance;
-export const db = getFirestore(app);
+
+// ---------- Firestore (RN networking friendly) ----------
+export const db = initializeFirestore(app, {
+  // Helps on RN/Windows/VPNs/emulators to avoid 10s timeouts
+  experimentalAutoDetectLongPolling: true,
+});
+
+// ---------- Storage ----------
 export const storage = getStorage(app);
 
 // ---------- Emulators in development ----------
 if (USE_EMULATOR) {
-  const HOST = process.env.EXPO_PUBLIC_EMULATOR_HOST || (Platform.OS === 'ios' ? 'localhost' : '10.0.2.2');
+  const HOST =
+    process.env.EXPO_PUBLIC_EMULATOR_HOST ||
+    (Platform.OS === 'ios' ? 'localhost' : '10.0.2.2');
+
   const FS_PORT = Number(process.env.EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080);
   const ST_PORT = Number(process.env.EXPO_PUBLIC_STORAGE_EMULATOR_PORT || 9199);
+  const AU_PORT = Number(process.env.EXPO_PUBLIC_AUTH_EMULATOR_PORT || 9099);
+
   try {
     connectFirestoreEmulator(db, HOST, FS_PORT);
-    connectStorageEmulator(storage, HOST, ST_PORT);
-    console.log('[Firebase] Connected to emulators', { HOST, FS_PORT, ST_PORT });
   } catch (e) {
-    console.warn('[Firebase] Emulator connect skipped/failed:', e);
+    console.warn('[Firebase] Firestore emulator connect skipped/failed:', e);
   }
+
+  try {
+    connectStorageEmulator(storage, HOST, ST_PORT);
+  } catch (e) {
+    console.warn('[Firebase] Storage emulator connect skipped/failed:', e);
+  }
+
+  try {
+    connectAuthEmulator(auth, `http://${HOST}:${AU_PORT}`, { disableWarnings: true });
+  } catch (e) {
+    console.warn('[Firebase] Auth emulator connect skipped/failed:', e);
+  }
+
+  console.log('[Firebase] Connected to emulators', { HOST, FS_PORT, ST_PORT, AU_PORT });
 }
 
+// ---------- Debug logs (remove when stable) ----------
 setTimeout(() => {
   console.log('[BOOT] EXPO_PUBLIC_ENV =', RUNTIME_ENV);
   console.log('[BOOT] Firebase projectId =', app.options.projectId);
