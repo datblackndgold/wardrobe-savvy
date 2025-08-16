@@ -1,3 +1,6 @@
+// App.tsx (line 1)
+import 'react-native-get-random-values';
+
 /// <reference types="react-native-toast-message" />
 import React, { useEffect, useState } from 'react';
 import { Platform, View, ActivityIndicator } from 'react-native';
