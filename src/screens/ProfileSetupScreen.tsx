@@ -109,10 +109,12 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         );
       }
     } catch (err: any) {
-      console.error('Load profile failed RAW:', err);
-      console.error('Load profile failed code:', err?.code, 'message:', err?.message);
-      Alert.alert('Error', 'Could not load profile.');
-    } finally {
+  console.error('Load profile failed RAW:', err);
+  console.error('Load profile failed code:', err?.code, 'message:', err?.message);
+  console.error('Load profile stack:', err?.stack); // add this
+  Alert.alert('Error', 'Could not load profile.');
+}
+finally {
       setLoading(false);
     }
   }, []);

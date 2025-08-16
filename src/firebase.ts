@@ -1,13 +1,11 @@
 // src/firebase.ts
 import { initializeApp, getApp, getApps } from 'firebase/app';
 import { initializeAuth, getAuth } from 'firebase/auth';
-import { getReactNativePersistence } from 'firebase/auth/react-native'; // RN entrypoint
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
-const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase(); // 'development' | 'preview' | 'production'
+const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase();
 const USE_EMULATOR = RUNTIME_ENV === 'development';
 
 const firebaseConfig = {
@@ -19,51 +17,56 @@ const firebaseConfig = {
   appId: '1:259921065417:web:7ad3d6b6372a5a3288a418',
 };
 
-// ---------- Single app instance ----------
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-// ---------- Auth with AsyncStorage persistence (FAIL LOUDLY on misconfig) ----------
-let authInstance = ((): ReturnType<typeof getAuth> => {
+// ---------- Auth with AsyncStorage (runtime require; try 2 paths) ----------
+let authInstance: ReturnType<typeof getAuth>;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { default: AsyncStorage } = require('@react-native-async-storage/async-storage');
+
+  // Some environments can’t resolve "firebase/auth/react-native".
+  // Try it first, then fall back to the internal RN entrypoint.
+  let getReactNativePersistence: any;
   try {
-    if (!AsyncStorage) {
-      throw new Error('AsyncStorage module is missing');
-    }
-    const persistence = getReactNativePersistence(AsyncStorage);
-    // initializeAuth MUST run before any getAuth(app) calls in your app
-    return initializeAuth(app, { persistence });
-  } catch (e: any) {
-    const msg = e?.message || String(e);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    ({ getReactNativePersistence } = require('firebase/auth/react-native'));
+  } catch {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    ({ getReactNativePersistence } = require('@firebase/auth/dist/rn/index'));
+  }
 
-    // Allow hot-reload reuse if Auth was already initialized elsewhere
-    if (
-      msg.includes('already exists') ||
-      msg.includes('has already been initialized')
-    ) {
-      return getAuth(app);
-    }
+  if (!AsyncStorage || !getReactNativePersistence) {
+    throw new Error('Missing AsyncStorage or getReactNativePersistence');
+  }
 
-    // Otherwise, crash loudly so you don’t ship a broken build
+  const persistence = getReactNativePersistence(AsyncStorage);
+  authInstance = initializeAuth(app, { persistence });
+  console.log('[Auth] Using React-Native AsyncStorage persistence');
+} catch (e: any) {
+  const msg = e?.message || String(e);
+  if (msg.includes('already exists') || msg.includes('already been initialized')) {
+    authInstance = getAuth(app);
+  } else {
     throw new Error(
-      `[AuthInit] Failed to initialize RN persistence: ${msg}\n` +
-        `• Ensure '@react-native-async-storage/async-storage' is installed\n` +
-        `• Ensure you're running a *development client* (not Expo Go)\n` +
-        `• Rebuild & reinstall the dev client after adding native modules`
+      `[AuthInit] Could not initialize RN persistence: ${msg}
+• Ensure '@react-native-async-storage/async-storage@1.24.0' is installed
+• Ensure 'firebase@^11' is installed
+• Run a *Development Client* (Expo Go won’t work)
+• Rebuild & reinstall the dev client after native changes`
     );
   }
-})();
+}
 
 export const auth = authInstance;
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-// ---------- Optional: connect to emulators in development ----------
+// ---------- Emulators in development ----------
 if (USE_EMULATOR) {
-  const HOST =
-    process.env.EXPO_PUBLIC_EMULATOR_HOST ||
-    (Platform.OS === 'ios' ? 'localhost' : '10.0.2.2');
+  const HOST = process.env.EXPO_PUBLIC_EMULATOR_HOST || (Platform.OS === 'ios' ? 'localhost' : '10.0.2.2');
   const FS_PORT = Number(process.env.EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080);
   const ST_PORT = Number(process.env.EXPO_PUBLIC_STORAGE_EMULATOR_PORT || 9199);
-
   try {
     connectFirestoreEmulator(db, HOST, FS_PORT);
     connectStorageEmulator(storage, HOST, ST_PORT);
@@ -73,7 +76,6 @@ if (USE_EMULATOR) {
   }
 }
 
-// ---------- Debug logs (remove when stable) ----------
 setTimeout(() => {
   console.log('[BOOT] EXPO_PUBLIC_ENV =', RUNTIME_ENV);
   console.log('[BOOT] Firebase projectId =', app.options.projectId);
