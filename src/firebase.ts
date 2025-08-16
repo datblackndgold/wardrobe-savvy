@@ -1,8 +1,10 @@
 // src/firebase.ts
 import { initializeApp, getApp, getApps } from 'firebase/app';
 import { initializeAuth, getAuth } from 'firebase/auth';
+import { getReactNativePersistence } from 'firebase/auth/react-native'; // RN entrypoint
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase(); // 'development' | 'preview' | 'production'
@@ -20,28 +22,35 @@ const firebaseConfig = {
 // ---------- Single app instance ----------
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-// ---------- Auth with AsyncStorage persistence (best-effort) ----------
-let authInstance: ReturnType<typeof getAuth>;
-try {
-  // We load these at runtime to avoid TS and Metro resolution conflicts.
-  // If either require fails, we’ll just use in-memory persistence.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { default: AsyncStorage } = require('@react-native-async-storage/async-storage');
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { getReactNativePersistence } = require('firebase/auth/react-native');
+// ---------- Auth with AsyncStorage persistence (FAIL LOUDLY on misconfig) ----------
+let authInstance = ((): ReturnType<typeof getAuth> => {
+  try {
+    if (!AsyncStorage) {
+      throw new Error('AsyncStorage module is missing');
+    }
+    const persistence = getReactNativePersistence(AsyncStorage);
+    // initializeAuth MUST run before any getAuth(app) calls in your app
+    return initializeAuth(app, { persistence });
+  } catch (e: any) {
+    const msg = e?.message || String(e);
 
-  const persistence = getReactNativePersistence(AsyncStorage);
-  authInstance = initializeAuth(app, { persistence });
-  // Optional: log that persistence is enabled
-  console.log('[Auth] Using React-Native AsyncStorage persistence');
-} catch (e) {
-  // Fallback: memory persistence (still works; just won’t survive restarts)
-  authInstance = getAuth(app);
-  console.warn(
-    '[Auth] RN persistence not available. Using memory persistence.',
-    String((e as Error)?.message || e)
-  );
-}
+    // Allow hot-reload reuse if Auth was already initialized elsewhere
+    if (
+      msg.includes('already exists') ||
+      msg.includes('has already been initialized')
+    ) {
+      return getAuth(app);
+    }
+
+    // Otherwise, crash loudly so you don’t ship a broken build
+    throw new Error(
+      `[AuthInit] Failed to initialize RN persistence: ${msg}\n` +
+        `• Ensure '@react-native-async-storage/async-storage' is installed\n` +
+        `• Ensure you're running a *development client* (not Expo Go)\n` +
+        `• Rebuild & reinstall the dev client after adding native modules`
+    );
+  }
+})();
 
 export const auth = authInstance;
 export const db = getFirestore(app);

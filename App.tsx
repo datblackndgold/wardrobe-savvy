@@ -1,10 +1,12 @@
 /// <reference types="react-native-toast-message" />
-import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, View, ActivityIndicator } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
-import app, { auth } from './src/firebase.ts'; // single Firebase instance
+import app, { auth } from './src/firebase.ts'; // single Firebase instance (fail-loudly init)
+import { onAuthStateChanged, type User } from 'firebase/auth';
+
 import { AuthProvider } from './src/context/AuthContext.tsx';
 import { GamificationProvider } from './src/context/GamificationContext.tsx';
 
@@ -35,6 +37,53 @@ try {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+/**
+ * Gates the app on Firebase auth state:
+ *  - shows Auth stack (Login flow) when signed out
+ *  - shows main app stack when signed in
+ */
+function AuthGate() {
+  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u ?? null);
+      setReady(true);
+    });
+    return unsub;
+  }, []);
+
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  // If signed out → show Auth stack (must include Login)
+  if (!user) {
+    return <AuthStack />;
+  }
+
+  // If signed in → main app
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade' }}>
+      <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="AddItem" component={AddItemScreen} />
+      <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
+      <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+      <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
+      <Stack.Screen name="Favorites" component={FavoritesScreen} />
+      <Stack.Screen name="EditItem" component={EditItemScreen} />
+      <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
+      <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
+      <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+    </Stack.Navigator>
+  );
+}
+
 export default function App() {
   // ---- BOOT LOGS (remove later) ----
   useEffect(() => {
@@ -64,7 +113,7 @@ export default function App() {
         console.log('[RevenueCat] Skipped (no API key or unsupported platform)');
       }
     } catch (e) {
-      console.warn('[RevenueCat] configure() failed (safe‑ignored):', e);
+      console.warn('[RevenueCat] configure() failed (safe-ignored):', e);
     }
   }, []);
 
@@ -72,25 +121,7 @@ export default function App() {
     <AuthProvider>
       <GamificationProvider>
         <NavigationContainer>
-          <Stack.Navigator
-            initialRouteName="Home"
-            screenOptions={{ headerShown: false, animation: 'fade' }}
-          >
-            {/* Auth flow (kept for your stack structure) */}
-            <Stack.Screen name="Auth" component={AuthStack} />
-
-            {/* Main app screens */}
-            <Stack.Screen name="Home" component={HomeScreen} />
-            <Stack.Screen name="AddItem" component={AddItemScreen} />
-            <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
-            <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
-            <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
-            <Stack.Screen name="Favorites" component={FavoritesScreen} />
-            <Stack.Screen name="EditItem" component={EditItemScreen} />
-            <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
-            <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
-            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-          </Stack.Navigator>
+          <AuthGate />
         </NavigationContainer>
       </GamificationProvider>
     </AuthProvider>
