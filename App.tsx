@@ -1,4 +1,4 @@
-// App.tsx (line 1)
+// App.tsx
 import 'react-native-get-random-values';
 
 /// <reference types="react-native-toast-message" />
@@ -7,13 +7,12 @@ import { Platform, View, ActivityIndicator } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
-import app, { auth } from './src/firebase.ts'; // single Firebase instance (fail-loudly init)
+import app, { auth } from './src/firebase.ts'; // Firebase instance
 import { onAuthStateChanged, type User } from 'firebase/auth';
 
 import { AuthProvider } from './src/context/AuthContext.tsx';
 import { GamificationProvider } from './src/context/GamificationContext.tsx';
 
-// Screens
 import AuthStack from './src/navigation/AuthStack.tsx';
 import HomeScreen from './src/screens/HomeScreen.tsx';
 import AddItemScreen from './src/screens/AddItemScreen.tsx';
@@ -25,12 +24,12 @@ import EditItemScreen from './src/screens/EditItemScreen.tsx';
 import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen.tsx';
 import SavedOutfitsScreen from './src/screens/SavedOutfitsScreen.tsx';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen.tsx';
-import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx'; // ✅ Paywall
-import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScreen.tsx'; // ✅ Calendar
+import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
+import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScreen.tsx';
 
 import type { RootStackParamList } from './src/navigation/types.ts';
 
-// OPTIONAL: RevenueCat — guard so “Native module not found” never crashes builds
+// RevenueCat (guarded require so it doesn’t crash on web)
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -39,13 +38,10 @@ try {
   Purchases = null;
 }
 
+import Constants from 'expo-constants';
+
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-/**
- * Gates the app on Firebase auth state:
- *  - shows Auth stack (Login flow) when signed out
- *  - shows main app stack when signed in
- */
 function AuthGate() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -58,6 +54,24 @@ function AuthGate() {
     return unsub;
   }, []);
 
+  // Log the Firebase user into RevenueCat
+  useEffect(() => {
+    if (!Purchases) return;
+    (async () => {
+      try {
+        if (user?.uid) {
+          await Purchases.logIn(user.uid);
+          console.log('[RevenueCat] logIn with uid:', user.uid);
+        } else {
+          await Purchases.logOut();
+          console.log('[RevenueCat] logOut (no user)');
+        }
+      } catch (e) {
+        console.warn('[RevenueCat] logIn/logOut error:', e);
+      }
+    })();
+  }, [user]);
+
   if (!ready) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -66,12 +80,10 @@ function AuthGate() {
     );
   }
 
-  // If signed out → show Auth stack (must include Login)
   if (!user) {
     return <AuthStack />;
   }
 
-  // If signed in → main app
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade' }}>
       <Stack.Screen name="Home" component={HomeScreen} />
@@ -85,21 +97,21 @@ function AuthGate() {
       <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
 
-      {/* ✅ Calendar route used by HomeScreen: navigation.navigate('CalendarPlanner') */}
+      {/* Calendar planner route */}
       <Stack.Screen
         name="CalendarPlanner"
         component={CalendarOutfitPlannerScreen}
         options={{ headerShown: false }}
       />
 
-      {/* ✅ Paywall route */}
+      {/* Subscription / Paywall */}
       <Stack.Screen
         name="Subscription"
         component={SubscriptionScreen}
         options={{
           title: 'Go Pro',
-          presentation: 'modal', // iOS modal style; Android will push
-          headerShown: false,    // the screen renders its own header
+          presentation: 'modal',
+          headerShown: false,
         }}
       />
     </Stack.Navigator>
@@ -107,7 +119,7 @@ function AuthGate() {
 }
 
 export default function App() {
-  // ---- BOOT LOGS (remove later) ----
+  // Boot logs (safe to remove later)
   useEffect(() => {
     const env = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase();
     // @ts-ignore
@@ -117,14 +129,17 @@ export default function App() {
     console.log('[BOOT] currentUser at boot =', auth.currentUser?.uid || 'null');
   }, []);
 
-  // ---- RevenueCat safe init (only on native + only if present) ----
+  // Configure RevenueCat on app start
   useEffect(() => {
     if (!Purchases || Platform.OS === 'web') return;
 
-    const androidKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
-    const iosKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+    const extra: any = Constants.expoConfig?.extra ?? {};
+    const androidKey = extra.REVENUECAT_ANDROID_API_KEY;
+    const iosKey = extra.REVENUECAT_IOS_API_KEY;
 
     try {
+      Purchases.setDebugLogsEnabled(true);
+
       if (Platform.OS === 'android' && androidKey) {
         Purchases.configure({ apiKey: androidKey });
         console.log('[RevenueCat] Configured on Android');
@@ -132,10 +147,10 @@ export default function App() {
         Purchases.configure({ apiKey: iosKey });
         console.log('[RevenueCat] Configured on iOS');
       } else {
-        console.log('[RevenueCat] Skipped (no API key or unsupported platform)');
+        console.warn('[RevenueCat] Skipped (no API key or unsupported platform)');
       }
     } catch (e) {
-      console.warn('[RevenueCat] configure() failed (safe-ignored):', e);
+      console.warn('[RevenueCat] configure() failed (ignored):', e);
     }
   }, []);
 
