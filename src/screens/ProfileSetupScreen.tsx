@@ -82,7 +82,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     return unsub;
   }, []);
 
-  // ---- LOAD PROFILE (post‑auth) ----
+  // ---- LOAD PROFILE (post-auth) ----
   const loadProfile = useCallback(async (uid: string) => {
     try {
       setLoading(true);
@@ -109,12 +109,11 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         );
       }
     } catch (err: any) {
-  console.error('Load profile failed RAW:', err);
-  console.error('Load profile failed code:', err?.code, 'message:', err?.message);
-  console.error('Load profile stack:', err?.stack); // add this
-  Alert.alert('Error', 'Could not load profile.');
-}
-finally {
+      console.error('Load profile failed RAW:', err);
+      console.error('Load profile failed code:', err?.code, 'message:', err?.message);
+      console.error('Load profile stack:', err?.stack);
+      Alert.alert('Error', 'Could not load profile.');
+    } finally {
       setLoading(false);
     }
   }, []);
@@ -320,12 +319,28 @@ finally {
           >
             <Picker
               selectedValue={skinTone}
-              onValueChange={setSkinTone}
+              onValueChange={(val) => {
+                console.log('[ProfileSetup] skinTone changed →', val);
+                setSkinTone(val);
+              }}
+              // Ensure text is visible on both platforms (Android especially)
+              style={{ color: theme.colors.textPrimary }}
               dropdownIconColor={theme.colors.textSecondary}
+              mode="dropdown"            // Android: dropdown vs. full-screen dialog
+              prompt="Select Skin Tone"  // Android
             >
-              <Picker.Item label="Select Skin Tone" value="" />
+              <Picker.Item
+                label="Select Skin Tone"
+                value=""
+                color={withAlpha(theme.colors.textSecondary, 0.9)}
+              />
               {SKIN_TONES.map((tone) => (
-                <Picker.Item key={tone} label={tone} value={tone} />
+                <Picker.Item
+                  key={tone}
+                  label={tone}
+                  value={tone}
+                  color={theme.colors.textPrimary}
+                />
               ))}
             </Picker>
           </View>
@@ -346,15 +361,35 @@ finally {
           >
             <Picker
               selectedValue={bodyType}
-              onValueChange={setBodyType}
+              onValueChange={(val) => {
+                console.log('[ProfileSetup] bodyType changed →', val);
+                setBodyType(val);
+              }}
+              style={{ color: theme.colors.textPrimary }}
               dropdownIconColor={theme.colors.textSecondary}
+              mode="dropdown"
+              prompt="Select Body Type"
             >
-              <Picker.Item label="Select Body Type" value="" />
+              <Picker.Item
+                label="Select Body Type"
+                value=""
+                color={withAlpha(theme.colors.textSecondary, 0.9)}
+              />
               {BODY_TYPES.map((type) => (
-                <Picker.Item key={type} label={type} value={type} />
+                <Picker.Item
+                  key={type}
+                  label={type}
+                  value={type}
+                  color={theme.colors.textPrimary}
+                />
               ))}
             </Picker>
           </View>
+
+          {/* (Optional) Debug readout — remove once verified */}
+          <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginBottom: theme.spacing(1) }]}>
+            Selected: {skinTone || '—'} / {bodyType || '—'}
+          </Text>
 
           {/* Preferred Styles */}
           <View style={{ marginBottom: theme.spacing(1) }}>

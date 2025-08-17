@@ -51,14 +51,15 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }}>
       <StatusBar style="dark" />
-      <ScrollView
-        contentContainerStyle={{
-          flexGrow: 1,
-          alignItems: "center",
-          padding: t.spacing(6),
-          paddingBottom: t.spacing(10),
-        }}
-      >
+     <ScrollView
+  keyboardShouldPersistTaps="handled"
+  contentContainerStyle={{
+    flexGrow: 1,
+    alignItems: "center",
+    padding: t.spacing(6),
+    paddingBottom: t.spacing(10),
+  }}
+>
         {/* Banner */}
         <Image
           source={images.splashArt}
