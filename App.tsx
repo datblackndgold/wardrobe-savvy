@@ -25,7 +25,8 @@ import EditItemScreen from './src/screens/EditItemScreen.tsx';
 import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen.tsx';
 import SavedOutfitsScreen from './src/screens/SavedOutfitsScreen.tsx';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen.tsx';
-import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx'; // ✅ ADD THIS
+import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx'; // ✅ Paywall
+import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScreen.tsx'; // ✅ Calendar
 
 import type { RootStackParamList } from './src/navigation/types.ts';
 
@@ -84,14 +85,21 @@ function AuthGate() {
       <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
 
-      {/* ✅ REGISTER PAYWALL ROUTE */}
+      {/* ✅ Calendar route used by HomeScreen: navigation.navigate('CalendarPlanner') */}
+      <Stack.Screen
+        name="CalendarPlanner"
+        component={CalendarOutfitPlannerScreen}
+        options={{ headerShown: false }}
+      />
+
+      {/* ✅ Paywall route */}
       <Stack.Screen
         name="Subscription"
         component={SubscriptionScreen}
         options={{
           title: 'Go Pro',
-          presentation: 'modal', // looks like a proper paywall
-          headerShown: false,    // you render your own header inside the screen
+          presentation: 'modal', // iOS modal style; Android will push
+          headerShown: false,    // the screen renders its own header
         }}
       />
     </Stack.Navigator>
