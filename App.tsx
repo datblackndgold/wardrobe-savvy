@@ -25,11 +25,11 @@ import EditItemScreen from './src/screens/EditItemScreen.tsx';
 import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen.tsx';
 import SavedOutfitsScreen from './src/screens/SavedOutfitsScreen.tsx';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen.tsx';
+import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx'; // ✅ ADD THIS
 
 import type { RootStackParamList } from './src/navigation/types.ts';
 
 // OPTIONAL: RevenueCat — guard so “Native module not found” never crashes builds
-// (only configure if the native module is actually present in this build)
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -83,6 +83,17 @@ function AuthGate() {
       <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
       <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+
+      {/* ✅ REGISTER PAYWALL ROUTE */}
+      <Stack.Screen
+        name="Subscription"
+        component={SubscriptionScreen}
+        options={{
+          title: 'Go Pro',
+          presentation: 'modal', // looks like a proper paywall
+          headerShown: false,    // you render your own header inside the screen
+        }}
+      />
     </Stack.Navigator>
   );
 }
