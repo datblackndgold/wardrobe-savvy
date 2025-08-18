@@ -1,44 +1,44 @@
 // App.tsx
-import 'react-native-get-random-values';
+import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState } from 'react';
-import { Platform, View, ActivityIndicator } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import React, { useEffect, useState } from "react";
+import { Platform, View, ActivityIndicator } from "react-native";
+import { NavigationContainer } from "@react-navigation/native";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
 
-import app, { auth } from './src/firebase.ts'; // Firebase instance
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import app, { auth } from "./src/firebase.ts"; // Firebase instance
+import { onAuthStateChanged, type User } from "firebase/auth";
 
-import { AuthProvider } from './src/context/AuthContext.tsx';
-import { GamificationProvider } from './src/context/GamificationContext.tsx';
+import { AuthProvider } from "./src/context/AuthContext.tsx";
+import { GamificationProvider } from "./src/context/GamificationContext.tsx";
 
-import AuthStack from './src/navigation/AuthStack.tsx';
-import HomeScreen from './src/screens/HomeScreen.tsx';
-import AddItemScreen from './src/screens/AddItemScreen.tsx';
-import WardrobeScreen from './src/screens/WardrobeScreen.tsx';
-import ProfileSetupScreen from './src/screens/ProfileSetupScreen.tsx';
-import OutfitSuggestionsScreen from './src/screens/OutfitSuggestionsScreen.tsx';
-import FavoritesScreen from './src/screens/FavoritesScreen.tsx';
-import EditItemScreen from './src/screens/EditItemScreen.tsx';
-import WardrobeInsightsScreen from './src/screens/WardrobeInsightsScreen.tsx';
-import SavedOutfitsScreen from './src/screens/SavedOutfitsScreen.tsx';
-import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen.tsx';
-import SubscriptionScreen from './src/screens/SubscriptionScreen.tsx';
-import CalendarOutfitPlannerScreen from './src/screens/CalendarOutfitPlannerScreen.tsx';
+import AuthStack from "./src/navigation/AuthStack.tsx";
+import HomeScreen from "./src/screens/HomeScreen.tsx";
+import AddItemScreen from "./src/screens/AddItemScreen.tsx";
+import WardrobeScreen from "./src/screens/WardrobeScreen.tsx";
+import ProfileSetupScreen from "./src/screens/ProfileSetupScreen.tsx";
+import OutfitSuggestionsScreen from "./src/screens/OutfitSuggestionsScreen.tsx";
+import FavoritesScreen from "./src/screens/FavoritesScreen.tsx";
+import EditItemScreen from "./src/screens/EditItemScreen.tsx";
+import WardrobeInsightsScreen from "./src/screens/WardrobeInsightsScreen.tsx";
+import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
+import ForgotPasswordScreen from "./src/screens/ForgotPasswordScreen.tsx";
+import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
+import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 
-import type { RootStackParamList } from './src/navigation/types.ts';
+import type { RootStackParamList } from "./src/navigation/types.ts";
 
 // RevenueCat (guarded require so it doesn’t crash on web)
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  Purchases = require('react-native-purchases').default;
+  Purchases = require("react-native-purchases").default;
 } catch {
   Purchases = null;
 }
 
-import Constants from 'expo-constants';
+import Constants from "expo-constants";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -61,20 +61,20 @@ function AuthGate() {
       try {
         if (user?.uid) {
           await Purchases.logIn(user.uid);
-          console.log('[RevenueCat] logIn with uid:', user.uid);
+          console.log("[RevenueCat] logIn with uid:", user.uid);
         } else {
           await Purchases.logOut();
-          console.log('[RevenueCat] logOut (no user)');
+          console.log("[RevenueCat] logOut (no user)");
         }
       } catch (e) {
-        console.warn('[RevenueCat] logIn/logOut error:', e);
+        console.warn("[RevenueCat] logIn/logOut error:", e);
       }
     })();
   }, [user]);
 
   if (!ready) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
         <ActivityIndicator size="large" />
       </View>
     );
@@ -85,7 +85,7 @@ function AuthGate() {
   }
 
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'fade' }}>
+    <Stack.Navigator screenOptions={{ headerShown: false, animation: "fade" }}>
       <Stack.Screen name="Home" component={HomeScreen} />
       <Stack.Screen name="AddItem" component={AddItemScreen} />
       <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
@@ -109,8 +109,8 @@ function AuthGate() {
         name="Subscription"
         component={SubscriptionScreen}
         options={{
-          title: 'Go Pro',
-          presentation: 'modal',
+          title: "Go Pro",
+          presentation: "modal",
           headerShown: false,
         }}
       />
@@ -121,36 +121,67 @@ function AuthGate() {
 export default function App() {
   // Boot logs (safe to remove later)
   useEffect(() => {
-    const env = String(process.env.EXPO_PUBLIC_ENV || '').toLowerCase();
+    const env = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
     // @ts-ignore
-    console.log('[BOOT] EXPO_PUBLIC_ENV =', env);
+    console.log("[BOOT] EXPO_PUBLIC_ENV =", env);
     // @ts-ignore
-    console.log('[BOOT] Firebase projectId =', app?.options?.projectId);
-    console.log('[BOOT] currentUser at boot =', auth.currentUser?.uid || 'null');
+    console.log("[BOOT] Firebase projectId =", app?.options?.projectId);
+    console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
   }, []);
 
-  // Configure RevenueCat on app start
+  // Configure RevenueCat on app start (env-first, extra fallback)
   useEffect(() => {
-    if (!Purchases || Platform.OS === 'web') return;
+    if (!Purchases || Platform.OS === "web") return;
 
-    const extra: any = Constants.expoConfig?.extra ?? {};
-    const androidKey = extra.REVENUECAT_ANDROID_API_KEY;
-    const iosKey = extra.REVENUECAT_IOS_API_KEY;
+    // 1) Prefer EXPO_PUBLIC_* runtime envs
+    const ANDROID_ENV = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
+    const IOS_ENV = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+
+    // 2) Fallback to app-config "extra"
+    const extra: any = Constants?.expoConfig?.extra ?? {};
+    const ANDROID_EXTRA = extra?.REVENUECAT_ANDROID_API_KEY;
+    const IOS_EXTRA = extra?.REVENUECAT_IOS_API_KEY;
+
+    const androidKey = ANDROID_ENV || ANDROID_EXTRA || "";
+    const iosKey = IOS_ENV || IOS_EXTRA || "";
 
     try {
       Purchases.setDebugLogsEnabled(true);
 
-      if (Platform.OS === 'android' && androidKey) {
+      if (Platform.OS === "android") {
+        console.log("[RC] Android key:", androidKey);
+        if (!androidKey) throw new Error("Missing Android RC key");
+        if (!androidKey.startsWith("goog_")) {
+          console.warn("[RC] Android key does not start with goog_. Check .env/EAS.");
+        }
         Purchases.configure({ apiKey: androidKey });
-        console.log('[RevenueCat] Configured on Android');
-      } else if (Platform.OS === 'ios' && iosKey) {
+        console.log("[RevenueCat] Configured on Android");
+      } else if (Platform.OS === "ios") {
+        console.log("[RC] iOS key:", iosKey);
+        if (!iosKey) throw new Error("Missing iOS RC key");
+        if (!iosKey.startsWith("appl_")) {
+          console.warn("[RC] iOS key does not start with appl_. Check .env/EAS.");
+        }
         Purchases.configure({ apiKey: iosKey });
-        console.log('[RevenueCat] Configured on iOS');
+        console.log("[RevenueCat] Configured on iOS");
       } else {
-        console.warn('[RevenueCat] Skipped (no API key or unsupported platform)');
+        console.warn("[RevenueCat] Skipped (unsupported platform)");
       }
+
+      // Optional quick health check (remove later)
+      (async () => {
+        try {
+          const offerings = await Purchases.getOfferings();
+          console.log(
+            "[RC] current offering package count:",
+            offerings?.current?.availablePackages?.length ?? 0
+          );
+        } catch (e) {
+          console.warn("[RC] getOfferings error:", e);
+        }
+      })();
     } catch (e) {
-      console.warn('[RevenueCat] configure() failed (ignored):', e);
+      console.warn("[RevenueCat] configure() failed:", e);
     }
   }, []);
 
