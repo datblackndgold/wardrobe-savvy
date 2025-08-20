@@ -2,7 +2,7 @@
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useContext } from "react";
 import { Platform, View, ActivityIndicator } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -29,7 +29,7 @@ import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScre
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
 
-// RevenueCat (guarded require so it doesn’t crash on web)
+// ---- RevenueCat guarded import (safe on web)
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -42,9 +42,14 @@ import Constants from "expo-constants";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+// ---- Tiny context to share "RevenueCat is configured" flag
+type RCContextValue = { rcReady: boolean };
+const RCContext = React.createContext<RCContextValue>({ rcReady: false });
+
 function AuthGate() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const { rcReady } = useContext(RCContext);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -54,9 +59,9 @@ function AuthGate() {
     return unsub;
   }, []);
 
-  // Log the Firebase user into RevenueCat
+  // Log the Firebase user into RevenueCat (only after RC is configured)
   useEffect(() => {
-    if (!Purchases) return;
+    if (!Purchases || !rcReady) return;
     (async () => {
       try {
         if (user?.uid) {
@@ -70,7 +75,7 @@ function AuthGate() {
         console.warn("[RevenueCat] logIn/logOut error:", e);
       }
     })();
-  }, [user]);
+  }, [user, rcReady]);
 
   if (!ready) {
     return (
@@ -119,6 +124,8 @@ function AuthGate() {
 }
 
 export default function App() {
+  const [rcReady, setRcReady] = useState(false);
+
   // Boot logs (safe to remove later)
   useEffect(() => {
     const env = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
@@ -145,53 +152,49 @@ export default function App() {
     const androidKey = ANDROID_ENV || ANDROID_EXTRA || "";
     const iosKey = IOS_ENV || IOS_EXTRA || "";
 
-    try {
-      Purchases.setDebugLogsEnabled(true);
+    (async () => {
+      try {
+        Purchases.setDebugLogsEnabled(true);
 
-      if (Platform.OS === "android") {
-        console.log("[RC] Android key:", androidKey);
-        if (!androidKey) throw new Error("Missing Android RC key");
-        if (!androidKey.startsWith("goog_")) {
-          console.warn("[RC] Android key does not start with goog_. Check .env/EAS.");
+        if (Platform.OS === "android") {
+          console.log("[RC] Android key:", androidKey);
+          if (!androidKey) throw new Error("Missing Android RC key");
+          if (!androidKey.startsWith("goog_")) {
+            console.warn("[RC] Android key does not start with goog_. Check .env/EAS.");
+          }
+          Purchases.configure({ apiKey: androidKey });
+          console.log("[RevenueCat] Configured on Android");
+        } else if (Platform.OS === "ios") {
+          console.log("[RC] iOS key:", iosKey);
+          if (!iosKey) throw new Error("Missing iOS RC key");
+          if (!iosKey.startsWith("appl_")) {
+            console.warn("[RC] iOS key does not start with appl_. Check .env/EAS.");
+          }
+          Purchases.configure({ apiKey: iosKey });
+          console.log("[RevenueCat] Configured on iOS");
+        } else {
+          console.warn("[RevenueCat] Skipped (unsupported platform)");
         }
-        Purchases.configure({ apiKey: androidKey });
-        console.log("[RevenueCat] Configured on Android");
-      } else if (Platform.OS === "ios") {
-        console.log("[RC] iOS key:", iosKey);
-        if (!iosKey) throw new Error("Missing iOS RC key");
-        if (!iosKey.startsWith("appl_")) {
-          console.warn("[RC] iOS key does not start with appl_. Check .env/EAS.");
-        }
-        Purchases.configure({ apiKey: iosKey });
-        console.log("[RevenueCat] Configured on iOS");
-      } else {
-        console.warn("[RevenueCat] Skipped (unsupported platform)");
+
+        // Quick health check so we know SDK is alive before allowing logIn/logOut
+        await Purchases.getOfferings();
+        setRcReady(true);
+      } catch (e) {
+        console.warn("[RevenueCat] configure() failed:", e);
+        setRcReady(false);
       }
-
-      // Optional quick health check (remove later)
-      (async () => {
-        try {
-          const offerings = await Purchases.getOfferings();
-          console.log(
-            "[RC] current offering package count:",
-            offerings?.current?.availablePackages?.length ?? 0
-          );
-        } catch (e) {
-          console.warn("[RC] getOfferings error:", e);
-        }
-      })();
-    } catch (e) {
-      console.warn("[RevenueCat] configure() failed:", e);
-    }
+    })();
   }, []);
 
   return (
-    <AuthProvider>
-      <GamificationProvider>
-        <NavigationContainer>
-          <AuthGate />
-        </NavigationContainer>
-      </GamificationProvider>
-    </AuthProvider>
+    <RCContext.Provider value={{ rcReady }}>
+      <AuthProvider>
+        <GamificationProvider>
+          <NavigationContainer>
+            <AuthGate />
+          </NavigationContainer>
+        </GamificationProvider>
+      </AuthProvider>
+    </RCContext.Provider>
   );
 }
