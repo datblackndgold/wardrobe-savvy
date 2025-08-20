@@ -11,6 +11,7 @@ import {
   Linking,
   StatusBar,
   StyleSheet,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -24,6 +25,9 @@ import {
   purchasePackage as rcPurchasePackage,
   restorePurchases as rcRestorePurchases,
   addCustomerInfoUpdateListener,
+  hasActiveEntitlement,
+  ENTITLEMENT_ID,
+  rcDiagnostics,
 } from '../utils/purchases.ts';
 
 import type {
@@ -72,7 +76,7 @@ export default function SubscriptionScreen() {
   const fetchCustomerInfo = useCallback(async () => {
     try {
       const info = await rcGetCustomerInfo();
-      const isPro = !!info?.entitlements?.active?.['Pro'];
+      const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
       setSubStatus(isPro ? 'Pro' : 'Free');
     } catch {
       setSubStatus('Unknown');
@@ -94,6 +98,10 @@ export default function SubscriptionScreen() {
   useEffect(() => {
     setLoading(true);
     ensureConfigured(); // idempotent
+    // Optional: diagnostics to verify keys/source at runtime (comment out for prod)
+    if ((process.env.EXPO_PUBLIC_ENV || '').toLowerCase() !== 'production') {
+      rcDiagnostics();
+    }
     Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() =>
       setLoading(false)
     );
@@ -102,7 +110,7 @@ export default function SubscriptionScreen() {
   // Listen for entitlement updates
   useEffect(() => {
     const remove = addCustomerInfoUpdateListener((info: CustomerInfo) => {
-      const isPro = !!info?.entitlements?.active?.['Pro'];
+      const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro && typeof onProUpgrade === 'function') {
         try {
@@ -141,11 +149,6 @@ export default function SubscriptionScreen() {
     const known = new Set([monthlyGuess, annualGuess, lifetimeGuess].filter(Boolean));
     const rest = pkgs.filter((p) => !known.has(p));
 
-    // Default selected if monthly missing
-    if (!monthlyGuess && annualGuess) {
-      // setSelected can't be called here (render time), handled below with effect
-    }
-
     return {
       monthly: monthlyGuess,
       annual: annualGuess,
@@ -161,10 +164,10 @@ export default function SubscriptionScreen() {
     }
   }, [monthly, annual, lifetime]);
 
-  const selectedPkg: PurchasesPackage | undefined =
-    selected === 'monthly' ? monthly :
-    selected === 'annual' ? annual :
-    lifetime;
+  const selectedPkg: PurchasesPackage | undefined = useMemo(
+    () => (selected === 'monthly' ? monthly : selected === 'annual' ? annual : lifetime),
+    [selected, monthly, annual, lifetime]
+  );
 
   const handlePurchaseSelected = async () => {
     if (!selectedPkg) {
@@ -174,7 +177,7 @@ export default function SubscriptionScreen() {
     try {
       setPurchasing(true);
       const { customerInfo } = await rcPurchasePackage(selectedPkg);
-      const isPro = !!customerInfo?.entitlements?.active?.['Pro'];
+      const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
         Alert.alert('Success', 'Pro unlocked. Enjoy unlimited wardrobe items!', [
@@ -187,7 +190,8 @@ export default function SubscriptionScreen() {
         }
       }
     } catch (e: any) {
-      if (e?.userCancelled) return; // silent cancel
+      // RevenueCat sets e.userCancelled for user dismiss
+      if (e?.userCancelled) return;
       Alert.alert('Purchase Error', e?.message || 'Unable to complete purchase.');
     } finally {
       setPurchasing(false);
@@ -198,7 +202,7 @@ export default function SubscriptionScreen() {
     try {
       setRestoring(true);
       const { customerInfo } = await rcRestorePurchases();
-      const isPro = !!customerInfo?.entitlements?.active?.['Pro'];
+      const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
       setSubStatus(isPro ? 'Pro' : 'Free');
       if (isPro) {
         Alert.alert('Restored', 'Your Pro access has been restored.', [
@@ -238,6 +242,12 @@ export default function SubscriptionScreen() {
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
 
+  // Platform-specific legal line (helps Play review vs App Store review text)
+  const legalLine =
+    Platform.OS === 'ios'
+      ? 'Payment will be charged to your Apple ID account. Subscriptions auto‑renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings.'
+      : 'Payments and subscriptions are processed by Google Play. Subscriptions auto‑renew unless canceled at least 24 hours before the end of the period. You can manage or cancel in Google Play.';
+
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: theme.colors.background }}
@@ -272,6 +282,7 @@ export default function SubscriptionScreen() {
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             accessibilityRole="button"
             accessibilityLabel="Go back"
+            testID="back-button"
           >
             <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
           </TouchableOpacity>
@@ -306,6 +317,7 @@ export default function SubscriptionScreen() {
             paddingBottom: theme.spacing(3),
             rowGap: theme.spacing(2),
           }}
+          testID="paywall-scroll"
         >
           {/* Benefits Card */}
           <View
@@ -407,6 +419,7 @@ export default function SubscriptionScreen() {
             ]}
             accessibilityRole="button"
             accessibilityLabel="Continue"
+            testID="continue-button"
           >
             {purchasing ? (
               <ActivityIndicator color={theme.colors.white} />
@@ -419,7 +432,7 @@ export default function SubscriptionScreen() {
 
           {/* Restore + Legal */}
           <View style={{ alignItems: 'center', marginTop: theme.spacing(1) }}>
-            <TouchableOpacity onPress={handleRestore} accessibilityRole="button" disabled={restoring}>
+            <TouchableOpacity onPress={handleRestore} accessibilityRole="button" disabled={restoring} testID="restore-button">
               {restoring ? (
                 <ActivityIndicator />
               ) : (
@@ -450,7 +463,7 @@ export default function SubscriptionScreen() {
                 },
               ]}
             >
-              Payment will be charged to your Apple ID account. Subscriptions auto‑renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings.
+              {legalLine}
             </Text>
           </View>
 
@@ -473,6 +486,7 @@ export default function SubscriptionScreen() {
                 theme.textStyles.small,
                 { color: theme.colors.textPrimary, fontWeight: '600' },
               ]}
+              testID="status-pill"
             >
               Status: {subStatus}
             </Text>
