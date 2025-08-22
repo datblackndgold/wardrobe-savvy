@@ -40,7 +40,8 @@ export default function OutfitSuggestionsScreen() {
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  const [occasion, setOccasion] = useState<string | undefined>();
+  // Keep empty string for "Any Occasion" (Picker friendly); convert to undefined as needed
+  const [occasion, setOccasion] = useState<string>("");
   const [weather, setWeather] = useState<string | undefined>();
   const [skinTone, setSkinTone] = useState<string>("");
   const [bodyType, setBodyType] = useState<string>("");
@@ -156,7 +157,7 @@ export default function OutfitSuggestionsScreen() {
           wardrobe,
           skinTone,
           bodyType,
-          occasion,
+          occasion || undefined,
           weather,
           outfitHistory
         );
@@ -215,7 +216,7 @@ export default function OutfitSuggestionsScreen() {
       await addDoc(feedbackRef, {
         items: validItems,
         liked,
-        occasion: occasion ?? null,
+        occasion: occasion || null,
         createdAt: new Date(),
       });
       await fetchFeedbackHistory();
@@ -336,7 +337,7 @@ export default function OutfitSuggestionsScreen() {
                   })),
                   skinTone,
                   bodyType,
-                  occasion,
+                  occasion || undefined,
                   weather
                 );
                 const matchPct = averageScore(outfit);
@@ -390,12 +391,14 @@ export default function OutfitSuggestionsScreen() {
         value={city}
         onChangeText={setCity}
         placeholder="Enter city..."
+        placeholderTextColor={t.colors.textSecondary}
         style={{
           backgroundColor: t.colors.white,
           borderRadius: t.radius.sm,
           paddingHorizontal: t.spacing(3),
           paddingVertical: t.spacing(2),
           marginTop: t.spacing(2),
+          color: t.colors.textPrimary,
         }}
       />
       <PrimaryButton
@@ -411,19 +414,41 @@ export default function OutfitSuggestionsScreen() {
       )}
       {weatherError && <Text style={t.textStyles.body}>{weatherError}</Text>}
 
-      {/* Occasion Picker */}
-      <Picker
-        selectedValue={occasion}
-        onValueChange={(val) => setOccasion(val)}
-        style={{ backgroundColor: t.colors.white, borderRadius: t.radius.sm, marginVertical: t.spacing(4) }}
+      {/* Occasion Label */}
+      <Text style={[t.textStyles.small, { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary }]}>
+        Occasion
+      </Text>
+
+      {/* Occasion Picker (fixed text color) */}
+      <View
+        style={{
+          backgroundColor: t.colors.white,
+          borderRadius: t.radius.sm,
+          overflow: "hidden",
+          marginBottom: t.spacing(4),
+          borderWidth: 1,
+          borderColor: t.colors.muted,
+        }}
       >
-        <Picker.Item label="Any Occasion" value={undefined} />
-        <Picker.Item label="Casual" value="Casual" />
-        <Picker.Item label="Formal" value="Formal" />
-        <Picker.Item label="Business" value="Business" />
-        <Picker.Item label="Athletic" value="Athletic" />
-        <Picker.Item label="Party" value="Party" />
-      </Picker>
+        <Picker
+          selectedValue={occasion}
+          onValueChange={(val) => setOccasion(val)}
+          mode="dropdown"
+          dropdownIconColor={t.colors.textPrimary}
+          style={{
+            color: t.colors.textPrimary,
+            backgroundColor: t.colors.white,
+            height: 48,
+          }}
+        >
+          <Picker.Item label="Any Occasion" value="" color={t.colors.textPrimary} />
+          <Picker.Item label="Casual" value="Casual" color={t.colors.textPrimary} />
+          <Picker.Item label="Formal" value="Formal" color={t.colors.textPrimary} />
+          <Picker.Item label="Business" value="Business" color={t.colors.textPrimary} />
+          <Picker.Item label="Athletic" value="Athletic" color={t.colors.textPrimary} />
+          <Picker.Item label="Party" value="Party" color={t.colors.textPrimary} />
+        </Picker>
+      </View>
 
       <PrimaryButton
         title="🔄 Refresh Outfit Suggestions"
@@ -431,7 +456,7 @@ export default function OutfitSuggestionsScreen() {
           setLoading(true);
           setSuggestions([]);
           fetchFeedbackHistory();
-          setRefreshTick((t) => t + 1);
+          setRefreshTick((tck) => tck + 1);
         }}
         disabled={loading}
         style={{ marginBottom: t.spacing(4) }}
@@ -456,7 +481,7 @@ export default function OutfitSuggestionsScreen() {
               })),
               skinTone,
               bodyType,
-              occasion,
+              occasion || undefined,
               weather
             );
             const matchPct = averageScore(outfit);
@@ -477,7 +502,9 @@ export default function OutfitSuggestionsScreen() {
                     </Text>
                   </TouchableOpacity>
                 </View>
-                {explainOpen && <Text style={[t.textStyles.body, { marginVertical: t.spacing(2) }]}>{explanation}</Text>}
+                {explainOpen && (
+                  <Text style={[t.textStyles.body, { marginVertical: t.spacing(2) }]}>{explanation}</Text>
+                )}
                 <FlatList
                   data={outfit}
                   horizontal

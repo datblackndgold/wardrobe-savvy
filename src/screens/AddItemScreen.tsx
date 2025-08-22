@@ -17,6 +17,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
 import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
@@ -34,12 +35,20 @@ import { FREE_LIMITS } from "../utils/proLimits.ts";
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
+const CAT_PLACEHOLDER = "__select_category__"; // Android-friendly placeholder
+
+// For picker media type (works across picker versions)
+const MEDIA_IMAGES =
+  // newer API
+  (ImagePicker as any).MediaType?.Images ??
+  // older API
+  ImagePicker.MediaTypeOptions.Images;
 
 // ---------- Helpers ----------
 function fuzzyMap(val: string, map: Record<string, string>): string {
   if (!val) return "";
   const key = val.replace(/[\s\-]/g, "").toLowerCase();
-  if (map[key]) return map[key];
+  if ((map as any)[key]) return (map as any)[key];
   for (const k in map) if (key.includes(k)) return map[k];
   for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v;
   return "";
@@ -113,7 +122,7 @@ function pickBest(conf: number | null, suggestions: string[]): string {
   return ""; // leave empty to let the user choose
 }
 
-// Auto-contrast text (for color chips on light/dark backgrounds)
+// Auto-contrast text (for color chips)
 function contrastText(hex?: string) {
   const h = normalizeHex(hex || "");
   if (!h) return "#000";
@@ -122,6 +131,17 @@ function contrastText(hex?: string) {
   const b = parseInt(h.slice(5, 7), 16);
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return luminance > 160 ? "#000" : "#fff";
+}
+
+// Better visibility into Storage errors
+function logStorageError(e: any) {
+  try {
+    console.log("[Storage] code:", e?.code);
+    console.log("[Storage] message:", e?.message);
+    console.log("[Storage] name:", e?.name);
+    console.log("[Storage] serverResponse:", e?.serverResponse);
+    console.log("[Storage] customData:", e?.customData);
+  } catch {}
 }
 
 // —— Visual helpers for grid overlay
@@ -144,7 +164,7 @@ function gridDotStyle(t: ReturnType<typeof useTheme>) {
   };
 }
 
-// ---------- Header (uses TouchableOpacity) ----------
+// ---------- Header ----------
 function Header({ onBack }: { onBack: () => void }) {
   const t = useTheme();
   return (
@@ -160,7 +180,6 @@ function Header({ onBack }: { onBack: () => void }) {
         backgroundColor: t.colors.white,
       }}
     >
-      {/* Back button */}
       <TouchableOpacity
         onPress={onBack}
         activeOpacity={0.8}
@@ -226,11 +245,10 @@ export default function AddItemScreen() {
       if (!uid) {
         setWardrobeCount(0);
         setIsPro(false);
-        return; // unauthenticated; don't call Firestore or Purchases
+        return; // unauthenticated; skip Firestore/RC calls
       }
       const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       setWardrobeCount(snap.size);
-
       // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
       setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
@@ -336,7 +354,7 @@ export default function AddItemScreen() {
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: MEDIA_IMAGES,
       allowsEditing: true,
       quality: 0.85,
     });
@@ -415,10 +433,7 @@ export default function AddItemScreen() {
     // New: last-chance auto-pick based on AI if fields are still empty
     const ready = ensureSelections();
     if (!ready.ok) {
-      Alert.alert(
-        "Missing Info",
-        "Please select a category and color (we couldn’t confidently auto‑select)."
-      );
+      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto‑select).");
       return;
     }
 
@@ -435,14 +450,35 @@ export default function AddItemScreen() {
       const net = await NetInfo.fetch();
       if (!net.isConnected) throw new Error("No network connection.");
 
-      // Upload image
-      const response = await fetch(image);
-      const blob = await response.blob();
-      const refPath = ref(storage, `wardrobeItems/${uid}/${Date.now()}`);
-      await uploadBytes(refPath, blob);
+      // ---- Upload image (resize + set contentType) ----
+      // Resize to keep under 10MB Storage rule and set a stable format
+      let finalUri = image;
+      try {
+        const manip = await ImageManipulator.manipulateAsync(
+          image,
+          [{ resize: { width: 2048 } }], // cap width; preserves aspect
+          { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG }
+        );
+        finalUri = manip.uri;
+      } catch {
+        // If manipulation fails, continue with original image URI
+      }
+
+      const response = await fetch(finalUri);
+      const blob: any = await response.blob();
+
+      const storagePath = `wardrobeItems/${uid}/${Date.now()}.jpg`;
+      const refPath = ref(storage, storagePath);
+
+      const contentType =
+        blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
+
+      console.log("[Upload] path=", storagePath, " bytes=", blob?.size, " type=", contentType);
+
+      await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
-      // Create doc
+      // ---- Create Firestore doc ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
         category: ready.finalCategory,
         color: ready.finalColor,
@@ -460,7 +496,8 @@ export default function AddItemScreen() {
       setWardrobeCount((count) => count + 1);
       Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }).start();
     } catch (e: any) {
-      Alert.alert("Error", e?.message || "Failed to save item.");
+      logStorageError(e);
+      Alert.alert("Error", e?.message || "Failed to save item (see logs).");
     } finally {
       setUploading(false);
     }
@@ -701,33 +738,30 @@ export default function AddItemScreen() {
             }}
           >
             <Picker
-              selectedValue={category ?? ""}
-              onValueChange={(val) => setCategory(val)}
+              selectedValue={category ? category : CAT_PLACEHOLDER}
+              onValueChange={(val) => {
+                if (val === CAT_PLACEHOLDER) return; // ignore placeholder taps
+                setCategory(val);
+              }}
               enabled={!!image}
               mode="dropdown"
               dropdownIconColor={t.colors.textPrimary}
               style={{
-                color: t.colors.textPrimary,       // visible text
-                backgroundColor: t.colors.white,   // avoid white-on-white inheritance
+                color: t.colors.textPrimary,
+                backgroundColor: t.colors.white,
                 height: 48,
               }}
               itemStyle={{
-                color: t.colors.textPrimary,       // iOS picker rows
+                color: t.colors.textPrimary,
               }}
             >
               <Picker.Item
                 label="Select Category"
-                value=""
-                enabled={false}
+                value={CAT_PLACEHOLDER}
                 color={withAlpha(t.colors.textSecondary, 0.75)}
               />
               {categories.map((cat) => (
-                <Picker.Item
-                  key={cat}
-                  label={cat}
-                  value={cat}
-                  color={t.colors.textPrimary}
-                />
+                <Picker.Item key={cat} label={cat} value={cat} color={t.colors.textPrimary} />
               ))}
             </Picker>
           </View>
