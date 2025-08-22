@@ -1,5 +1,5 @@
 // src/screens/EditItemScreen.tsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -9,43 +9,20 @@ import {
   Image,
   ScrollView,
   TouchableOpacity,
-} from 'react-native';
-import { Picker } from '@react-native-picker/picker';
-import { useRoute, useNavigation } from '@react-navigation/native';
-import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
-import { deleteObject, ref as storageRef } from 'firebase/storage';
-import { auth, db, storage } from '../firebase.ts';
-import { Ionicons } from '@expo/vector-icons';
-
-/** Color options for the picker */
-const colors: string[] = [
-  'Beige', 'Black', 'Blue', 'Brown', 'Burgundy', 'Charcoal', 'Coral', 'Gold',
-  'Gray', 'Green', 'Ivory', 'Khaki', 'Maroon', 'Navy', 'Olive', 'Orange',
-  'Peach', 'Pink', 'Purple', 'Red', 'Silver', 'Tan', 'Teal', 'Turquoise',
-  'White', 'Yellow',
-];
-
-/** Category options for the picker */
-const categories: string[] = [
-  'ankle boots', 'apron', 'armband', 'athletic shoes', 'athletic socks', 'baby bodysuit', 'backpack', 'bag',
-  'ballet flats', 'baseball cap', 'basketball shoes', 'beanie', 'belt', 'beret', 'bikini', 'blazer', 'blouse',
-  'board shorts', 'boat shoes', 'boots', 'bow tie', 'boxers', 'bracelet', 'briefs', 'bucket hat', 'cap', 'cape',
-  'cargo shorts', 'cardigan', 'chelsea boots', 'chukka boots', 'clutch', 'cleats', 'combat boots',
-  'compression socks', 'compression tights', 'costume', 'crew socks', 'crop top', 'culottes', 'cycling shorts',
-  'dashiki', 'denim jacket', 'derby shoes', 'dress', 'dress shirt', 'dress shoe', 'duck boots', 'earmuffs',
-  'espadrilles', 'fanny pack', 'flats', 'flip flops', 'gloves', 'gown', 'handbag', 'hat', 'headband', 'heels',
-  'high heels', 'hiking boots', 'hosiery', 'hoodie', 'jacket', 'jeans', 'jersey', 'joggers', 'jumper',
-  'jumpsuit', 'kaftan', 'kimono', 'knee high socks', 'kurta', 'lab coat', 'leather jacket', 'leotard',
-  'leggings', 'loafers', 'long sleeve', 'mask', 'maxi skirt', 'mini skirt', 'mittens', 'monk strap',
-  'moccasins', 'nightgown', 'onesie', 'overcoat', 'oxfords', 'pajamas', 'pants', 'parka', 'peacoat',
-  'platforms', 'polo shirt', 'poncho', 'pullover', 'rain boots', 'raincoat', 'rash guard', 'robe', 'romper',
-  'rompers', 'running shoes', 'sandals', 'sarong', 'scarf', 'scrubs', 'shawl', 'shirt', 'shorts', 'shoes',
-  'singlet', 'skate shoes', 'skirt', 'slides', 'slacks', 'slippers', 'snow boots', 'socks', 'sports bra',
-  'stockings', 'suit', 'sun hat', 'suspenders', 'sweater', 'sweatpants', 'sweatshirt', 'swimsuit', 't-shirt',
-  'tank top', 'tennis shoes', 'thobe', 'thigh high socks', 'tie', 'tights', 'trench coat', 'trousers',
-  'tube top', 'tutu', 'umbrella', 'undershirt', 'uniform', 'vest', 'visor', 'wallet', 'watch', 'wedges',
-  'wellington boots', 'windbreaker', 'work boots', 'wristband'
-];
+  StatusBar,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Picker } from "@react-native-picker/picker";
+import { useRoute, useNavigation } from "@react-navigation/native";
+import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { deleteObject, ref as storageRef } from "firebase/storage";
+import { auth, db, storage } from "../firebase.ts";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../context/ThemeContext.tsx";
+import PrimaryButton from "../components/PrimaryButton.tsx";
+import SecondaryButton from "../components/SecondaryButton.tsx";
+import { categoryMap } from "../utils/categoryMap.ts";
+import { colors as colorList } from "../utils/colorMap.ts";
 
 type WardrobeItem = {
   id: string;
@@ -54,219 +31,344 @@ type WardrobeItem = {
   color: string;
 };
 
+// Build category options from your normalized category map
+const categories: string[] = Object.values(categoryMap);
+
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export default function EditItemScreen() {
+  const t = useTheme();
   const route = useRoute<any>();
   const navigation = useNavigation<any>();
-  const { item } = route.params as { item: WardrobeItem };
+  const { item } = (route.params || {}) as { item: WardrobeItem };
 
-  const [category, setCategory] = useState<string>(item.category);
-  const [color, setColor] = useState<string>(item.color);
-  const [imageUrl, setImageUrl] = useState<string>(item.imageUrl);
+  const [category, setCategory] = useState<string>(item?.category ?? "");
+  const [color, setColor] = useState<string>(item?.color ?? "");
+  const [imageUrl, setImageUrl] = useState<string>(item?.imageUrl ?? "");
   const [loading, setLoading] = useState<boolean>(false);
 
-  // Load the latest copy from Firestore in case it changed
+  // Load latest from Firestore
   useEffect(() => {
     const fetchItem = async () => {
       try {
         setLoading(true);
         const uid = auth.currentUser?.uid;
-        if (!uid) throw new Error('User not logged in.');
-        const ref = doc(db, 'users', uid, 'wardrobeItems', item.id);
+        if (!uid) throw new Error("User not logged in.");
+        if (!item?.id) throw new Error("Missing item id.");
+
+        const ref = doc(db, "users", uid, "wardrobeItems", item.id);
         const snap = await getDoc(ref);
         if (snap.exists()) {
-          const data = snap.data() as WardrobeItem;
-          setCategory(data.category || '');
-          setColor(data.color || '');
-          setImageUrl(data.imageUrl || '');
+          const data = snap.data() as Partial<WardrobeItem>;
+          setCategory((data.category as string) || "");
+          setColor((data.color as string) || "");
+          setImageUrl((data.imageUrl as string) || "");
         }
       } catch (e: any) {
-        Alert.alert('Error', e?.message || 'Failed to load item.');
+        Alert.alert("Error", e?.message || "Failed to load item.");
       } finally {
         setLoading(false);
       }
     };
     fetchItem();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id]);
+  }, [item?.id]);
 
-  const handleSave = async () => {
+  const canSave = useMemo(() => !!category && !!color && !loading, [category, color, loading]);
+
+  const handleSave = useCallback(async () => {
     try {
       setLoading(true);
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in.');
+      if (!uid) throw new Error("User not logged in.");
+      if (!item?.id) throw new Error("Missing item id.");
+
       if (!category || !color) {
-        Alert.alert('Missing fields', 'Please select a category and a color.');
+        Alert.alert("Missing fields", "Please select a category and a color.");
         return;
       }
+
       await setDoc(
-        doc(db, 'users', uid, 'wardrobeItems', item.id),
+        doc(db, "users", uid, "wardrobeItems", item.id),
         { category, color, imageUrl },
         { merge: true }
       );
-      Alert.alert('Saved', 'Wardrobe item updated successfully.');
+
+      Alert.alert("Saved", "Wardrobe item updated successfully.");
       navigation.goBack();
     } catch (e: any) {
-      Alert.alert('Update failed', e?.message || 'Unable to save changes.');
+      Alert.alert("Update failed", e?.message || "Unable to save changes.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [category, color, imageUrl, item?.id, navigation]);
 
-  const confirmDelete = () => {
-    Alert.alert(
-      'Delete Item',
-      'Are you sure you want to permanently delete this item?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: handleDelete },
-      ]
-    );
-  };
-
-  const handleDelete = async () => {
+  // --- Define handleDelete FIRST ---
+  const handleDelete = useCallback(async () => {
     try {
       setLoading(true);
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in.');
+      if (!uid) throw new Error("User not logged in.");
+      if (!item?.id) throw new Error("Missing item id.");
 
       // Delete Firestore doc
-      await deleteDoc(doc(db, 'users', uid, 'wardrobeItems', item.id));
+      await deleteDoc(doc(db, "users", uid, "wardrobeItems", item.id));
 
-      // Best-effort delete of image from Storage (if it's one of ours)
+      // Best-effort delete of image from Storage (if our bucket)
       if (imageUrl) {
-        // Extract the path portion after /o/ and before ? to get the encoded full path
-        const pathEncoded = imageUrl.split('/o/')[1]?.split('?')[0];
+        const pathEncoded = imageUrl.split("/o/")[1]?.split("?")[0];
         if (pathEncoded) {
           const pathDecoded = decodeURIComponent(pathEncoded);
           const imgRef = storageRef(storage, pathDecoded);
           try {
             await deleteObject(imgRef);
           } catch {
-            // Non-fatal if the image was already removed or path is external
+            // image may already be gone / external; non-fatal
           }
         }
       }
 
-      Alert.alert('Deleted', 'Item and its image have been removed.');
+      Alert.alert("Deleted", "Item and its image have been removed.");
       navigation.goBack();
     } catch (e: any) {
-      Alert.alert('Deletion failed', e?.message || 'Unable to delete this item.');
+      Alert.alert("Deletion failed", e?.message || "Unable to delete this item.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [imageUrl, item?.id, navigation]);
+  // ---------------------------------
+
+  const confirmDelete = useCallback(() => {
+    Alert.alert("Delete Item", "Are you sure you want to permanently delete this item?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: handleDelete },
+    ]);
+  }, [handleDelete]);
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      {/* Floating Back Button */}
-      <TouchableOpacity
-        style={styles.backButton}
-        onPress={() => navigation.goBack()}
-        hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-      >
-        <Ionicons name="arrow-back" size={28} color="#222" />
-      </TouchableOpacity>
-
-      <Text style={styles.header}>Edit Wardrobe Item</Text>
-
-      <Image
-        source={
-          imageUrl
-            ? { uri: imageUrl }
-            // @ts-ignore – if you don't have a placeholder image, this will be ignored
-            : require('../../assets/placeholder.png')
-        }
-        style={styles.image}
-      />
-
-      <Text style={styles.label}>Category</Text>
-      <View style={styles.pickerWrapper}>
-        <Picker selectedValue={category} onValueChange={setCategory} enabled={!loading}>
-          <Picker.Item label="Select Category" value="" />
-          {categories.map((cat) => (
-            <Picker.Item key={cat} label={cat} value={cat} />
-          ))}
-        </Picker>
-      </View>
-
-      <Text style={styles.label}>Color</Text>
-      <View style={styles.pickerWrapper}>
-        <Picker selectedValue={color} onValueChange={setColor} enabled={!loading}>
-          <Picker.Item label="Select Color" value="" />
-          {colors.map((c) => (
-            <Picker.Item key={c} label={c} value={c} />
-          ))}
-        </Picker>
-      </View>
-
-      {loading ? (
-        <ActivityIndicator size="large" color="#3887fd" style={{ marginTop: 20 }} />
-      ) : (
-        <>
-          <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
-            <Text style={styles.primaryBtnText}>Save Changes</Text>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+      <StatusBar barStyle="dark-content" />
+      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+        {/* Header */}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingHorizontal: t.spacing(2),
+            paddingTop: t.spacing(1),
+            paddingBottom: t.spacing(1.5),
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: withAlpha(t.colors.muted, 0.4),
+            backgroundColor: t.colors.white,
+          }}
+        >
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            activeOpacity={0.8}
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: withAlpha(t.colors.textSecondary, 0.08),
+            }}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityLabel="Go back"
+            accessibilityRole="button"
+          >
+            <Ionicons name="arrow-back" size={22} color={t.colors.textPrimary} />
           </TouchableOpacity>
 
-          <TouchableOpacity style={[styles.primaryBtn, styles.deleteBtn]} onPress={confirmDelete}>
-            <Text style={styles.primaryBtnText}>Delete Item</Text>
-          </TouchableOpacity>
-        </>
-      )}
-    </ScrollView>
+          <View style={{ flex: 1, marginLeft: t.spacing(1) }}>
+            <Text style={[t.textStyles.h2, { color: t.colors.textPrimary, fontWeight: "700" }]}>
+              Edit Wardrobe Item
+            </Text>
+            <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 2 }]}>
+              Update category or color, then save.
+            </Text>
+          </View>
+
+          <View style={{ width: 24 }} />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: t.spacing(2),
+            paddingTop: t.spacing(2),
+            paddingBottom: t.spacing(4),
+          }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Preview */}
+          <View
+            style={{
+              backgroundColor: t.colors.cardBackground,
+              borderRadius: t.radius.lg,
+              padding: t.spacing(2),
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.muted, 0.2),
+              marginBottom: t.spacing(2),
+            }}
+          >
+            <Image
+              source={
+                imageUrl
+                  ? { uri: imageUrl }
+                  // @ts-ignore provide a placeholder asset if you have one
+                  : require("../../assets/placeholder.png")
+              }
+              style={{
+                width: "100%",
+                height: 240,
+                borderRadius: t.radius.md,
+                backgroundColor: withAlpha("#000", 0.05),
+              }}
+            />
+          </View>
+
+          {/* Category */}
+          <Text
+            style={[
+              t.textStyles.h3,
+              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(1), marginBottom: 6 },
+            ]}
+          >
+            Category
+          </Text>
+          <View
+            style={{
+              backgroundColor: t.colors.cardBackground,
+              borderRadius: t.radius.md,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.muted, 0.25),
+              overflow: "hidden",
+              marginBottom: t.spacing(2),
+            }}
+          >
+            <Picker
+              selectedValue={category ?? ""}
+              onValueChange={(val) => setCategory(val)}
+              enabled={!loading}
+              mode="dropdown"
+              dropdownIconColor={t.colors.textPrimary}
+              style={{
+                color: t.colors.textPrimary,       // ensure visible text
+                backgroundColor: t.colors.white,   // avoid white-on-white inheritance
+                height: 48,
+              }}
+              itemStyle={{
+                color: t.colors.textPrimary,       // iOS picker rows
+              }}
+            >
+              <Picker.Item
+                label="Select Category"
+                value=""
+                enabled={false}
+                color={withAlpha(t.colors.textSecondary, 0.75)}
+              />
+              {categories.map((cat) => (
+                <Picker.Item key={cat} label={cat} value={cat} color={t.colors.textPrimary} />
+              ))}
+            </Picker>
+          </View>
+
+          {/* Color */}
+          <Text
+            style={[
+              t.textStyles.h3,
+              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(1), marginBottom: 6 },
+            ]}
+          >
+            Color
+          </Text>
+          <View
+            style={{
+              backgroundColor: t.colors.cardBackground,
+              borderRadius: t.radius.md,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.muted, 0.25),
+              overflow: "hidden",
+              marginBottom: t.spacing(2),
+            }}
+          >
+            <Picker
+              selectedValue={color ?? ""}
+              onValueChange={(val) => setColor(val)}
+              enabled={!loading}
+              mode="dropdown"
+              dropdownIconColor={t.colors.textPrimary}
+              style={{
+                color: t.colors.textPrimary,
+                backgroundColor: t.colors.white,
+                height: 48,
+              }}
+              itemStyle={{ color: t.colors.textPrimary }}
+            >
+              <Picker.Item
+                label="Select Color"
+                value=""
+                enabled={false}
+                color={withAlpha(t.colors.textSecondary, 0.75)}
+              />
+              {colorList.map((c) => (
+                <Picker.Item key={c} label={c} value={c} color={t.colors.textPrimary} />
+              ))}
+            </Picker>
+          </View>
+
+          {/* Save / Delete */}
+          {loading ? (
+            <ActivityIndicator size="large" color={t.colors.primary} style={{ marginTop: 20 }} />
+          ) : (
+            <>
+              <PrimaryButton
+                title="Save Changes"
+                onPress={handleSave}
+                disabled={!canSave}
+                style={{ marginVertical: 6 }}
+              />
+              <SecondaryButton
+                title="Delete Item"
+                onPress={confirmDelete}
+                style={{
+                  marginVertical: 6,
+                  backgroundColor: withAlpha(t.colors.danger, 0.12),
+                  borderColor: withAlpha(t.colors.danger, 0.4),
+                }}
+                textStyle={{ color: t.colors.danger, fontWeight: "700" }}
+              />
+            </>
+          )}
+        </ScrollView>
+
+        {/* Busy overlay */}
+        {loading && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              backgroundColor: withAlpha("#000", 0.08),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <ActivityIndicator size="large" color={t.colors.primary} />
+          </View>
+        )}
+      </View>
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flexGrow: 1, padding: 20, backgroundColor: '#fff' },
-  backButton: {
-    position: 'absolute',
-    top: 12,
-    left: 5,
-    zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 24,
-    padding: 4,
-    elevation: 2,
-  },
-  header: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    marginBottom: 20,
-    textAlign: 'center',
-    marginTop: 36,
-    color: '#222',
-  },
-  image: {
-    width: '100%',
-    height: 220,
-    borderRadius: 12,
-    marginBottom: 20,
-    backgroundColor: '#eee',
-  },
-  label: { fontSize: 16, marginTop: 12, marginBottom: 6, color: '#222', fontWeight: '600' },
-  pickerWrapper: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    marginBottom: 16,
-    overflow: 'hidden',
-    backgroundColor: '#f9f9f9',
-  },
-  primaryBtn: {
-    backgroundColor: '#3887fd',
-    paddingVertical: 14,
-    borderRadius: 10,
-    marginVertical: 8,
-    alignItems: 'center',
-    elevation: 2,
-  },
-  deleteBtn: {
-    backgroundColor: '#d32f2f',
-  },
-  primaryBtnText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 16,
-    letterSpacing: 0.2,
-  },
-});

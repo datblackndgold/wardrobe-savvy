@@ -113,6 +113,17 @@ function pickBest(conf: number | null, suggestions: string[]): string {
   return ""; // leave empty to let the user choose
 }
 
+// Auto-contrast text (for color chips on light/dark backgrounds)
+function contrastText(hex?: string) {
+  const h = normalizeHex(hex || "");
+  if (!h) return "#000";
+  const r = parseInt(h.slice(1, 3), 16);
+  const g = parseInt(h.slice(3, 5), 16);
+  const b = parseInt(h.slice(5, 7), 16);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance > 160 ? "#000" : "#fff";
+}
+
 // —— Visual helpers for grid overlay
 function gridLineStyle(t: ReturnType<typeof useTheme>) {
   return {
@@ -212,12 +223,17 @@ export default function AddItemScreen() {
   const fetchWardrobeCountAndPro = useCallback(async () => {
     try {
       const uid = auth.currentUser?.uid;
-      if (!uid) return;
+      if (!uid) {
+        setWardrobeCount(0);
+        setIsPro(false);
+        return; // unauthenticated; don't call Firestore or Purchases
+      }
       const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       setWardrobeCount(snap.size);
+
       // @ts-ignore
-      const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo.entitlements.active["Pro"]);
+      const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
+      setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
     } catch {
       setIsPro(false);
     }
@@ -387,7 +403,8 @@ export default function AddItemScreen() {
         [
           {
             text: "Go Pro",
-            onPress: () => navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro }),
+            onPress: () =>
+              navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro }),
           },
           { text: "Cancel", style: "cancel" },
         ]
@@ -398,7 +415,10 @@ export default function AddItemScreen() {
     // New: last-chance auto-pick based on AI if fields are still empty
     const ready = ensureSelections();
     if (!ready.ok) {
-      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto‑select).");
+      Alert.alert(
+        "Missing Info",
+        "Please select a category and color (we couldn’t confidently auto‑select)."
+      );
       return;
     }
 
@@ -499,7 +519,9 @@ export default function AddItemScreen() {
               </Text>
               <PrimaryButton
                 title="Go Pro"
-                onPress={() => navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro })}
+                onPress={() =>
+                  navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro })
+                }
                 style={{ height: 40, paddingHorizontal: t.spacing(2), borderRadius: t.radius.md }}
               />
             </View>
@@ -608,7 +630,9 @@ export default function AddItemScreen() {
                     title={p.name ? `${p.name}` : p.hex}
                     onPress={() => {
                       const knownName =
-                        Object.keys(colorSwatchHex).find((k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()) || "";
+                        Object.keys(colorSwatchHex).find(
+                          (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
+                        ) || "";
                       if (knownName) {
                         setColor(knownName);
                         setHexInput(colorSwatchHex[knownName]);
@@ -623,7 +647,7 @@ export default function AddItemScreen() {
                       marginBottom: t.spacing(1),
                       borderColor: "transparent",
                     }}
-                    textStyle={{ color: "#fff", fontWeight: "700" }}
+                    textStyle={{ color: contrastText(p.hex), fontWeight: "700" }}
                   />
                 ))}
               </View>
@@ -651,7 +675,7 @@ export default function AddItemScreen() {
                       marginBottom: t.spacing(1),
                       borderColor: "transparent",
                     }}
-                    textStyle={{ color: "#fff", fontWeight: "700" }}
+                    textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
                   />
                 ))}
               </View>
@@ -659,7 +683,12 @@ export default function AddItemScreen() {
           )}
 
           {/* Category Picker */}
-          <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+          <Text
+            style={[
+              t.textStyles.h3,
+              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+            ]}
+          >
             Category
           </Text>
           <View
@@ -671,36 +700,66 @@ export default function AddItemScreen() {
               overflow: "hidden",
             }}
           >
-            <Picker selectedValue={category} onValueChange={setCategory} enabled={!!image}>
-              <Picker.Item label="Select Category" value="" />
+            <Picker
+              selectedValue={category ?? ""}
+              onValueChange={(val) => setCategory(val)}
+              enabled={!!image}
+              mode="dropdown"
+              dropdownIconColor={t.colors.textPrimary}
+              style={{
+                color: t.colors.textPrimary,       // visible text
+                backgroundColor: t.colors.white,   // avoid white-on-white inheritance
+                height: 48,
+              }}
+              itemStyle={{
+                color: t.colors.textPrimary,       // iOS picker rows
+              }}
+            >
+              <Picker.Item
+                label="Select Category"
+                value=""
+                enabled={false}
+                color={withAlpha(t.colors.textSecondary, 0.75)}
+              />
               {categories.map((cat) => (
-                <Picker.Item key={cat} label={cat} value={cat} />
+                <Picker.Item
+                  key={cat}
+                  label={cat}
+                  value={cat}
+                  color={t.colors.textPrimary}
+                />
               ))}
             </Picker>
           </View>
 
           {/* Color Swatches */}
-          <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+          <Text
+            style={[
+              t.textStyles.h3,
+              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+            ]}
+          >
             Color
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
             {colorList.map((col) => {
               const selected = color === col;
+              const bg = colorSwatchHex[col];
               return (
                 <SecondaryButton
                   key={col}
                   title={selected ? `✓ ${col}` : col}
                   onPress={() => {
                     setColor(col);
-                    setHexInput((colorSwatchHex[col] || "").toUpperCase());
+                    setHexInput((bg || "").toUpperCase());
                   }}
                   style={{
-                    backgroundColor: colorSwatchHex[col],
+                    backgroundColor: bg,
                     borderColor: selected ? t.colors.accent : "transparent",
                     marginRight: t.spacing(1),
                     marginBottom: t.spacing(1),
                   }}
-                  textStyle={{ color: "#fff", fontWeight: "700" }}
+                  textStyle={{ color: contrastText(bg), fontWeight: "700" }}
                 />
               );
             })}

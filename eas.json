@@ -26,7 +26,7 @@
     },
     "internal": {
       "distribution": "internal",
-      "android": { "buildType": "apk" },
+      "android": { "buildType": "app-bundle" },
       "ios": { "simulator": false },
       "env": {
         "EXPO_PUBLIC_ENV": "production",
