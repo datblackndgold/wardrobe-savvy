@@ -14,8 +14,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { auth } from "../firebase.ts";
 import { signOut } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
-import { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { RootStackParamList } from "../navigation/types.ts";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import type { RootStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
@@ -51,45 +51,46 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }}>
       <StatusBar style="dark" />
-     <ScrollView
-  keyboardShouldPersistTaps="handled"
-  contentContainerStyle={{
-    flexGrow: 1,
-    alignItems: "center",
-    padding: t.spacing(6),
-    paddingBottom: t.spacing(10),
-  }}
->
-        {/* Banner */}
-        <Image
-          source={images.splashArt}
-          style={{
-            width: "100%",
-            height: 180,
-            resizeMode: "cover",
-            borderRadius: t.radius.lg,
-            marginBottom: t.spacing(6),
-          }}
-        />
-
-        {/* Title + Tagline */}
-        <Text style={[t.textStyles.h1, { textAlign: "center" }]}>
-          Wardrobe Savvy
-        </Text>
-        <Text
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          flexGrow: 1,
+          alignItems: "center",
+          padding: t.spacing(6),
+          paddingBottom: t.spacing(10),
+        }}
+      >
+        {/* ===== Header Card (icon + title + tagline) ===== */}
+        <View
+          accessibilityRole="header"
           style={[
-            t.textStyles.muted,
-            { textAlign: "center", marginTop: t.spacing(2), marginBottom: t.spacing(6) },
+            styles.headerCard,
+            {
+              backgroundColor: t.colors.white,
+              borderRadius: t.radius.lg,
+              shadowColor: t.colors.black,
+            },
           ]}
         >
-          What would AI wear? ✨
-        </Text>
+          <Image
+            source={images.headerIcon} // <-- This is your PNG header (hanger + sparkle)
+            accessibilityLabel="Wardrobe Savvy hanger icon"
+            style={styles.headerIcon}
+            resizeMode="contain"
+          />
+          <Text style={[t.textStyles.h1, styles.headerTitle]}>
+            Wardrobe Savvy
+          </Text>
+          <Text style={[t.textStyles.muted, styles.headerTagline]}>
+            What would AI wear? ✨
+          </Text>
+        </View>
 
-        {/* Main Actions */}
+        {/* ===== Main Actions (Primary) ===== */}
         <PrimaryButton
           title="👕 Add New Item"
           onPress={() => navigation.navigate("AddItem")}
-          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+          style={{ marginTop: t.spacing(6), marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
 
         <PrimaryButton
@@ -98,6 +99,7 @@ export default function HomeScreen() {
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
 
+        {/* ===== Secondary Actions ===== */}
         <SecondaryButton
           title="👚 View Wardrobe"
           onPress={() => navigation.navigate("Wardrobe")}
@@ -122,14 +124,14 @@ export default function HomeScreen() {
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
 
-        {/* Subscribe CTA */}
+        {/* ===== Subscribe CTA ===== */}
         <PrimaryButton
           title="✨ Go Pro (Subscribe)"
           onPress={() => navigation.navigate("Subscription")}
           style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
 
-        {/* Logout */}
+        {/* ===== Logout ===== */}
         <PrimaryButton
           title={loading ? "Logging Out..." : "🚪 Logout"}
           onPress={handleLogout}
@@ -140,10 +142,10 @@ export default function HomeScreen() {
           }}
         />
 
-        {/* Footer Links */}
+        {/* ===== Footer Links ===== */}
         <View style={{ marginTop: t.spacing(8), alignItems: "center" }}>
           <Text
-            style={[t.textStyles.muted, { textDecorationLine: "underline" }]}
+            style={[t.textStyles.muted, styles.link]}
             onPress={() =>
               Linking.openURL(
                 "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
@@ -153,10 +155,7 @@ export default function HomeScreen() {
             Terms of Use
           </Text>
           <Text
-            style={[
-              t.textStyles.muted,
-              { textDecorationLine: "underline", marginTop: t.spacing(2) },
-            ]}
+            style={[t.textStyles.muted, styles.link, { marginTop: t.spacing(2) }]}
             onPress={() =>
               Linking.openURL(
                 "https://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd"
@@ -170,3 +169,32 @@ export default function HomeScreen() {
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  headerCard: {
+    width: "100%",
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    // soft shadow
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  headerIcon: {
+    width: 96,
+    height: 96,
+    marginBottom: 8,
+  },
+  headerTitle: {
+    textAlign: "center",
+  },
+  headerTagline: {
+    textAlign: "center",
+    marginTop: 6,
+  },
+  link: {
+    textDecorationLine: "underline",
+  },
+});
