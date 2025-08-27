@@ -3,11 +3,11 @@ import React, { useState } from "react";
 import {
   View,
   Text,
-  Image,
   ScrollView,
   Alert,
   Linking,
   StyleSheet,
+  Image,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -16,7 +16,7 @@ import { signOut } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types.ts";
-import { images } from "../../assets/images.ts";
+import { images } from "../../assets/images.ts"; // <- headerIcon only
 import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
@@ -57,23 +57,13 @@ export default function HomeScreen() {
           flexGrow: 1,
           alignItems: "center",
           padding: t.spacing(6),
-          paddingBottom: t.spacing(10),
+          paddingBottom: t.spacing(14),
         }}
       >
-        {/* ===== Header Card (icon + title + tagline) ===== */}
-        <View
-          accessibilityRole="header"
-          style={[
-            styles.headerCard,
-            {
-              backgroundColor: t.colors.white,
-              borderRadius: t.radius.lg,
-              shadowColor: t.colors.black,
-            },
-          ]}
-        >
+        {/* ===== Header (icon + title + tagline) ===== */}
+        <View style={styles.headerFlat}>
           <Image
-            source={images.headerIcon} // <-- This is your PNG header (hanger + sparkle)
+            source={images.headerIcon} // ✅ ws-header-icon.png
             accessibilityLabel="Wardrobe Savvy hanger icon"
             style={styles.headerIcon}
             resizeMode="contain"
@@ -86,13 +76,12 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {/* ===== Main Actions (Primary) ===== */}
+        {/* ===== Main Actions ===== */}
         <PrimaryButton
           title="👕 Add New Item"
           onPress={() => navigation.navigate("AddItem")}
-          style={{ marginTop: t.spacing(6), marginBottom: t.spacing(4), alignSelf: "stretch" }}
+          style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-
         <PrimaryButton
           title="🤖 Suggested Outfits"
           onPress={() => navigation.navigate("OutfitSuggestions")}
@@ -105,41 +94,33 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("Wardrobe")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-
         <SecondaryButton
           title="🗓️ Outfit Calendar"
           onPress={() => navigation.navigate("CalendarPlanner")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-
         <SecondaryButton
           title="❤️ Favorites"
           onPress={() => navigation.navigate("Favorites")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-
         <SecondaryButton
           title="👤 Profile Setup"
           onPress={() => navigation.navigate("ProfileSetup")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
 
-        {/* ===== Subscribe CTA ===== */}
+        {/* ===== Subscribe / Logout ===== */}
         <PrimaryButton
           title="✨ Go Pro (Subscribe)"
           onPress={() => navigation.navigate("Subscription")}
           style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-
-        {/* ===== Logout ===== */}
         <PrimaryButton
           title={loading ? "Logging Out..." : "🚪 Logout"}
           onPress={handleLogout}
           disabled={loading}
-          style={{
-            backgroundColor: t.colors.muted,
-            alignSelf: "stretch",
-          }}
+          style={{ backgroundColor: t.colors.muted, alignSelf: "stretch" }}
         />
 
         {/* ===== Footer Links ===== */}
@@ -147,9 +128,7 @@ export default function HomeScreen() {
           <Text
             style={[t.textStyles.muted, styles.link]}
             onPress={() =>
-              Linking.openURL(
-                "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
-              )
+              Linking.openURL("https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
             }
           >
             Terms of Use
@@ -171,16 +150,10 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  headerCard: {
+  headerFlat: {
     width: "100%",
-    paddingVertical: 20,
-    paddingHorizontal: 16,
     alignItems: "center",
-    // soft shadow
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    marginBottom: 16,
   },
   headerIcon: {
     width: 96,

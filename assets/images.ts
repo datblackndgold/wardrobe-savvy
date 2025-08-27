@@ -1,12 +1,9 @@
 // assets/images.ts
-type Img = any; // keep it simple for RN requires
+export const images = {
+  // hanger + sparkle (transparent)
+  headerIcon: require("./images/ws-header-icon-v2.png"),
 
-export const images: {
-  logo: Img;
-  splashArt: Img;
-  headerIcon: Img;   // <-- add this
-} = {
-  logo: require("./images/logo.png"),            // keep your existing file
-  splashArt: require("./images/splash-art.png"), // keep your existing file
-  headerIcon: require("./images/ws-header-icon.png"), // <-- new export
+  // alias so older screens using `images.logo` still work
+  logo: require("./images/ws-header-icon-v2.png"),
+  // If you later add a real wordmark, just change this path.
 };
