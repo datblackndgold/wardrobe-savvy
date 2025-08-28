@@ -18,9 +18,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import * as FileSystem from "expo-file-system"; // NEW: to compute MD5 of local image
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
-import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
+import {
+  collection,
+  addDoc,
+  setDoc,
+  getDocs,
+} from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
 import { categoryMap } from "../utils/categoryMap.ts";
@@ -133,6 +139,11 @@ function contrastText(hex?: string) {
   return luminance > 160 ? "#000" : "#fff";
 }
 
+// Nice equals for text
+function eq(a?: string, b?: string) {
+  return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
+}
+
 // Better visibility into Storage errors
 function logStorageError(e: any) {
   try {
@@ -212,6 +223,14 @@ function Header({ onBack }: { onBack: () => void }) {
   );
 }
 
+type ExistingItem = {
+  id: string;
+  category?: string;
+  color?: string;
+  imageUrl?: string;
+  imageHash?: string; // NEW
+};
+
 export default function AddItemScreen() {
   const t = useTheme();
   const navigation = useNavigation<any>();
@@ -232,6 +251,9 @@ export default function AddItemScreen() {
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [hexInput, setHexInput] = useState<string>("");
 
+  // NEW: local cache of existing items for duplicate checks
+  const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
+
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const atCap = useMemo(
@@ -244,11 +266,27 @@ export default function AddItemScreen() {
       const uid = auth.currentUser?.uid;
       if (!uid) {
         setWardrobeCount(0);
+        setExistingItems([]);
         setIsPro(false);
-        return; // unauthenticated; skip Firestore/RC calls
+        return;
       }
       const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       setWardrobeCount(snap.size);
+      // Light cache of existing items (id, category, color, hash if present)
+      const items: ExistingItem[] = [];
+      snap.forEach((doc) => {
+        const d = doc.data() as any;
+        items.push({
+          id: doc.id,
+          category: d?.category || "",
+          color: d?.color || "",
+          imageUrl: d?.imageUrl || "",
+          imageHash: d?.imageHash || "", // may not exist yet on older docs
+        });
+      });
+      setExistingItems(items);
+
+      // RevenueCat
       // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
       setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
@@ -314,7 +352,7 @@ export default function AddItemScreen() {
           if (best) mappedColor = best;
         }
 
-        // 3) set UI states so fields are actually selected
+        // 3) set UI states
         if (mappedCategory) setCategory(mappedCategory);
         if (mappedColor) {
           setColor(mappedColor);
@@ -323,7 +361,7 @@ export default function AddItemScreen() {
           }
         }
 
-        // 4) Palette support (preferred) with graceful fallback
+        // 4) Palette
         if (Array.isArray(ai.palette)) {
           const cleaned = ai.palette
             .filter((p: any) => p && typeof p.hex === "string")
@@ -404,13 +442,60 @@ export default function AddItemScreen() {
     if (!finalCategory || !finalColor) {
       return { ok: false, finalCategory, finalColor };
     }
-    // push the auto-picked values into state so the UI reflects them
+    // push to state so UI reflects auto-picked values
     if (finalCategory !== category) setCategory(finalCategory);
     if (finalColor !== color) {
       setColor(finalColor);
       if (colorSwatchHex[finalColor]) setHexInput(colorSwatchHex[finalColor].toUpperCase());
     }
     return { ok: true, finalCategory, finalColor };
+  }
+
+  // ---------- Duplicate detection helpers (NEW) ----------
+  function findDuplicates(
+    finalCategory: string,
+    finalColor: string,
+    imageHash?: string | null
+  ) {
+    const byHash = imageHash
+      ? existingItems.find((it) => it.imageHash && it.imageHash === imageHash)
+      : undefined;
+
+    const byMeta = existingItems.find(
+      (it) => eq(it.category, finalCategory) && eq(it.color, finalColor)
+    );
+
+    return { byHash, byMeta };
+  }
+
+  async function confirmIfDuplicate(
+    finalCategory: string,
+    finalColor: string,
+    imageHash?: string | null
+  ): Promise<boolean> {
+    const { byHash, byMeta } = findDuplicates(finalCategory, finalColor, imageHash);
+
+    if (!byHash && !byMeta) return true; // no duplicates → proceed
+
+    const lines: string[] = [];
+    if (byHash) lines.push("• This photo matches an item you already saved.");
+    if (byMeta) lines.push(`• You already have a ${finalColor} ${finalCategory}.`);
+
+    const message =
+      (lines.join("\n") || "This looks similar to an existing item.") +
+      "\n\nAdd it anyway?";
+
+    return await new Promise<boolean>((resolve) => {
+      Alert.alert(
+        "Possible duplicate",
+        message,
+        [
+          { text: "Add anyway", onPress: () => resolve(true) },
+          { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        ],
+        { cancelable: true }
+      );
+    });
   }
 
   const handleSave = async () => {
@@ -430,10 +515,10 @@ export default function AddItemScreen() {
       return;
     }
 
-    // New: last-chance auto-pick based on AI if fields are still empty
+    // Auto-pick if needed
     const ready = ensureSelections();
     if (!ready.ok) {
-      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto‑select).");
+      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto-select).");
       return;
     }
 
@@ -450,8 +535,7 @@ export default function AddItemScreen() {
       const net = await NetInfo.fetch();
       if (!net.isConnected) throw new Error("No network connection.");
 
-      // ---- Upload image (resize + set contentType) ----
-      // Resize to keep under 10MB Storage rule and set a stable format
+      // ---- Resize before hashing/upload so hash reflects the actual uploaded content
       let finalUri = image;
       try {
         const manip = await ImageManipulator.manipulateAsync(
@@ -461,9 +545,26 @@ export default function AddItemScreen() {
         );
         finalUri = manip.uri;
       } catch {
-        // If manipulation fails, continue with original image URI
+        // continue with original URI if manipulation fails
       }
 
+      // ---- Compute MD5 hash of the local file for duplicate detection (NEW)
+      let imageHash: string | null = null;
+      try {
+        const info = await FileSystem.getInfoAsync(finalUri, { md5: true });
+        imageHash = (info as any)?.md5 || null;
+      } catch {
+        imageHash = null;
+      }
+
+      // ---- Ask user if they want to proceed when duplicates are detected (NEW)
+      const proceed = await confirmIfDuplicate(ready.finalCategory, ready.finalColor, imageHash);
+      if (!proceed) {
+        setUploading(false);
+        return;
+      }
+
+      // ---- Upload to Storage ----
       const response = await fetch(finalUri);
       const blob: any = await response.blob();
 
@@ -478,11 +579,12 @@ export default function AddItemScreen() {
       await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
-      // ---- Create Firestore doc ----
+      // ---- Create Firestore doc (now includes imageHash) ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
         category: ready.finalCategory,
         color: ready.finalColor,
         imageUrl,
+        imageHash: imageHash || "", // NEW: store hash for future quick checks
         confidence,
         aiRawColor,
         aiRawCategory,
@@ -494,6 +596,17 @@ export default function AddItemScreen() {
 
       setAddSuccess(true);
       setWardrobeCount((count) => count + 1);
+      // Keep our in-memory cache fresh for the *next* add
+      setExistingItems((prev) => [
+        ...prev,
+        {
+          id: docRef.id,
+          category: ready.finalCategory,
+          color: ready.finalColor,
+          imageUrl,
+          imageHash: imageHash || "",
+        },
+      ]);
       Animated.timing(fadeAnim, { toValue: 1, duration: 700, useNativeDriver: true }).start();
     } catch (e: any) {
       logStorageError(e);
