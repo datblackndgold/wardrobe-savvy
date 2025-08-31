@@ -1,3 +1,6 @@
+// src/navigation/types.ts
+
+// Navigation routes for your stack
 export type RootStackParamList = {
   Auth: undefined;
   Home: undefined;
@@ -6,12 +9,15 @@ export type RootStackParamList = {
   ProfileSetup: undefined;
   OutfitSuggestions: undefined;
   Favorites: undefined;
-  EditItem: { item: any }; // or more precise type if available
+  EditItem: { item: WardrobeItem }; // strongly typed
   WardrobeInsights: undefined;
-SavedOutfits: undefined; // 
+  SavedOutfits: undefined;
+  CalendarPlanner: undefined; // ← add if using CalendarOutfitPlannerScreen
+  Subscription: { onProUpgrade?: () => void } | undefined;
+  ForgotPassword: undefined;
 };
 
-
+// Core wardrobe item type
 export type WardrobeItem = {
   id: string;
   imageUrl: string;

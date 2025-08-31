@@ -16,7 +16,7 @@ import { signOut } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types.ts";
-import { images } from "../../assets/images.ts"; // <- headerIcon only
+import { images } from "../../assets/images.ts"; // headerIcon only
 import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
@@ -49,7 +49,10 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      edges={["top", "left", "right"]}
+    >
       <StatusBar style="dark" />
       <ScrollView
         keyboardShouldPersistTaps="handled"
@@ -60,18 +63,26 @@ export default function HomeScreen() {
           paddingBottom: t.spacing(14),
         }}
       >
-        {/* ===== Header (icon + title + tagline) ===== */}
+        {/* ===== Header ===== */}
         <View style={styles.headerFlat}>
           <Image
-            source={images.headerIcon} // ✅ ws-header-icon.png
+            source={images.headerIcon}
             accessibilityLabel="Wardrobe Savvy hanger icon"
             style={styles.headerIcon}
             resizeMode="contain"
           />
-          <Text style={[t.textStyles.h1, styles.headerTitle]}>
+          <Text
+            style={[t.textStyles.h1, styles.headerTitle, { color: t.colors.textPrimary }]}
+          >
             Wardrobe Savvy
           </Text>
-          <Text style={[t.textStyles.muted, styles.headerTagline]}>
+          <Text
+            style={[
+              t.textStyles.small,
+              styles.headerTagline,
+              { color: t.colors.textSecondary },
+            ]}
+          >
             What would AI wear? ✨
           </Text>
         </View>
@@ -80,7 +91,11 @@ export default function HomeScreen() {
         <PrimaryButton
           title="👕 Add New Item"
           onPress={() => navigation.navigate("AddItem")}
-          style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
+          style={{
+            marginTop: t.spacing(2),
+            marginBottom: t.spacing(4),
+            alignSelf: "stretch",
+          }}
         />
         <PrimaryButton
           title="🤖 Suggested Outfits"
@@ -100,6 +115,11 @@ export default function HomeScreen() {
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
         <SecondaryButton
+          title="📊 Wardrobe Insights"
+          onPress={() => navigation.navigate("WardrobeInsights")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
+        <SecondaryButton
           title="❤️ Favorites"
           onPress={() => navigation.navigate("Favorites")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
@@ -114,27 +134,40 @@ export default function HomeScreen() {
         <PrimaryButton
           title="✨ Go Pro (Subscribe)"
           onPress={() => navigation.navigate("Subscription")}
-          style={{ marginTop: t.spacing(2), marginBottom: t.spacing(4), alignSelf: "stretch" }}
+          style={{
+            marginTop: t.spacing(2),
+            marginBottom: t.spacing(4),
+            alignSelf: "stretch",
+          }}
         />
         <PrimaryButton
           title={loading ? "Logging Out..." : "🚪 Logout"}
           onPress={handleLogout}
           disabled={loading}
-          style={{ backgroundColor: t.colors.muted, alignSelf: "stretch" }}
+          style={{
+            backgroundColor: t.colors.muted,
+            alignSelf: "stretch",
+          }}
         />
 
         {/* ===== Footer Links ===== */}
         <View style={{ marginTop: t.spacing(8), alignItems: "center" }}>
           <Text
-            style={[t.textStyles.muted, styles.link]}
+            style={[t.textStyles.small, styles.link, { color: t.colors.textSecondary }]}
             onPress={() =>
-              Linking.openURL("https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
+              Linking.openURL(
+                "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
+              )
             }
           >
             Terms of Use
           </Text>
           <Text
-            style={[t.textStyles.muted, styles.link, { marginTop: t.spacing(2) }]}
+            style={[
+              t.textStyles.small,
+              styles.link,
+              { marginTop: t.spacing(2), color: t.colors.textSecondary },
+            ]}
             onPress={() =>
               Linking.openURL(
                 "https://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd"

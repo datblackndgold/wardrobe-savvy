@@ -1,5 +1,5 @@
 // src/screens/WardrobeInsightsScreen.tsx
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -10,15 +10,15 @@ import {
   Dimensions,
   StyleSheet,
   Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { db, auth } from '../firebase.ts';
-import { collection, getDocs } from 'firebase/firestore';
-import Purchases from 'react-native-purchases';
-import { Ionicons } from '@expo/vector-icons';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import { useTheme } from '../context/ThemeContext.tsx';
-import { FREE_LIMITS } from '../utils/proLimits.ts';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { db, auth } from "../firebase.ts";
+import { collection, getDocs } from "firebase/firestore";
+import Purchases from "react-native-purchases";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { useTheme } from "../context/ThemeContext.tsx";
+import { FREE_LIMITS } from "../utils/proLimits.ts";
 
 type UsageLog = {
   uid: string;
@@ -33,13 +33,12 @@ type WardrobeItem = {
   color: string;
 };
 
-const screenWidth = Dimensions.get('window').width;
+const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 
-const CELL_BASE = 16;          // base size for day cell
-const CELL_GAP = 2;            // gap between cells
+const CELL_BASE = 16; // base size for day cell
+const CELL_GAP = 2; // gap between cells
 
-// Add alpha to hex (#RRGGBB)
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -49,17 +48,16 @@ function withAlpha(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// Start-of-day helper
 function startOfDay(d: Date) {
   const x = new Date(d);
   x.setHours(0, 0, 0, 0);
   return x;
 }
 
-// Align a date to the **previous Sunday** (GitHub-style heatmap)
+// Align a date to the previous Sunday (GitHub-style)
 function alignToPreviousSunday(d: Date) {
   const x = startOfDay(d);
-  const day = x.getDay(); // 0=Sun
+  const day = x.getDay(); // 0 = Sun
   x.setDate(x.getDate() - day);
   return x;
 }
@@ -71,8 +69,8 @@ function Header({ onBack }: { onBack: () => void }) {
   return (
     <View
       style={{
-        flexDirection: 'row',
-        alignItems: 'center',
+        flexDirection: "row",
+        alignItems: "center",
         paddingHorizontal: H_PAD,
         paddingTop: theme.spacing(1),
         paddingBottom: theme.spacing(1.5),
@@ -87,8 +85,8 @@ function Header({ onBack }: { onBack: () => void }) {
           width: 44,
           height: 44,
           borderRadius: 22,
-          alignItems: 'center',
-          justifyContent: 'center',
+          alignItems: "center",
+          justifyContent: "center",
           marginRight: theme.spacing(1),
           backgroundColor: withAlpha(theme.colors.textSecondary, 0.08),
         }}
@@ -100,11 +98,11 @@ function Header({ onBack }: { onBack: () => void }) {
       </TouchableOpacity>
 
       <View style={{ flex: 1 }}>
-        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: "700" }]}>
           Wardrobe Insights
         </Text>
         <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
-          Usage trends & under‑used items
+          Usage trends & under-used items
         </Text>
       </View>
 
@@ -125,14 +123,14 @@ export default function WardrobeInsightsScreen() {
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
   const CELL = isTablet ? CELL_BASE + 2 : CELL_BASE; // slightly bigger on tablet
-  const COLUMN_WIDTH = CELL + CELL_GAP; // used for month label spacing
+  const COLUMN_WIDTH = CELL + CELL_GAP;
 
   // Pro status
   const fetchProStatus = useCallback(async () => {
     try {
-      // @ts-ignore
+      // @ts-ignore RevenueCat typings vary
       const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo.entitlements.active['Pro']);
+      setIsPro(!!customerInfo.entitlements.active["Pro"]);
     } catch {
       setIsPro(false);
     }
@@ -140,7 +138,7 @@ export default function WardrobeInsightsScreen() {
 
   // Listen for callback from SubscriptionScreen (Pro upgrade)
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === 'function') {
+    if (route.params && typeof route.params.onProUpgrade === "function") {
       fetchProStatus();
       navigation.setParams({ onProUpgrade: undefined });
     }
@@ -151,7 +149,7 @@ export default function WardrobeInsightsScreen() {
     fetchProStatus();
   }, [fetchProStatus]);
 
-  // Fetch wardrobe + logs
+  // Fetch wardrobe + logs (1y window; server could filter in the future)
   useEffect(() => {
     async function fetchData() {
       const uid = auth.currentUser?.uid;
@@ -162,7 +160,8 @@ export default function WardrobeInsightsScreen() {
       setLoading(true);
 
       try {
-        const clothesSnap = await getDocs(collection(db, 'clothes'));
+        // Wardrobe (from your current schema)
+        const clothesSnap = await getDocs(collection(db, "clothes"));
         const clothes: WardrobeItem[] = [];
         clothesSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
@@ -176,7 +175,8 @@ export default function WardrobeInsightsScreen() {
           }
         });
 
-        const logsSnap = await getDocs(collection(db, 'usageLogs'));
+        // Usage logs (when items were worn/used)
+        const logsSnap = await getDocs(collection(db, "usageLogs"));
         const usage: UsageLog[] = [];
         logsSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
@@ -192,7 +192,7 @@ export default function WardrobeInsightsScreen() {
         setWardrobe(clothes);
         setLogs(usage);
       } catch (e: any) {
-        Alert.alert('Error', e?.message || 'Failed to load insights.');
+        Alert.alert("Error", e?.message || "Failed to load insights.");
       } finally {
         setLoading(false);
       }
@@ -204,8 +204,13 @@ export default function WardrobeInsightsScreen() {
   if (loading) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}
-        edges={['top', 'left', 'right']}
+        style={{
+          flex: 1,
+          backgroundColor: theme.colors.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        edges={["top", "left", "right"]}
       >
         <StatusBar barStyle="dark-content" />
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -214,20 +219,14 @@ export default function WardrobeInsightsScreen() {
   }
 
   // --------- Build heatmap data (aligned to previous Sunday) ----------
-  const {
-    weeks,               // DayHeat[week][day] (7 per column)
-    monthLabels,         // array of { label, columnIndex }
-    underUsed,
-    visibleUnderused,
-    atFreeLimit,
-  } = useMemo(() => {
+  const { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit } = useMemo(() => {
     // Aggregate counts per day & last used per item
     const counts: Record<string, number> = {};
     const lastUsed: Record<string, Date> = {};
 
     logs.forEach((log) => {
       const dt =
-        typeof log.timestamp === 'object' && 'toDate' in log.timestamp
+        typeof log.timestamp === "object" && "toDate" in log.timestamp
           ? log.timestamp.toDate()
           : new Date(log.timestamp as Date);
 
@@ -246,7 +245,7 @@ export default function WardrobeInsightsScreen() {
     // Align the start to the previous Sunday
     const alignedStart = alignToPreviousSunday(oneYearAgo);
 
-    // Build the full range day-by-day up to *today*, then pad to complete the last week
+    // Build full range day-by-day to today; then pad to complete the last week
     const days: Date[] = [];
     let cursor = new Date(alignedStart);
     while (cursor <= today) {
@@ -285,7 +284,7 @@ export default function WardrobeInsightsScreen() {
       const m = firstDay.getMonth();
       if (m !== prevMonth) {
         monthLabels.push({
-          label: firstDay.toLocaleString(undefined, { month: 'short' }),
+          label: firstDay.toLocaleString(undefined, { month: "short" }),
           columnIndex: idx,
         });
         prevMonth = m;
@@ -313,11 +312,11 @@ export default function WardrobeInsightsScreen() {
     withAlpha(theme.colors.info, 0.25),
     withAlpha(theme.colors.info, 0.45),
     withAlpha(theme.colors.info, 0.65),
-    withAlpha(theme.colors.info, 0.9),  // 4+
+    withAlpha(theme.colors.info, 0.9), // 4+
   ];
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Header onBack={() => navigation.goBack()} />
@@ -335,36 +334,22 @@ export default function WardrobeInsightsScreen() {
             <Text
               style={[
                 theme.textStyles.h3,
-                { color: theme.colors.textPrimary, fontWeight: '700', marginBottom: theme.spacing(1) },
+                { color: theme.colors.textPrimary, fontWeight: "700", marginBottom: theme.spacing(1) },
               ]}
             >
               🗓️ Usage Heatmap (Last 12 Months)
             </Text>
 
-            {/* Month labels row */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View>
-                <View style={{ flexDirection: 'row', marginLeft: CELL_GAP / 2, marginBottom: 4 }}>
-                  {monthLabels.map(({ label, columnIndex }) => (
-                    <View
-                      key={`${label}-${columnIndex}`}
-                      style={{ width: COLUMN_WIDTH * Math.max(columnIndex - (monthLabels.findIndex(m => m.columnIndex === columnIndex) > 0 ? monthLabels[monthLabels.findIndex(m => m.columnIndex === columnIndex) - 1].columnIndex : columnIndex), 1), }}
-                    />
-                  ))}
-                </View>
-              </View>
-            </ScrollView>
-
-            {/* Labels + Heatmap (labels rendered separately for predictable spacing) */}
+            {/* Month labels + Heatmap */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View>
                 {/* Month labels spaced to columns */}
-                <View style={{ flexDirection: 'row', marginLeft: CELL_GAP / 2, marginBottom: 4 }}>
+                <View style={{ flexDirection: "row", marginLeft: CELL_GAP / 2, marginBottom: 4 }}>
                   {(() => {
                     const nodes: React.ReactNode[] = [];
-                    let lastIdx = 0;
+                    let lastCol = 0;
                     monthLabels.forEach(({ label, columnIndex }, i) => {
-                      const gapCols = columnIndex - lastIdx;
+                      const gapCols = columnIndex - lastCol;
                       if (gapCols > 0) {
                         nodes.push(<View key={`gap-${i}`} style={{ width: gapCols * COLUMN_WIDTH }} />);
                       }
@@ -377,16 +362,16 @@ export default function WardrobeInsightsScreen() {
                           {label}
                         </Text>
                       );
-                      lastIdx = columnIndex + 1;
+                      lastCol = columnIndex + 1;
                     });
                     return nodes;
                   })()}
                 </View>
 
                 {/* Heatmap grid */}
-                <View style={{ flexDirection: 'row', paddingVertical: 4 }}>
+                <View style={{ flexDirection: "row", paddingVertical: 4 }}>
                   {weeks.map((week, wi) => (
-                    <View key={wi} style={{ flexDirection: 'column' }}>
+                    <View key={wi} style={{ flexDirection: "column" }}>
                       {week.map(({ heat }, di) => (
                         <View
                           key={di}
@@ -408,14 +393,14 @@ export default function WardrobeInsightsScreen() {
             {/* Legend */}
             <View
               style={{
-                flexDirection: 'row',
-                alignItems: 'center',
+                flexDirection: "row",
+                alignItems: "center",
                 marginTop: theme.spacing(1),
                 marginBottom: theme.spacing(2),
               }}
             >
               {HEAT_COLORS.map((color, i) => (
-                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 12 }}>
+                <View key={i} style={{ flexDirection: "row", alignItems: "center", marginRight: 12 }}>
                   <View
                     style={{
                       width: CELL,
@@ -426,7 +411,7 @@ export default function WardrobeInsightsScreen() {
                     }}
                   />
                   <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
-                    {i === 0 ? '0' : i === HEAT_COLORS.length - 1 ? '4+' : `${i}`}
+                    {i === 0 ? "0" : i === HEAT_COLORS.length - 1 ? "4+" : `${i}`}
                   </Text>
                 </View>
               ))}
@@ -438,7 +423,7 @@ export default function WardrobeInsightsScreen() {
             <Text
               style={[
                 theme.textStyles.h3,
-                { color: theme.colors.textPrimary, fontWeight: '700', marginBottom: theme.spacing(1) },
+                { color: theme.colors.textPrimary, fontWeight: "700", marginBottom: theme.spacing(1) },
               ]}
             >
               🚨 Items Not Worn in Last 30 Days
@@ -479,8 +464,8 @@ export default function WardrobeInsightsScreen() {
                 {atFreeLimit && (
                   <View
                     style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
+                      flexDirection: "row",
+                      alignItems: "center",
                       backgroundColor: withAlpha(theme.colors.primary, 0.12),
                       borderRadius: theme.radius.lg,
                       padding: theme.spacing(1.5),
@@ -499,10 +484,10 @@ export default function WardrobeInsightsScreen() {
                       <Text
                         style={[
                           theme.textStyles.body,
-                          { color: theme.colors.primary, fontWeight: '700', marginBottom: 2 },
+                          { color: theme.colors.primary, fontWeight: "700", marginBottom: 2 },
                         ]}
                       >
-                        Only the first {FREE_LIMITS.insightUnderused} under‑used items are shown.
+                        Only the first {FREE_LIMITS.insightUnderused} under-used items are shown.
                       </Text>
                       <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
                         Unlock Pro to see all insights and get smarter recommendations.
@@ -510,7 +495,7 @@ export default function WardrobeInsightsScreen() {
                     </View>
                     <TouchableOpacity
                       onPress={() =>
-                        navigation.navigate('Subscription' as never, {
+                        navigation.navigate("Subscription" as never, {
                           onProUpgrade: fetchProStatus,
                         } as never)
                       }
@@ -520,8 +505,8 @@ export default function WardrobeInsightsScreen() {
                         paddingHorizontal: theme.spacing(2),
                         borderRadius: theme.radius.md,
                         backgroundColor: theme.colors.primary,
-                        alignItems: 'center',
-                        justifyContent: 'center',
+                        alignItems: "center",
+                        justifyContent: "center",
                         marginLeft: theme.spacing(1),
                       }}
                     >
@@ -536,7 +521,7 @@ export default function WardrobeInsightsScreen() {
               <Text
                 style={[
                   theme.textStyles.body,
-                  { color: theme.colors.textSecondary, marginTop: theme.spacing(2), fontStyle: 'italic' },
+                  { color: theme.colors.textSecondary, marginTop: theme.spacing(2), fontStyle: "italic" },
                 ]}
               >
                 No usage logs yet — start saving outfits to track wear patterns!

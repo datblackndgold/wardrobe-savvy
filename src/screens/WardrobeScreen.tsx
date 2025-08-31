@@ -1,5 +1,5 @@
 // src/screens/WardrobeScreen.tsx
-import React, { useState, useCallback, memo, useMemo } from "react";
+import React, { useState, useCallback, memo, useMemo, useEffect } from "react";
 import {
   View,
   Text,
@@ -10,10 +10,18 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
-  StatusBar,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { collection, getDocs, deleteDoc, doc } from "firebase/firestore";
+import {
+  collection,
+  onSnapshot,
+  deleteDoc,
+  doc,
+  getDocs,
+  query,
+  orderBy,
+} from "firebase/firestore";
 import { deleteObject, ref as storageRef } from "firebase/storage";
 import { auth, db, storage } from "../firebase.ts";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
@@ -229,7 +237,8 @@ export default function WardrobeScreen() {
   const t = useTheme();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [firstLoad, setFirstLoad] = useState(true); // replaces separate global spinner
+  const [refreshing, setRefreshing] = useState(false); // for pull-to-refresh UI only
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [imgLoadingMap, setImgLoadingMap] = useState<Record<string, boolean>>({});
   const [isPro, setIsPro] = useState(false);
@@ -247,11 +256,11 @@ export default function WardrobeScreen() {
     );
   }, [gap, horizontalPadding]);
 
+  // Keep Pro status reasonably fresh when screen is focused
   useFocusEffect(
     useCallback(() => {
       const fetchProStatus = async () => {
         try {
-          // @ts-ignore
           const customerInfo = await Purchases.getCustomerInfo();
           setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
         } catch {
@@ -259,37 +268,50 @@ export default function WardrobeScreen() {
         }
       };
       fetchProStatus();
-      fetchWardrobe();
     }, [])
   );
 
-  const fetchWardrobe = async () => {
-    try {
-      setLoading(true);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error("User not logged in");
-      const snapshot = await getDocs(collection(db, "users", uid, "wardrobeItems"));
-      const items: WardrobeItem[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          category: data.category,
-          color: data.color,
-          imageUrl: data.imageUrl,
-        };
-      });
-      setWardrobe(items);
-      setSelectedIds([]);
-      setImgLoadingMap({});
-    } catch (e) {
-      Alert.alert(
-        "Error fetching wardrobe",
-        e instanceof Error ? e.message : String(e)
-      );
-    } finally {
-      setLoading(false);
+  // Live wardrobe subscription — removes the need to “refetch” and avoids double loaders
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      setWardrobe([]);
+      setFirstLoad(false);
+      return;
     }
-  };
+
+    const q = query(
+      collection(db, "users", uid, "wardrobeItems"),
+      orderBy("createdAt", "desc")
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: WardrobeItem[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data() as any;
+          return {
+            id: docSnap.id,
+            category: data.category,
+            color: data.color,
+            imageUrl: data.imageUrl,
+          };
+        });
+        setWardrobe(items);
+        setSelectedIds([]); // clear selection on data changes
+        setImgLoadingMap({});
+        setFirstLoad(false);
+        setRefreshing(false);
+      },
+      (err) => {
+        Alert.alert("Error", err?.message || "Failed to load wardrobe.");
+        setFirstLoad(false);
+        setRefreshing(false);
+      }
+    );
+
+    return () => unsub();
+  }, []);
 
   const handleSelect = (id: string) => {
     setSelectedIds((ids) =>
@@ -324,8 +346,7 @@ export default function WardrobeScreen() {
                 })
               );
 
-              Alert.alert("Deleted", "Selected items have been deleted.");
-              fetchWardrobe();
+              // No manual refetch — snapshot listener updates the list automatically
             } catch (e) {
               Alert.alert("Error", e instanceof Error ? e.message : String(e));
             }
@@ -384,22 +405,29 @@ export default function WardrobeScreen() {
     );
   };
 
+  // Pull-to-refresh: snapshot keeps data live; we just re-run a quick read for confidence,
+  // then immediately end the spinner. (Prevents the second loader issue.)
+  const onRefresh = useCallback(async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    setRefreshing(true);
+    try {
+      await getDocs(collection(db, "users", uid, "wardrobeItems"));
+      // No need to setWardrobe here — onSnapshot already keeps it fresh.
+    } catch {
+      // ignore; snapshot will keep current items
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: t.colors.background }}
       edges={["top", "left", "right"]}
     >
-      <StatusBar barStyle="dark-content" />
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
-
-        {loading && (
-          <ActivityIndicator
-            size="large"
-            style={{ marginTop: t.spacing(1.5) }}
-            color={t.colors.textSecondary}
-          />
-        )}
 
         <FlatList
           data={wardrobe}
@@ -411,19 +439,20 @@ export default function WardrobeScreen() {
             paddingTop: t.spacing(1.5),
             paddingBottom: listBottomPadding, // adaptive to visible bottom bar
             rowGap: gap,
+            flexGrow: 1,
           }}
           columnWrapperStyle={
             numColumns > 1
               ? { justifyContent: "space-between", columnGap: gap }
               : undefined
           }
-          refreshing={loading}
-          onRefresh={fetchWardrobe}
           ListEmptyComponent={
-            !loading ? (
+            !firstLoad ? (
               <View
                 style={{
+                  flex: 1,
                   alignItems: "center",
+                  justifyContent: "center",
                   paddingVertical: t.spacing(6),
                   paddingHorizontal: t.spacing(3),
                   gap: t.spacing(1),
@@ -457,7 +486,18 @@ export default function WardrobeScreen() {
                 </Text>
                 <PrimaryButton title="Add Item" onPress={handleAddItem} />
               </View>
-            ) : null
+            ) : (
+              // Initial fill space while first snapshot loads
+              <View style={{ paddingTop: t.spacing(2) }} />
+            )
+          }
+          // Single source of truth for loading indicator: pull-to-refresh only
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing || firstLoad}
+              onRefresh={onRefresh}
+              tintColor={t.colors.textSecondary}
+            />
           }
         />
 

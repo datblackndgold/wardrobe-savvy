@@ -1,5 +1,5 @@
 // src/screens/SavedOutfitsScreen.tsx
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState, useEffect, memo } from "react";
 import {
   View,
   Text,
@@ -9,15 +9,23 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
-  StatusBar,
   StyleSheet,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
-import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
-import { auth, db } from '../firebase.ts';
-import { useTheme } from '../context/ThemeContext.tsx';
+  RefreshControl,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  collection,
+  onSnapshot,
+  deleteDoc,
+  doc,
+  query,
+  orderBy,
+  getDocs,
+} from "firebase/firestore";
+import { auth, db } from "../firebase.ts";
+import { useTheme } from "../context/ThemeContext.tsx";
 
 // If you already have a SavedOutfit type in navigation/types.ts, feel free to import it instead
 type SavedOutfit = {
@@ -29,7 +37,7 @@ type SavedOutfit = {
 };
 
 // ---------- Responsive ----------
-const screenWidth = Dimensions.get('window').width;
+const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 const numColumns = isTablet ? 3 : 2;
 
@@ -64,8 +72,8 @@ function PrimaryButton({
           height: 52, // ≥48pt for HIG
           borderRadius: theme.radius.lg,
           backgroundColor: theme.colors.primary,
-          alignItems: 'center',
-          justifyContent: 'center',
+          alignItems: "center",
+          justifyContent: "center",
           paddingHorizontal: theme.spacing(2),
         },
         theme.shadow.md,
@@ -92,8 +100,8 @@ function DangerButton({ label, onPress }: { label: string; onPress: () => void }
           paddingHorizontal: theme.spacing(2),
           borderRadius: theme.radius.lg,
           backgroundColor: theme.colors.danger,
-          alignItems: 'center',
-          justifyContent: 'center',
+          alignItems: "center",
+          justifyContent: "center",
         },
         theme.shadow.sm,
       ]}
@@ -113,8 +121,8 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
   return (
     <View
       style={{
-        flexDirection: 'row',
-        alignItems: 'center',
+        flexDirection: "row",
+        alignItems: "center",
         paddingHorizontal: H_PAD,
         paddingTop: theme.spacing(1),
         paddingBottom: theme.spacing(1.5),
@@ -129,8 +137,8 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
           width: 44,
           height: 44,
           borderRadius: 22,
-          alignItems: 'center',
-          justifyContent: 'center',
+          alignItems: "center",
+          justifyContent: "center",
           marginRight: theme.spacing(1),
           backgroundColor: withAlpha(theme.colors.textSecondary, 0.08),
         }}
@@ -142,7 +150,7 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
       </TouchableOpacity>
 
       <View style={{ flex: 1 }}>
-        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: "700" }]}>
           Saved Outfits
         </Text>
         <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
@@ -156,7 +164,7 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
 }
 
 // ---------- Tag Chip ----------
-function TagChip({ text }: { text: string }) {
+const TagChip = memo(function TagChip({ text }: { text: string }) {
   const theme = useTheme();
   return (
     <View
@@ -174,10 +182,10 @@ function TagChip({ text }: { text: string }) {
       </Text>
     </View>
   );
-}
+});
 
 // ---------- Outfit Card ----------
-function OutfitCard({
+const OutfitCard = memo(function OutfitCard({
   item,
   selected,
   onToggleSelect,
@@ -192,6 +200,8 @@ function OutfitCard({
 }) {
   const theme = useTheme();
   const CARD_IMAGE_HEIGHT = isTablet ? 220 : 180;
+  const [imgLoading, setImgLoading] = useState(true);
+  const [imgError, setImgError] = useState(false);
 
   return (
     <TouchableOpacity
@@ -211,35 +221,57 @@ function OutfitCard({
         theme.shadow.card,
       ]}
       accessibilityRole="button"
-      accessibilityLabel={item.title || 'Saved outfit'}
+      accessibilityLabel={item.title || "Saved outfit"}
       accessibilityHint="Tap to select. Use the Unsave button to remove."
     >
       <View
         style={{
-          position: 'relative',
-          width: '100%',
+          position: "relative",
+          width: "100%",
           height: CARD_IMAGE_HEIGHT,
           borderRadius: theme.radius.md,
-          overflow: 'hidden',
+          overflow: "hidden",
           backgroundColor: withAlpha(theme.colors.muted, 0.2),
         }}
       >
-        <Image
-          source={
-            item.imageUrl
-              ? { uri: item.imageUrl }
-              : require('../../assets/placeholder.png')
-          }
-          style={{ width: '100%', height: '100%', resizeMode: 'cover' }}
-        />
+        {imgLoading && !imgError && (
+          <ActivityIndicator style={{ position: "absolute", top: "45%", left: "45%" }} />
+        )}
+        {imgError ? (
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: withAlpha(theme.colors.muted, 0.25),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons name="image" size={28} color={theme.colors.textSecondary} />
+          </View>
+        ) : (
+          <Image
+            source={
+              item.imageUrl
+                ? { uri: item.imageUrl }
+                : // @ts-ignore - provide a local placeholder if present
+                  require("../../assets/placeholder.png")
+            }
+            onLoadEnd={() => setImgLoading(false)}
+            onError={() => {
+              setImgError(true);
+              setImgLoading(false);
+            }}
+            style={{ width: "100%", height: "100%", resizeMode: "cover" }}
+          />
+        )}
 
         {selected && (
           <View
             style={{
-              position: 'absolute',
+              position: "absolute",
               top: 8,
               right: 8,
-              backgroundColor: withAlpha('#000000', 0.4),
+              backgroundColor: withAlpha("#000000", 0.4),
               borderRadius: 16,
               paddingHorizontal: 8,
               paddingVertical: 4,
@@ -256,19 +288,19 @@ function OutfitCard({
           numberOfLines={1}
           style={[
             theme.textStyles.body,
-            { color: theme.colors.textPrimary, fontWeight: '700', marginTop: theme.spacing(1.25) },
+            { color: theme.colors.textPrimary, fontWeight: "700", marginTop: theme.spacing(1.25) },
           ]}
         >
-          {selected ? '✅ ' : ''}
-          {item.title || 'Saved outfit'}
+          {selected ? "✅ " : ""}
+          {item.title || "Saved outfit"}
         </Text>
       )}
 
       {/* Tags */}
       {!!item.tags?.length && (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", marginTop: 6 }}>
           {item.tags!.slice(0, 3).map((tag, idx) => (
-            <TagChip key={idx} text={tag} />
+            <TagChip key={`${tag}-${idx}`} text={tag} />
           ))}
         </View>
       )}
@@ -277,9 +309,9 @@ function OutfitCard({
       <View
         style={{
           marginTop: theme.spacing(1.25),
-          flexDirection: 'row',
-          justifyContent: 'space-between',
-          alignItems: 'center',
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "center",
           gap: theme.spacing(1),
         }}
       >
@@ -291,13 +323,13 @@ function OutfitCard({
             height: 44,
             borderRadius: theme.radius.md,
             backgroundColor: withAlpha(theme.colors.danger, 0.12),
-            alignItems: 'center',
-            justifyContent: 'center',
+            alignItems: "center",
+            justifyContent: "center",
           }}
           accessibilityRole="button"
           accessibilityLabel="Unsave outfit"
         >
-          <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: '700' }]}>
+          <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: "700" }]}>
             Unsave
           </Text>
         </TouchableOpacity>
@@ -311,13 +343,13 @@ function OutfitCard({
               height: 44,
               borderRadius: theme.radius.md,
               backgroundColor: withAlpha(theme.colors.primary, 0.12),
-              alignItems: 'center',
-              justifyContent: 'center',
+              alignItems: "center",
+              justifyContent: "center",
             }}
             accessibilityRole="button"
             accessibilityLabel="Open outfit details"
           >
-            <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: '700' }]}>
+            <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: "700" }]}>
               Open
             </Text>
           </TouchableOpacity>
@@ -325,7 +357,7 @@ function OutfitCard({
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 // ---------- Screen ----------
 export default function SavedOutfitsScreen() {
@@ -333,7 +365,8 @@ export default function SavedOutfitsScreen() {
   const navigation = useNavigation<any>();
 
   const [items, setItems] = useState<SavedOutfit[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [firstLoad, setFirstLoad] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
@@ -342,37 +375,55 @@ export default function SavedOutfitsScreen() {
     return (screenWidth - H_PAD * 2 - gap * (numColumns - 1)) / numColumns;
   }, [H_PAD, gap]);
 
-  const fetchSaved = useCallback(async () => {
-    try {
-      setLoading(true);
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
-
-      // If your collection name differs, change 'savedOutfits' to match.
-      const snapshot = await getDocs(collection(db, 'users', uid, 'savedOutfits'));
-      const rows: SavedOutfit[] = snapshot.docs.map((d) => {
-        const data = d.data() || {};
-        return {
-          id: d.id,
-          imageUrl: data.imageUrl,
-          title: data.title,
-          tags: Array.isArray(data.tags) ? data.tags : undefined,
-        };
-      });
-      setItems(rows);
-      setSelectedIds([]);
-    } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to load saved outfits.');
-    } finally {
-      setLoading(false);
+  // ---- Live subscription to favorites (aligns with OutfitSuggestions save path)
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      setItems([]);
+      setFirstLoad(false);
+      return;
     }
+    const q = query(
+      collection(db, "users", uid, "favoritesOutfits"),
+      orderBy("createdAt", "desc")
+    );
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const rows: SavedOutfit[] = snapshot.docs.map((d) => {
+          const data = d.data() || {};
+          return {
+            id: d.id,
+            imageUrl: data.imageUrl, // if you save arrays of items, you might compute a collage/thumb server-side
+            title: data.title,
+            tags: Array.isArray(data.tags) ? data.tags : undefined,
+          };
+        });
+        setItems(rows);
+        setSelectedIds([]);
+        setFirstLoad(false);
+        setRefreshing(false);
+      },
+      (err) => {
+        Alert.alert("Error", err?.message || "Failed to load saved outfits.");
+        setFirstLoad(false);
+        setRefreshing(false);
+      }
+    );
+    return () => unsub();
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchSaved();
-    }, [fetchSaved])
-  );
+  // (Optional) pull-to-refresh performs a quick read; snapshot already keeps it fresh
+  const onRefresh = useCallback(async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    setRefreshing(true);
+    try {
+      await getDocs(collection(db, "users", uid, "favoritesOutfits"));
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -381,37 +432,34 @@ export default function SavedOutfitsScreen() {
   const handleUnsaveOne = async (id: string) => {
     try {
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('User not logged in');
-      await deleteDoc(doc(db, 'users', uid, 'savedOutfits', id));
-      setItems((prev) => prev.filter((x) => x.id !== id));
-      setSelectedIds((prev) => prev.filter((x) => x !== id));
+      if (!uid) throw new Error("User not logged in");
+      await deleteDoc(doc(db, "users", uid, "favoritesOutfits", id));
+      // No manual state updates needed — snapshot listener will update the list
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Unable to unsave outfit.');
+      Alert.alert("Error", e?.message || "Unable to unsave outfit.");
     }
   };
 
   const handleDeleteSelected = () => {
     if (!selectedIds.length) return;
     Alert.alert(
-      'Remove Saved Outfits',
+      "Remove Saved Outfits",
       `Remove ${selectedIds.length} selected outfit(s)?`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Remove',
-          style: 'destructive',
+          text: "Remove",
+          style: "destructive",
           onPress: async () => {
             try {
               const uid = auth.currentUser?.uid;
-              if (!uid) throw new Error('User not logged in');
+              if (!uid) throw new Error("User not logged in");
               await Promise.all(
-                selectedIds.map((id) => deleteDoc(doc(db, 'users', uid, 'savedOutfits', id)))
+                selectedIds.map((id) => deleteDoc(doc(db, "users", uid, "favoritesOutfits", id)))
               );
-              setItems((prev) => prev.filter((x) => !selectedIds.includes(x.id)));
-              setSelectedIds([]);
-              Alert.alert('Removed', 'Selected outfits have been removed.');
+              // Snapshot will clear them from UI
             } catch (e: any) {
-              Alert.alert('Error', e?.message || 'Unable to remove selected outfits.');
+              Alert.alert("Error", e?.message || "Unable to remove selected outfits.");
             }
           },
         },
@@ -440,14 +488,9 @@ export default function SavedOutfitsScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Header count={items.length} onBack={() => navigation.goBack()} />
-
-        {loading && (
-          <ActivityIndicator size="large" color={theme.colors.textSecondary} style={{ marginTop: theme.spacing(1.5) }} />
-        )}
 
         <FlatList
           data={items}
@@ -459,18 +502,19 @@ export default function SavedOutfitsScreen() {
             paddingTop: theme.spacing(1.5),
             paddingBottom: theme.spacing(12), // room for bottom bar
             rowGap: gap,
+            flexGrow: 1,
           }}
-          columnWrapperStyle={numColumns > 1 ? { justifyContent: 'space-between', columnGap: gap } : undefined}
-          refreshing={loading}
-          onRefresh={fetchSaved}
+          columnWrapperStyle={numColumns > 1 ? { justifyContent: "space-between", columnGap: gap } : undefined}
           ListEmptyComponent={
-            !loading ? (
+            !firstLoad ? (
               <View
                 style={{
-                    alignItems: 'center',
-                    paddingVertical: theme.spacing(6),
-                    paddingHorizontal: theme.spacing(3),
-                    gap: theme.spacing(1),
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingVertical: theme.spacing(6),
+                  paddingHorizontal: theme.spacing(3),
+                  gap: theme.spacing(1),
                 }}
               >
                 <Ionicons
@@ -479,23 +523,29 @@ export default function SavedOutfitsScreen() {
                   color={theme.colors.textSecondary}
                   style={{ marginBottom: theme.spacing(1) }}
                 />
-                <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
+                <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: "700" }]}>
                   No saved outfits yet
                 </Text>
                 <Text
                   style={[
                     theme.textStyles.small,
-                    { color: theme.colors.textSecondary, textAlign: 'center', marginBottom: theme.spacing(1) },
+                    { color: theme.colors.textSecondary, textAlign: "center", marginBottom: theme.spacing(1) },
                   ]}
                 >
                   Save your favorite looks to find them faster later.
                 </Text>
-                <PrimaryButton
-                  label="Go to Wardrobe"
-                  onPress={() => navigation.navigate('Wardrobe' as never)}
-                />
+                <PrimaryButton label="Go to Wardrobe" onPress={() => navigation.navigate("Wardrobe" as never)} />
               </View>
-            ) : null
+            ) : (
+              <View style={{ paddingTop: theme.spacing(2) }} />
+            )
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing || firstLoad}
+              onRefresh={onRefresh}
+              tintColor={theme.colors.textSecondary}
+            />
           }
         />
 
@@ -503,7 +553,7 @@ export default function SavedOutfitsScreen() {
         {selectedIds.length > 0 && (
           <View
             style={{
-              position: 'absolute',
+              position: "absolute",
               left: 0,
               right: 0,
               bottom: 0,
@@ -512,12 +562,12 @@ export default function SavedOutfitsScreen() {
               backgroundColor: theme.colors.white,
               borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: withAlpha(theme.colors.muted, 0.4),
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
             }}
           >
-            <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: '700' }]}>
+            <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: "700" }]}>
               {selectedIds.length} selected
             </Text>
             <DangerButton label="Remove Selected" onPress={handleDeleteSelected} />

@@ -3,15 +3,18 @@ import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
 import React, { useEffect, useState, useContext } from "react";
-import { Platform, View, ActivityIndicator } from "react-native";
-import { NavigationContainer } from "@react-navigation/native";
+import { Platform, View, ActivityIndicator, ColorSchemeName, useColorScheme } from "react-native";
+import { NavigationContainer, DefaultTheme, DarkTheme, Theme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 
 import app, { auth } from "./src/firebase.ts"; // Firebase instance
 import { onAuthStateChanged, type User } from "firebase/auth";
 
 import { AuthProvider } from "./src/context/AuthContext.tsx";
 import { GamificationProvider } from "./src/context/GamificationContext.tsx";
+import { UserProvider } from "./src/context/UserContext.tsx"; // caches profile + persists
 
 import AuthStack from "./src/navigation/AuthStack.tsx";
 import HomeScreen from "./src/screens/HomeScreen.tsx";
@@ -28,6 +31,7 @@ import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
+import Constants from "expo-constants";
 
 // ---- RevenueCat guarded import (safe on web)
 let Purchases: any = null;
@@ -38,13 +42,24 @@ try {
   Purchases = null;
 }
 
-import Constants from "expo-constants";
-
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 // ---- Tiny context to share "RevenueCat is configured" flag
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
+
+// Build a theme that always uses a white content background to avoid black flashes,
+// but still respects light/dark navigation colors.
+function getNavTheme(scheme: ColorSchemeName): Theme {
+  const base = scheme === "dark" ? DarkTheme : DefaultTheme;
+  return {
+    ...base,
+    colors: {
+      ...base.colors,
+      background: "#FFFFFF", // ensure screens render on white by default
+    },
+  };
+}
 
 function AuthGate() {
   const [ready, setReady] = useState(false);
@@ -59,7 +74,7 @@ function AuthGate() {
     return unsub;
   }, []);
 
-  // Log the Firebase user into RevenueCat (only after RC is configured)
+  // Sync Firebase user with RevenueCat (only after RC configured)
   useEffect(() => {
     if (!Purchases || !rcReady) return;
     (async () => {
@@ -79,18 +94,27 @@ function AuthGate() {
 
   if (!ready) {
     return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
         <ActivityIndicator size="large" />
+        <StatusBar style="auto" />
       </View>
     );
   }
 
   if (!user) {
+    // No headers in auth flow
     return <AuthStack />;
   }
 
+  // Main app stack (headers hidden here; screens can opt-in themselves if needed)
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false, animation: "fade" }}>
+    <Stack.Navigator
+      screenOptions={{
+        headerShown: false,
+        animation: "fade",
+        contentStyle: { backgroundColor: "#FFFFFF" }, // prevents black background flashes
+      }}
+    >
       <Stack.Screen name="Home" component={HomeScreen} />
       <Stack.Screen name="AddItem" component={AddItemScreen} />
       <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
@@ -125,6 +149,7 @@ function AuthGate() {
 
 export default function App() {
   const [rcReady, setRcReady] = useState(false);
+  const colorScheme = useColorScheme();
 
   // Boot logs (safe to remove later)
   useEffect(() => {
@@ -176,7 +201,7 @@ export default function App() {
           console.warn("[RevenueCat] Skipped (unsupported platform)");
         }
 
-        // Quick health check so we know SDK is alive before allowing logIn/logOut
+        // Health check so we know SDK is alive before allowing logIn/logOut
         await Purchases.getOfferings();
         setRcReady(true);
       } catch (e) {
@@ -187,14 +212,20 @@ export default function App() {
   }, []);
 
   return (
-    <RCContext.Provider value={{ rcReady }}>
-      <AuthProvider>
-        <GamificationProvider>
-          <NavigationContainer>
-            <AuthGate />
-          </NavigationContainer>
-        </GamificationProvider>
-      </AuthProvider>
-    </RCContext.Provider>
+    <SafeAreaProvider>
+      {/* Follow system light/dark automatically */}
+      <StatusBar style="auto" />
+      <RCContext.Provider value={{ rcReady }}>
+        <AuthProvider>
+          <GamificationProvider>
+            <UserProvider>
+              <NavigationContainer theme={getNavTheme(colorScheme)}>
+                <AuthGate />
+              </NavigationContainer>
+            </UserProvider>
+          </GamificationProvider>
+        </AuthProvider>
+      </RCContext.Provider>
+    </SafeAreaProvider>
   );
 }

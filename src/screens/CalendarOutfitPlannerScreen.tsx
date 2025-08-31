@@ -1,5 +1,5 @@
 // src/screens/CalendarOutfitPlannerScreen.tsx
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -9,55 +9,74 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Dimensions,
-} from 'react-native';
-import { Calendar, DateData } from 'react-native-calendars';
-import { Ionicons } from '@expo/vector-icons';
-import { useNavigation, useRoute } from '@react-navigation/native';
+  StatusBar,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Calendar, DateData } from "react-native-calendars";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation, useRoute } from "@react-navigation/native";
 
-import { auth, db } from '../firebase.ts';
+import { auth, db } from "../firebase.ts";
 import {
   collection,
   getDocs,
   setDoc,
   doc,
   getDoc,
-} from 'firebase/firestore';
+  deleteDoc,
+} from "firebase/firestore";
 
-import { theme } from '../theme.ts';
-import { FREE_LIMITS } from '../utils/proLimits.ts';
+import { FREE_LIMITS } from "../utils/proLimits.ts";
+import { useTheme } from "../context/ThemeContext.tsx";
+import PrimaryButton from "../components/PrimaryButton.tsx";
+import SecondaryButton from "../components/SecondaryButton.tsx";
 
-// Outfit engine types/helpers
+// Outfit engine
 import {
   WardrobeItem,
   WardrobeItemWithScore,
   suggestOutfits,
-} from '../utils/matching.ts';
+} from "../utils/matching.ts";
 
-// RevenueCat thin wrappers (TS-safe)
+// RevenueCat thin wrappers
 import {
   ensureConfigured,
   getCustomerInfo as rcGetCustomerInfo,
   addCustomerInfoUpdateListener,
-} from '../utils/purchases.ts';
+} from "../utils/purchases.ts";
 
-const screenWidth = Dimensions.get('window').width;
+const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 
 type RouteParams = {
   onProUpgrade?: () => void;
 };
 
+type PlannedOutfitDoc = { items: WardrobeItemWithScore[]; date: string };
+
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export default function CalendarOutfitPlannerScreen() {
+  const t = useTheme();
   const uid = auth.currentUser?.uid;
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { onProUpgrade } = (route.params || {}) as RouteParams;
 
-  const [selectedDate, setSelectedDate] = useState<string>('');
-  const [plannedOutfits, setPlannedOutfits] = useState<Record<string, { items: WardrobeItemWithScore[]; date: string }>>(
-    {}
+  const [selectedDate, setSelectedDate] = useState<string>("");
+  const [plannedOutfits, setPlannedOutfits] = useState<
+    Record<string, PlannedOutfitDoc>
+  >({});
+  const [suggestion, setSuggestion] = useState<WardrobeItemWithScore[] | null>(
+    null
   );
-  const [suggestion, setSuggestion] = useState<WardrobeItemWithScore[] | null>(null);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [isPro, setIsPro] = useState(false);
@@ -68,11 +87,12 @@ export default function CalendarOutfitPlannerScreen() {
     try {
       ensureConfigured();
       const info = await rcGetCustomerInfo();
-      const pro = !!info?.entitlements?.active?.['Pro'];
+      const pro = !!info?.entitlements?.active?.["Pro"];
       setIsPro(pro);
-      // push callback if provided (e.g. user upgraded elsewhere)
-      if (pro && typeof onProUpgrade === 'function') {
-        try { onProUpgrade(); } catch {}
+      if (pro && typeof onProUpgrade === "function") {
+        try {
+          onProUpgrade();
+        } catch {}
       }
     } catch {
       setIsPro(false);
@@ -85,20 +105,24 @@ export default function CalendarOutfitPlannerScreen() {
   useEffect(() => {
     ensureConfigured();
     const remove = addCustomerInfoUpdateListener((info) => {
-      const pro = !!info?.entitlements?.active?.['Pro'];
+      const pro = !!info?.entitlements?.active?.["Pro"];
       setIsPro(pro);
-      if (pro && typeof onProUpgrade === 'function') {
-        try { onProUpgrade(); } catch {}
+      if (pro && typeof onProUpgrade === "function") {
+        try {
+          onProUpgrade();
+        } catch {}
       }
     });
     return () => {
-      try { remove && remove(); } catch {}
+      try {
+        remove && remove();
+      } catch {}
     };
   }, [onProUpgrade]);
 
-  // route callback pattern (if SubscriptionScreen returns)
+  // Route callback pattern (if SubscriptionScreen returns)
   useEffect(() => {
-    if (route.params && typeof (route.params as any).onProUpgrade === 'function') {
+    if (route.params && typeof (route.params as any).onProUpgrade === "function") {
       fetchProStatus();
       navigation.setParams({ onProUpgrade: undefined });
     }
@@ -112,12 +136,15 @@ export default function CalendarOutfitPlannerScreen() {
   // Load planned outfits
   const loadPlans = useCallback(async () => {
     if (!uid) return;
-    const plansRef = collection(db, 'users', uid, 'plannedOutfits');
+    const plansRef = collection(db, "users", uid, "plannedOutfits");
     const snapshot = await getDocs(plansRef);
-    const plans: Record<string, { items: WardrobeItemWithScore[]; date: string }> = {};
+    const plans: Record<string, PlannedOutfitDoc> = {};
     snapshot.forEach((docSnap) => {
       const data = docSnap.data() as any;
-      plans[docSnap.id] = { items: data.items || [], date: data.date || docSnap.id };
+      plans[docSnap.id] = {
+        items: Array.isArray(data.items) ? data.items : [],
+        date: data.date || docSnap.id,
+      };
     });
     setPlannedOutfits(plans);
   }, [uid]);
@@ -130,7 +157,7 @@ export default function CalendarOutfitPlannerScreen() {
   useEffect(() => {
     if (!uid) return;
     (async () => {
-      const wardSnap = await getDocs(collection(db, 'users', uid, 'wardrobeItems'));
+      const wardSnap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       setWardrobe(wardSnap.docs.map((d) => d.data() as WardrobeItem));
     })();
   }, [uid, isPro]);
@@ -156,18 +183,23 @@ export default function CalendarOutfitPlannerScreen() {
     if (!uid) return;
     setLoading(true);
     try {
-      const userRef = doc(db, 'users', uid);
+      const userRef = doc(db, "users", uid);
       const userSnap = await getDoc(userRef);
-      const skinTone = userSnap.exists() ? userSnap.data().skinTone || 'Medium' : 'Medium';
-      const bodyType = userSnap.exists() ? userSnap.data().bodyType || 'Athletic' : 'Athletic';
+      const skinTone = userSnap.exists() ? userSnap.data().skinTone || "Medium" : "Medium";
+      const bodyType = userSnap.exists() ? userSnap.data().bodyType || "Athletic" : "Athletic";
+      if (wardrobe.length === 0) {
+        Alert.alert("No items", "Add wardrobe items first to get suggestions.");
+        setLoading(false);
+        return;
+      }
       const results = await suggestOutfits(wardrobe, skinTone, bodyType);
       if (results?.[0]) {
         setSuggestion(results[0]);
       } else {
-        Alert.alert('No outfits available', 'Add more wardrobe items for better suggestions.');
+        Alert.alert("No outfits available", "Add more wardrobe items for better suggestions.");
       }
     } catch (err) {
-      Alert.alert('Error', 'Failed to generate outfit suggestion.');
+      Alert.alert("Error", "Failed to generate outfit suggestion.");
     } finally {
       setLoading(false);
     }
@@ -179,33 +211,48 @@ export default function CalendarOutfitPlannerScreen() {
 
     if (!isPro && !plannedOutfits[selectedDate] && plannedCount >= FREE_LIMITS.planner) {
       Alert.alert(
-        'Upgrade Required',
+        "Upgrade Required",
         `Free accounts can only plan ${FREE_LIMITS.planner} outfit events. Go Pro to unlock unlimited calendar planning!`,
         [
           {
-            text: 'Go Pro',
+            text: "Go Pro",
             onPress: () =>
-              navigation.navigate('Subscription', {
+              navigation.navigate("Subscription", {
                 onProUpgrade: fetchProStatus,
               }),
           },
-          { text: 'Cancel', style: 'cancel' },
+          { text: "Cancel", style: "cancel" },
         ]
       );
       return;
     }
 
     try {
-      const ref = doc(db, 'users', uid, 'plannedOutfits', selectedDate);
+      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
       await setDoc(ref, { items: suggestion, date: selectedDate });
       setPlannedOutfits((prev) => ({
         ...prev,
         [selectedDate]: { items: suggestion, date: selectedDate },
       }));
-      Alert.alert('Saved!', `Outfit saved for ${selectedDate}`);
+      Alert.alert("Saved!", `Outfit saved for ${selectedDate}`);
       setSuggestion(null);
     } catch (err) {
-      Alert.alert('Error', 'Failed to save planned outfit.');
+      Alert.alert("Error", "Failed to save planned outfit.");
+    }
+  };
+
+  // Remove a planned outfit for the selected date
+  const handleRemovePlanned = async () => {
+    if (!uid || !selectedDate || !plannedOutfits[selectedDate]) return;
+    try {
+      await deleteDoc(doc(db, "users", uid, "plannedOutfits", selectedDate));
+      setPlannedOutfits((prev) => {
+        const { [selectedDate]: _, ...rest } = prev;
+        return rest;
+      });
+      Alert.alert("Removed", `Removed planned outfit for ${selectedDate}`);
+    } catch (e: any) {
+      Alert.alert("Error", e?.message || "Failed to remove planned outfit.");
     }
   };
 
@@ -213,164 +260,263 @@ export default function CalendarOutfitPlannerScreen() {
   const markedDates: Record<string, any> = useMemo(() => {
     const marks: Record<string, any> = {};
     Object.keys(plannedOutfits).forEach((date) => {
-      marks[date] = { marked: true, dotColor: theme.primary };
+      marks[date] = { marked: true, dotColor: t.colors.primary };
     });
     if (selectedDate) {
       marks[selectedDate] = {
         ...(marks[selectedDate] || {}),
         selected: true,
-        selectedColor: theme.primary,
+        selectedColor: t.colors.primary,
       };
     }
     return marks;
-  }, [plannedOutfits, selectedDate]);
+  }, [plannedOutfits, selectedDate, t.colors.primary]);
 
   // Back button
   const BackButton = () => (
     <TouchableOpacity
-      style={[styles.backButton, isTablet && styles.backButtonTablet]}
+      style={[
+        styles.backButtonBase,
+        { backgroundColor: t.colors.white },
+        isTablet && styles.backButtonTablet,
+      ]}
       onPress={() => navigation.goBack()}
       hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
     >
-      <Ionicons name="arrow-back" size={isTablet ? 38 : 28} color={theme.black} />
+      <Ionicons name="arrow-back" size={isTablet ? 38 : 28} color={t.colors.textPrimary} />
     </TouchableOpacity>
   );
 
   const renderOutfitItem = ({ item }: { item: WardrobeItemWithScore }) => (
-    <View style={styles.outfitItem}>
-      <Text style={styles.outfitText}>
+    <View
+      style={[
+        styles.outfitItem,
+        {
+          backgroundColor: withAlpha(t.colors.info, 0.12),
+          borderColor: withAlpha(t.colors.muted, 0.2),
+        },
+      ]}
+    >
+      <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
         • {item.category} – {item.color}
       </Text>
       {item.score != null && (
-        <Text style={styles.scoreText}>Match Score: {(item.score * 100).toFixed(1)}%</Text>
+        <Text style={[t.textStyles.small, { color: t.colors.textSecondary }]}>
+          Match Score: {(item.score * 100).toFixed(1)}%
+        </Text>
       )}
     </View>
   );
 
   if (initializing) {
     return (
-      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color={theme.primary} />
-      </View>
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
+        edges={["top", "left", "right"]}
+      >
+        <StatusBar barStyle="dark-content" />
+        <ActivityIndicator size="large" color={t.colors.primary} />
+      </SafeAreaView>
     );
   }
 
   const planned = selectedDate ? plannedOutfits[selectedDate]?.items : null;
 
   return (
-    <View style={styles.container}>
-      <BackButton />
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+      <StatusBar barStyle="dark-content" />
+      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+        <BackButton />
 
-      <Text style={[styles.header, isTablet && styles.headerTablet]}>Outfit Calendar</Text>
-
-      <Calendar
-        onDayPress={(day: DateData) => setSelectedDate(day.dateString)}
-        markedDates={markedDates}
-        style={[styles.calendar, isTablet && styles.calendarTablet]}
-        theme={{
-          selectedDayBackgroundColor: theme.primary,
-          todayTextColor: theme.primary,
-          arrowColor: theme.primary,
-        }}
-      />
-
-      {/* Cap status and Pro upsell */}
-      <View style={{ alignItems: 'center', marginBottom: isTablet ? 10 : 8 }}>
-        <Text style={[styles.capNotice, isTablet && styles.capNoticeTablet]}>
-          {isPro
-            ? 'Unlimited calendar planning with Pro!'
-            : `${Object.keys(plannedOutfits).length} / ${FREE_LIMITS.planner} planned events`}
+        <Text
+          style={[
+            t.textStyles.h2,
+            {
+              textAlign: "center",
+              marginVertical: isTablet ? t.spacing(2) : t.spacing(1.5),
+              marginTop: isTablet ? t.spacing(6) : t.spacing(4),
+              color: t.colors.textPrimary,
+              fontWeight: "700",
+            },
+          ]}
+        >
+          Outfit Calendar
         </Text>
-        {!isPro && atFreeLimit && (
-          <TouchableOpacity
-            style={[styles.upgradeButton, isTablet && styles.upgradeButtonTablet]}
-            onPress={() =>
-              navigation.navigate('Subscription', {
-                onProUpgrade: fetchProStatus,
-              })
-            }
-          >
-            <Text style={[styles.upgradeText, isTablet && styles.upgradeTextTablet]}>
-              Go Pro for Unlimited Events
+
+        <View
+          style={{
+            marginHorizontal: isTablet ? t.spacing(2) : t.spacing(0),
+            marginBottom: isTablet ? t.spacing(2) : t.spacing(2),
+          }}
+        >
+          <Calendar
+            onDayPress={(day: DateData) => {
+              setSuggestion(null);
+              setSelectedDate(day.dateString);
+            }}
+            markedDates={markedDates}
+            style={{
+              borderRadius: t.radius.lg,
+              backgroundColor: t.colors.white,
+              overflow: "hidden",
+            }}
+            theme={{
+              calendarBackground: t.colors.white,
+              textSectionTitleColor: t.colors.textSecondary,
+              monthTextColor: t.colors.textPrimary,
+              dayTextColor: t.colors.textPrimary,
+              selectedDayBackgroundColor: t.colors.primary,
+              todayTextColor: t.colors.primary,
+              arrowColor: t.colors.primary,
+            }}
+          />
+        </View>
+
+        {/* Cap status and Pro upsell */}
+        <View style={{ alignItems: "center", marginBottom: isTablet ? 10 : 8 }}>
+          <Text style={[t.textStyles.small, { color: t.colors.textSecondary }]}>
+            {isPro
+              ? "Unlimited calendar planning with Pro!"
+              : `${Object.keys(plannedOutfits).length} / ${FREE_LIMITS.planner} planned events`}
+          </Text>
+          {!isPro && atFreeLimit && (
+            <PrimaryButton
+              title="Go Pro for Unlimited Events"
+              onPress={() =>
+                navigation.navigate("Subscription", {
+                  onProUpgrade: fetchProStatus,
+                })
+              }
+              style={{
+                marginTop: t.spacing(1),
+                paddingHorizontal: isTablet ? t.spacing(5) : t.spacing(3),
+              }}
+            />
+          )}
+        </View>
+
+        {selectedDate ? (
+          <View style={{ paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(3), flex: 1 }}>
+            <Text
+              style={[
+                t.textStyles.body,
+                {
+                  fontWeight: "700",
+                  color: t.colors.textPrimary,
+                  marginBottom: t.spacing(1),
+                },
+              ]}
+            >
+              Date: {selectedDate}
             </Text>
-          </TouchableOpacity>
+
+            {planned ? (
+              <>
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    {
+                      color: t.colors.textSecondary,
+                      marginBottom: t.spacing(1),
+                      fontWeight: "600",
+                    },
+                  ]}
+                >
+                  Planned Outfit:
+                </Text>
+                <FlatList
+                  data={planned}
+                  keyExtractor={(item) => item.id}
+                  renderItem={renderOutfitItem}
+                  contentContainerStyle={{ paddingBottom: t.spacing(1) }}
+                  showsVerticalScrollIndicator={false}
+                />
+                <View style={{ flexDirection: "row", gap: t.spacing(1), marginTop: t.spacing(1) }}>
+                  <SecondaryButton
+                    title="Suggest New"
+                    onPress={handleSuggestOutfit}
+                    style={{ flex: 1 }}
+                  />
+                  <SecondaryButton
+                    title="Remove Plan"
+                    onPress={handleRemovePlanned}
+                    style={{
+                      flex: 1,
+                      backgroundColor: withAlpha(t.colors.danger, 0.12),
+                      borderColor: withAlpha(t.colors.danger, 0.4),
+                    }}
+                    textStyle={{ color: t.colors.danger, fontWeight: "700" }}
+                  />
+                </View>
+              </>
+            ) : suggestion ? (
+              <>
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    {
+                      color: t.colors.textSecondary,
+                      marginBottom: t.spacing(1),
+                      fontWeight: "600",
+                    },
+                  ]}
+                >
+                  Suggested Outfit:
+                </Text>
+                <FlatList
+                  data={suggestion}
+                  keyExtractor={(item) => item.id}
+                  renderItem={renderOutfitItem}
+                  contentContainerStyle={{ paddingBottom: t.spacing(1) }}
+                  showsVerticalScrollIndicator={false}
+                />
+                <PrimaryButton
+                  title={canPlanMore ? "Save Outfit" : "Go Pro for More"}
+                  onPress={handleSaveOutfit}
+                  disabled={loading || !canPlanMore}
+                  style={{ marginTop: t.spacing(1) }}
+                />
+              </>
+            ) : (
+              <PrimaryButton
+                title={loading ? "Suggesting…" : "Suggest Outfit"}
+                onPress={handleSuggestOutfit}
+                disabled={loading}
+              />
+            )}
+
+            {loading && (
+              <ActivityIndicator style={{ marginTop: t.spacing(1) }} color={t.colors.primary} />
+            )}
+          </View>
+        ) : (
+          <Text
+            style={[
+              t.textStyles.body,
+              {
+                marginTop: t.spacing(2),
+                textAlign: "center",
+                color: t.colors.textSecondary,
+                paddingHorizontal: t.spacing(3),
+              },
+            ]}
+          >
+            Tap a date to view or plan an outfit.
+          </Text>
         )}
       </View>
-
-      {selectedDate ? (
-        <View style={styles.section}>
-          <Text style={[styles.selectedDateText, isTablet && styles.selectedDateTextTablet]}>
-            Date: {selectedDate}
-          </Text>
-
-          {planned ? (
-            <>
-              <Text style={[styles.outfitSectionTitle, isTablet && styles.outfitSectionTitleTablet]}>
-                Planned Outfit:
-              </Text>
-              <FlatList
-                data={planned}
-                keyExtractor={(item) => item.id}
-                renderItem={renderOutfitItem}
-                contentContainerStyle={styles.outfitList}
-              />
-            </>
-          ) : suggestion ? (
-            <>
-              <Text style={[styles.outfitSectionTitle, isTablet && styles.outfitSectionTitleTablet]}>
-                Suggested Outfit:
-              </Text>
-              <FlatList
-                data={suggestion}
-                keyExtractor={(item) => item.id}
-                renderItem={renderOutfitItem}
-                contentContainerStyle={styles.outfitList}
-              />
-              <TouchableOpacity
-                style={[
-                  styles.button,
-                  loading && styles.disabledButton,
-                  !canPlanMore && { opacity: 0.7 },
-                  isTablet && styles.buttonTablet,
-                ]}
-                onPress={handleSaveOutfit}
-                disabled={loading || !canPlanMore}
-              >
-                <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>
-                  {canPlanMore ? 'Save Outfit' : 'Go Pro for More'}
-                </Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <TouchableOpacity
-              style={[styles.button, loading && styles.disabledButton, isTablet && styles.buttonTablet]}
-              onPress={handleSuggestOutfit}
-              disabled={loading}
-            >
-              <Text style={[styles.buttonText, isTablet && styles.buttonTextTablet]}>Suggest Outfit</Text>
-            </TouchableOpacity>
-          )}
-
-          {loading && <ActivityIndicator style={{ marginTop: 12 }} color={theme.primary} />}
-        </View>
-      ) : (
-        <Text style={[styles.instruction, isTablet && styles.instructionTablet]}>
-          Tap a date to view or plan an outfit.
-        </Text>
-      )}
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16, backgroundColor: theme.white },
-
-  backButton: {
-    position: 'absolute',
+  backButtonBase: {
+    position: "absolute",
     top: 12,
     left: 5,
     zIndex: 20,
-    backgroundColor: theme.white,
     borderRadius: 24,
     padding: 4,
     elevation: 2,
@@ -380,68 +526,11 @@ const styles = StyleSheet.create({
     left: 28,
     padding: 12,
   },
-
-  header: { fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginVertical: 10, marginTop: 36, color: theme.black },
-  headerTablet: { fontSize: 34, marginTop: 60, marginBottom: 16 },
-
-  calendar: { borderRadius: 12, marginBottom: 20 },
-  calendarTablet: { marginHorizontal: 12, marginBottom: 28 },
-
-  section: { marginTop: 10 },
-  selectedDateText: { fontSize: 16, fontWeight: '600', marginBottom: 10, color: theme.black },
-  selectedDateTextTablet: { fontSize: 20, marginBottom: 14 },
-
-  instruction: { marginTop: 20, textAlign: 'center', fontSize: 16, color: theme.muted },
-  instructionTablet: { fontSize: 20, marginTop: 28 },
-
-  outfitSectionTitle: { fontSize: 16, fontWeight: 'bold', marginBottom: 6, color: theme.black },
-  outfitSectionTitleTablet: { fontSize: 20, marginBottom: 10 },
-
-  outfitList: { paddingBottom: 8 },
   outfitItem: {
-    paddingVertical: 6,
+    paddingVertical: 8,
     paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#f0f4fc',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 8,
   },
-  outfitText: { fontSize: 15, color: theme.black },
-  scoreText: { fontSize: 12, color: theme.muted },
-
-  button: {
-    marginTop: 14,
-    backgroundColor: theme.primary,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  buttonTablet: {
-    paddingVertical: 18,
-    borderRadius: 12,
-  },
-  disabledButton: {
-    backgroundColor: '#9dc8fd',
-  },
-  buttonText: { color: theme.white, fontWeight: '600', fontSize: 16 },
-  buttonTextTablet: { fontSize: 20, letterSpacing: 0.3 },
-
-  capNotice: { color: theme.muted, fontSize: 14, marginBottom: 2 },
-  capNoticeTablet: { fontSize: 18, marginBottom: 4 },
-
-  upgradeButton: {
-    marginTop: 10,
-    backgroundColor: theme.primary,
-    paddingHorizontal: 28,
-    paddingVertical: 13,
-    borderRadius: 8,
-    alignSelf: 'center',
-  },
-  upgradeButtonTablet: {
-    paddingHorizontal: 44,
-    paddingVertical: 18,
-    borderRadius: 12,
-    marginTop: 14,
-  },
-  upgradeText: { color: theme.white, fontWeight: 'bold', fontSize: 16, letterSpacing: 0.3, textAlign: 'center' },
-  upgradeTextTablet: { fontSize: 20, letterSpacing: 0.4 },
 });

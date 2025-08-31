@@ -8,25 +8,22 @@ import {
   Alert,
   ScrollView,
   Animated,
-  StatusBar,
   StyleSheet,
   Switch,
   TextInput,
   TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  Keyboard,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import * as FileSystem from "expo-file-system"; // NEW: to compute MD5 of local image
+import * as FileSystem from "expo-file-system"; // for MD5 of local image
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
-import {
-  collection,
-  addDoc,
-  setDoc,
-  getDocs,
-} from "firebase/firestore";
+import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
 import { categoryMap } from "../utils/categoryMap.ts";
@@ -156,7 +153,7 @@ function logStorageError(e: any) {
 }
 
 // —— Visual helpers for grid overlay
-function gridLineStyle(t: ReturnType<typeof useTheme>) {
+function gridLineStyle() {
   return {
     position: "absolute" as const,
     top: 0,
@@ -165,7 +162,7 @@ function gridLineStyle(t: ReturnType<typeof useTheme>) {
     backgroundColor: withAlpha("#FFFFFF", 0.65),
   };
 }
-function gridDotStyle(t: ReturnType<typeof useTheme>) {
+function gridDotStyle() {
   return {
     position: "absolute" as const,
     width: 4,
@@ -228,7 +225,7 @@ type ExistingItem = {
   category?: string;
   color?: string;
   imageUrl?: string;
-  imageHash?: string; // NEW
+  imageHash?: string;
 };
 
 export default function AddItemScreen() {
@@ -251,27 +248,39 @@ export default function AddItemScreen() {
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [hexInput, setHexInput] = useState<string>("");
 
-  // NEW: local cache of existing items for duplicate checks
+  // local cache of existing items for duplicate checks
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const savingRef = useRef(false); // debounce guard for save
+  const mountedRef = useRef(true);
 
   const atCap = useMemo(
     () => !isPro && wardrobeCount >= FREE_LIMITS.wardrobeItems,
     [isPro, wardrobeCount]
   );
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const fetchWardrobeCountAndPro = useCallback(async () => {
     try {
       const uid = auth.currentUser?.uid;
       if (!uid) {
+        if (!mountedRef.current) return;
         setWardrobeCount(0);
         setExistingItems([]);
         setIsPro(false);
         return;
       }
       const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
+      if (!mountedRef.current) return;
       setWardrobeCount(snap.size);
+
       // Light cache of existing items (id, category, color, hash if present)
       const items: ExistingItem[] = [];
       snap.forEach((doc) => {
@@ -281,16 +290,17 @@ export default function AddItemScreen() {
           category: d?.category || "",
           color: d?.color || "",
           imageUrl: d?.imageUrl || "",
-          imageHash: d?.imageHash || "", // may not exist yet on older docs
+          imageHash: d?.imageHash || "",
         });
       });
       setExistingItems(items);
 
       // RevenueCat
-      // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
+      if (!mountedRef.current) return;
       setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
     } catch {
+      if (!mountedRef.current) return;
       setIsPro(false);
     }
   }, []);
@@ -368,6 +378,7 @@ export default function AddItemScreen() {
             .slice(0, 8);
           setAiPalette(cleaned);
         } else {
+          // fallback palette from names
           const fromName = suggestLikely(rawCol, colorList).slice(0, 6);
           const popularBasics = ["Black", "White", "Gray", "Navy", "Beige", "Brown"].filter(
             (n) => !fromName.includes(n)
@@ -378,7 +389,7 @@ export default function AddItemScreen() {
       } catch (e: any) {
         Alert.alert("Image analysis failed", e?.message || String(e));
       } finally {
-        setAnalyzing(false);
+        if (mountedRef.current) setAnalyzing(false);
       }
     },
     []
@@ -451,12 +462,8 @@ export default function AddItemScreen() {
     return { ok: true, finalCategory, finalColor };
   }
 
-  // ---------- Duplicate detection helpers (NEW) ----------
-  function findDuplicates(
-    finalCategory: string,
-    finalColor: string,
-    imageHash?: string | null
-  ) {
+  // ---------- Duplicate detection helpers ----------
+  function findDuplicates(finalCategory: string, finalColor: string, imageHash?: string | null) {
     const byHash = imageHash
       ? existingItems.find((it) => it.imageHash && it.imageHash === imageHash)
       : undefined;
@@ -482,8 +489,7 @@ export default function AddItemScreen() {
     if (byMeta) lines.push(`• You already have a ${finalColor} ${finalCategory}.`);
 
     const message =
-      (lines.join("\n") || "This looks similar to an existing item.") +
-      "\n\nAdd it anyway?";
+      (lines.join("\n") || "This looks similar to an existing item.") + "\n\nAdd it anyway?";
 
     return await new Promise<boolean>((resolve) => {
       Alert.alert(
@@ -499,36 +505,44 @@ export default function AddItemScreen() {
   }
 
   const handleSave = async () => {
-    if (atCap) {
-      Alert.alert(
-        "Upgrade Required",
-        `Free accounts can add up to ${FREE_LIMITS.wardrobeItems} wardrobe items. Upgrade to Pro for unlimited items.`,
-        [
-          {
-            text: "Go Pro",
-            onPress: () =>
-              navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro }),
-          },
-          { text: "Cancel", style: "cancel" },
-        ]
-      );
-      return;
-    }
+    if (savingRef.current) return; // debounce
+    savingRef.current = true;
 
-    // Auto-pick if needed
-    const ready = ensureSelections();
-    if (!ready.ok) {
-      Alert.alert("Missing Info", "Please select a category and color (we couldn’t confidently auto-select).");
-      return;
-    }
-
-    if (!image) {
-      Alert.alert("Missing Photo", "Please add a photo of the item.");
-      return;
-    }
-
-    setUploading(true);
     try {
+      if (atCap) {
+        Alert.alert(
+          "Upgrade Required",
+          `Free accounts can add up to ${FREE_LIMITS.wardrobeItems} wardrobe items. Upgrade to Pro for unlimited items.`,
+          [
+            {
+              text: "Go Pro",
+              onPress: () =>
+                navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro }),
+            },
+            { text: "Cancel", style: "cancel" },
+          ]
+        );
+        return;
+      }
+
+      // Auto-pick if needed
+      const ready = ensureSelections();
+      if (!ready.ok) {
+        Alert.alert(
+          "Missing Info",
+          "Please select a category and color (we couldn’t confidently auto-select)."
+        );
+        return;
+      }
+
+      if (!image) {
+        Alert.alert("Missing Photo", "Please add a photo of the item.");
+        return;
+      }
+
+      setUploading(true);
+      Keyboard.dismiss();
+
       const uid = auth.currentUser?.uid;
       if (!uid) throw new Error("User not authenticated.");
 
@@ -548,7 +562,7 @@ export default function AddItemScreen() {
         // continue with original URI if manipulation fails
       }
 
-      // ---- Compute MD5 hash of the local file for duplicate detection (NEW)
+      // ---- Compute MD5 hash of the local file for duplicate detection
       let imageHash: string | null = null;
       try {
         const info = await FileSystem.getInfoAsync(finalUri, { md5: true });
@@ -557,10 +571,9 @@ export default function AddItemScreen() {
         imageHash = null;
       }
 
-      // ---- Ask user if they want to proceed when duplicates are detected (NEW)
+      // ---- Ask user if they want to proceed when duplicates are detected
       const proceed = await confirmIfDuplicate(ready.finalCategory, ready.finalColor, imageHash);
       if (!proceed) {
-        setUploading(false);
         return;
       }
 
@@ -570,7 +583,6 @@ export default function AddItemScreen() {
 
       const storagePath = `wardrobeItems/${uid}/${Date.now()}.jpg`;
       const refPath = ref(storage, storagePath);
-
       const contentType =
         blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
 
@@ -584,7 +596,7 @@ export default function AddItemScreen() {
         category: ready.finalCategory,
         color: ready.finalColor,
         imageUrl,
-        imageHash: imageHash || "", // NEW: store hash for future quick checks
+        imageHash: imageHash || "",
         confidence,
         aiRawColor,
         aiRawCategory,
@@ -594,6 +606,7 @@ export default function AddItemScreen() {
       // Attach ID for convenience
       await setDoc(docRef, { id: docRef.id }, { merge: true });
 
+      if (!mountedRef.current) return;
       setAddSuccess(true);
       setWardrobeCount((count) => count + 1);
       // Keep our in-memory cache fresh for the *next* add
@@ -612,7 +625,8 @@ export default function AddItemScreen() {
       logStorageError(e);
       Alert.alert("Error", e?.message || "Failed to save item (see logs).");
     } finally {
-      setUploading(false);
+      if (mountedRef.current) setUploading(false);
+      savingRef.current = false;
     }
   };
 
@@ -636,385 +650,393 @@ export default function AddItemScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
-      <StatusBar barStyle="dark-content" />
-      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-        <Header onBack={() => navigation.goBack()} />
+      {/* Root keyboard handler to keep inputs visible */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
+      >
+        <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+          <Header onBack={() => navigation.goBack()} />
 
-        <ScrollView
-          contentContainerStyle={{
-            paddingHorizontal: t.spacing(2),
-            paddingTop: t.spacing(2),
-            paddingBottom: t.spacing(4),
-          }}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Pro Cap Banner */}
-          {atCap && (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                backgroundColor: withAlpha(t.colors.primary, 0.12),
-                borderRadius: t.radius.lg,
-                padding: t.spacing(1.5),
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: withAlpha(t.colors.primary, 0.25),
-                marginBottom: t.spacing(2),
-              }}
+          <ScrollView
+            contentContainerStyle={{
+              paddingHorizontal: t.spacing(2),
+              paddingTop: t.spacing(2),
+              paddingBottom: t.spacing(4),
+            }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Pro Cap Banner */}
+            {atCap && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  backgroundColor: withAlpha(t.colors.primary, 0.12),
+                  borderRadius: t.radius.lg,
+                  padding: t.spacing(1.5),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: withAlpha(t.colors.primary, 0.25),
+                  marginBottom: t.spacing(2),
+                }}
+              >
+                <Ionicons name="lock-closed" size={20} color={t.colors.primary} style={{ marginRight: t.spacing(1) }} />
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary, flex: 1 }]}>
+                  You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}). Upgrade to add more items.
+                </Text>
+                <PrimaryButton
+                  title="Go Pro"
+                  onPress={() =>
+                    navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro })
+                  }
+                  style={{ height: 40, paddingHorizontal: t.spacing(2), borderRadius: t.radius.md }}
+                />
+              </View>
+            )}
+
+            {/* Image actions */}
+            <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
+              <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
+              <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
+            </View>
+
+            {/* AI activity inline */}
+            {analyzing && (
+              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
+                <ActivityIndicator />
+                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
+                  Analyzing image…
+                </Text>
+              </View>
+            )}
+
+            {/* Image preview card + grid toggle + retake */}
+            {!!image && (
+              <View
+                style={{
+                  backgroundColor: t.colors.cardBackground,
+                  borderRadius: t.radius.lg,
+                  padding: t.spacing(2),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: withAlpha(t.colors.muted, 0.2),
+                  marginBottom: t.spacing(2),
+                }}
+              >
+                <View style={{ position: "relative" }}>
+                  <Image
+                    source={{ uri: image }}
+                    style={{ width: "100%", height: 260, borderRadius: t.radius.md, backgroundColor: withAlpha("#000", 0.05) }}
+                  />
+                  {/* Rule-of-thirds grid overlay */}
+                  {showGrid && (
+                    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
+                      {/* Vertical lines */}
+                      <View style={[gridLineStyle(), { left: "33.33%" }]} />
+                      <View style={[gridLineStyle(), { left: "66.66%" }]} />
+                      {/* Horizontal lines */}
+                      <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "33.33%" }]} />
+                      <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "66.66%" }]} />
+                      {/* Center guide */}
+                      <View style={[gridDotStyle(), { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] }]} />
+                    </View>
+                  )}
+                </View>
+
+                <View style={{ flexDirection: "row", alignItems: "center", marginTop: t.spacing(1) }}>
+                  <Switch
+                    value={showGrid}
+                    onValueChange={setShowGrid}
+                    trackColor={{ true: withAlpha(t.colors.primary, 0.4), false: withAlpha(t.colors.muted, 0.2) }}
+                    thumbColor={showGrid ? t.colors.primary : "#f4f3f4"}
+                  />
+                  <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
+                    Show alignment grid
+                  </Text>
+                  <View style={{ flex: 1 }} />
+                  <SecondaryButton
+                    title="Retake"
+                    onPress={takePhoto}
+                    style={{ height: 40, paddingHorizontal: t.spacing(2) }}
+                  />
+                </View>
+
+                {confidence !== null && (
+                  <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
+                    AI confidence: {(confidence * 100).toFixed(1)}%
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {/* AI findings */}
+            {(aiRawColor || aiRawCategory) && (
+              <View style={{ marginBottom: t.spacing(1) }}>
+                {!!aiRawColor && (
+                  <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                    AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
+                  </Text>
+                )}
+                {!!aiRawCategory && (
+                  <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                    AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {/* Dominant Palette (from AI or fallback) */}
+            {aiPalette.length > 0 && (
+              <View style={{ marginBottom: t.spacing(2) }}>
+                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                  Suggested Palette
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                  {aiPalette.map((p, idx) => (
+                    <SecondaryButton
+                      key={`${p.hex}-${idx}`}
+                      title={p.name ? `${p.name}` : p.hex}
+                      onPress={() => {
+                        const knownName =
+                          Object.keys(colorSwatchHex).find(
+                            (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
+                          ) || "";
+                        if (knownName) {
+                          setColor(knownName);
+                          setHexInput(colorSwatchHex[knownName]);
+                        } else {
+                          setColor(p.name || "Custom");
+                          setHexInput(p.hex.toUpperCase());
+                        }
+                      }}
+                      style={{
+                        backgroundColor: p.hex,
+                        marginRight: t.spacing(1),
+                        marginBottom: t.spacing(1),
+                        borderColor: "transparent",
+                      }}
+                      textStyle={{ color: contrastText(p.hex), fontWeight: "700" }}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Extra suggestions (name-based) */}
+            {suggestedCol.length > 0 && (
+              <View style={{ marginBottom: t.spacing(1) }}>
+                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                  Quick Picks
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                  {suggestedCol.map((col) => (
+                    <SecondaryButton
+                      key={col}
+                      title={col}
+                      onPress={() => {
+                        setColor(col);
+                        setHexInput((colorSwatchHex[col] || "#").toUpperCase());
+                      }}
+                      style={{
+                        backgroundColor: colorSwatchHex[col] || t.colors.background,
+                        marginRight: t.spacing(1),
+                        marginBottom: t.spacing(1),
+                        borderColor: "transparent",
+                      }}
+                      textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Category Picker */}
+            <Text
+              style={[
+                t.textStyles.h3,
+                { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+              ]}
             >
-              <Ionicons name="lock-closed" size={20} color={t.colors.primary} style={{ marginRight: t.spacing(1) }} />
-              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, flex: 1 }]}>
-                You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}). Upgrade to add more items.
-              </Text>
-              <PrimaryButton
-                title="Go Pro"
-                onPress={() =>
-                  navigation.navigate("Subscription", { onProUpgrade: fetchWardrobeCountAndPro })
-                }
-                style={{ height: 40, paddingHorizontal: t.spacing(2), borderRadius: t.radius.md }}
-              />
-            </View>
-          )}
-
-          {/* Image actions */}
-          <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
-            <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
-            <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
-          </View>
-
-          {/* AI activity inline */}
-          {analyzing && (
-            <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
-              <ActivityIndicator />
-              <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
-                Analyzing image…
-              </Text>
-            </View>
-          )}
-
-          {/* Image preview card + grid toggle + retake */}
-          {!!image && (
+              Category
+            </Text>
             <View
               style={{
                 backgroundColor: t.colors.cardBackground,
-                borderRadius: t.radius.lg,
-                padding: t.spacing(2),
+                borderRadius: t.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
-                borderColor: withAlpha(t.colors.muted, 0.2),
-                marginBottom: t.spacing(2),
+                borderColor: withAlpha(t.colors.muted, 0.25),
+                overflow: "hidden",
               }}
             >
-              <View style={{ position: "relative" }}>
-                <Image
-                  source={{ uri: image }}
-                  style={{ width: "100%", height: 260, borderRadius: t.radius.md, backgroundColor: withAlpha("#000", 0.05) }}
-                />
-                {/* Rule-of-thirds grid overlay */}
-                {showGrid && (
-                  <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
-                    {/* Vertical lines */}
-                    <View style={[gridLineStyle(t), { left: "33.33%" }]} />
-                    <View style={[gridLineStyle(t), { left: "66.66%" }]} />
-                    {/* Horizontal lines */}
-                    <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "33.33%" }]} />
-                    <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "66.66%" }]} />
-                    {/* Center guide */}
-                    <View style={[gridDotStyle(t), { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] }]} />
-                  </View>
-                )}
-              </View>
-
-              <View style={{ flexDirection: "row", alignItems: "center", marginTop: t.spacing(1) }}>
-                <Switch
-                  value={showGrid}
-                  onValueChange={setShowGrid}
-                  trackColor={{ true: withAlpha(t.colors.primary, 0.4), false: withAlpha(t.colors.muted, 0.2) }}
-                  thumbColor={showGrid ? t.colors.primary : "#f4f3f4"}
-                />
-                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
-                  Show alignment grid
-                </Text>
-                <View style={{ flex: 1 }} />
-                <SecondaryButton
-                  title="Retake"
-                  onPress={takePhoto}
-                  style={{ height: 40, paddingHorizontal: t.spacing(2) }}
-                />
-              </View>
-
-              {confidence !== null && (
-                <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
-                  AI confidence: {(confidence * 100).toFixed(1)}%
-                </Text>
-              )}
-            </View>
-          )}
-
-          {/* AI findings */}
-          {(aiRawColor || aiRawCategory) && (
-            <View style={{ marginBottom: t.spacing(1) }}>
-              {!!aiRawColor && (
-                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                  AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
-                </Text>
-              )}
-              {!!aiRawCategory && (
-                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                  AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
-                </Text>
-              )}
-            </View>
-          )}
-
-          {/* Dominant Palette (from AI or fallback) */}
-          {aiPalette.length > 0 && (
-            <View style={{ marginBottom: t.spacing(2) }}>
-              <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
-                Suggested Palette
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                {aiPalette.map((p, idx) => (
-                  <SecondaryButton
-                    key={`${p.hex}-${idx}`}
-                    title={p.name ? `${p.name}` : p.hex}
-                    onPress={() => {
-                      const knownName =
-                        Object.keys(colorSwatchHex).find(
-                          (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
-                        ) || "";
-                      if (knownName) {
-                        setColor(knownName);
-                        setHexInput(colorSwatchHex[knownName]);
-                      } else {
-                        setColor(p.name || "Custom");
-                        setHexInput(p.hex.toUpperCase());
-                      }
-                    }}
-                    style={{
-                      backgroundColor: p.hex,
-                      marginRight: t.spacing(1),
-                      marginBottom: t.spacing(1),
-                      borderColor: "transparent",
-                    }}
-                    textStyle={{ color: contrastText(p.hex), fontWeight: "700" }}
-                  />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Extra suggestions (name-based) */}
-          {suggestedCol.length > 0 && (
-            <View style={{ marginBottom: t.spacing(1) }}>
-              <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
-                Quick Picks
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                {suggestedCol.map((col) => (
-                  <SecondaryButton
-                    key={col}
-                    title={col}
-                    onPress={() => {
-                      setColor(col);
-                      setHexInput((colorSwatchHex[col] || "#").toUpperCase());
-                    }}
-                    style={{
-                      backgroundColor: colorSwatchHex[col] || t.colors.background,
-                      marginRight: t.spacing(1),
-                      marginBottom: t.spacing(1),
-                      borderColor: "transparent",
-                    }}
-                    textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
-                  />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Category Picker */}
-          <Text
-            style={[
-              t.textStyles.h3,
-              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
-            ]}
-          >
-            Category
-          </Text>
-          <View
-            style={{
-              backgroundColor: t.colors.cardBackground,
-              borderRadius: t.radius.md,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: withAlpha(t.colors.muted, 0.25),
-              overflow: "hidden",
-            }}
-          >
-            <Picker
-              selectedValue={category ? category : CAT_PLACEHOLDER}
-              onValueChange={(val) => {
-                if (val === CAT_PLACEHOLDER) return; // ignore placeholder taps
-                setCategory(val);
-              }}
-              enabled={!!image}
-              mode="dropdown"
-              dropdownIconColor={t.colors.textPrimary}
-              style={{
-                color: t.colors.textPrimary,
-                backgroundColor: t.colors.white,
-                height: 48,
-              }}
-              itemStyle={{
-                color: t.colors.textPrimary,
-              }}
-            >
-              <Picker.Item
-                label="Select Category"
-                value={CAT_PLACEHOLDER}
-                color={withAlpha(t.colors.textSecondary, 0.75)}
-              />
-              {categories.map((cat) => (
-                <Picker.Item key={cat} label={cat} value={cat} color={t.colors.textPrimary} />
-              ))}
-            </Picker>
-          </View>
-
-          {/* Color Swatches */}
-          <Text
-            style={[
-              t.textStyles.h3,
-              { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
-            ]}
-          >
-            Color
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
-            {colorList.map((col) => {
-              const selected = color === col;
-              const bg = colorSwatchHex[col];
-              return (
-                <SecondaryButton
-                  key={col}
-                  title={selected ? `✓ ${col}` : col}
-                  onPress={() => {
-                    setColor(col);
-                    setHexInput((bg || "").toUpperCase());
-                  }}
-                  style={{
-                    backgroundColor: bg,
-                    borderColor: selected ? t.colors.accent : "transparent",
-                    marginRight: t.spacing(1),
-                    marginBottom: t.spacing(1),
-                  }}
-                  textStyle={{ color: contrastText(bg), fontWeight: "700" }}
-                />
-              );
-            })}
-          </View>
-
-          {/* Manual HEX entry */}
-          <View
-            style={{
-              marginTop: t.spacing(1),
-              backgroundColor: t.colors.cardBackground,
-              borderRadius: t.radius.md,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: withAlpha(t.colors.muted, 0.25),
-              padding: t.spacing(1.5),
-            }}
-          >
-            <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
-              Or enter a HEX color
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <View
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 6,
-                  backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: withAlpha(t.colors.muted, 0.3),
-                  marginRight: 8,
+              <Picker
+                selectedValue={category ? category : CAT_PLACEHOLDER}
+                onValueChange={(val) => {
+                  if (val === CAT_PLACEHOLDER) return; // ignore placeholder taps
+                  setCategory(val);
                 }}
-              />
-              <TextInput
-                value={hexInput}
-                onChangeText={setHexInput}
-                placeholder="#RRGGBB"
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={7}
+                enabled={!!image}
+                mode="dropdown"
+                dropdownIconColor={t.colors.textPrimary}
                 style={{
-                  flex: 1,
-                  height: 44,
-                  borderRadius: 8,
-                  paddingHorizontal: 12,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: withAlpha(t.colors.muted, 0.3),
+                  color: t.colors.textPrimary,
                   backgroundColor: t.colors.white,
+                  height: 48,
+                }}
+                itemStyle={{
                   color: t.colors.textPrimary,
                 }}
-              />
-              <PrimaryButton
-                title="Use HEX"
-                onPress={() => {
-                  const norm = normalizeHex(hexInput);
-                  if (!norm) {
-                    Alert.alert("Invalid HEX", "Enter a color like #112233 or #123.");
-                    return;
-                  }
-                  setColor("Custom");
-                  setHexInput(norm);
-                }}
-                style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
-              />
+              >
+                <Picker.Item
+                  label="Select Category"
+                  value={CAT_PLACEHOLDER}
+                  color={withAlpha(t.colors.textSecondary, 0.75)}
+                />
+                {categories.map((cat) => (
+                  <Picker.Item key={cat} label={cat} value={cat} color={t.colors.textPrimary} />
+                ))}
+              </Picker>
             </View>
-            {!hexIsValid && hexInput.length > 0 && (
-              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
-                Invalid HEX — try formats like #1A2B3C or #ABC
+
+            {/* Color Swatches */}
+            <Text
+              style={[
+                t.textStyles.h3,
+                { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+              ]}
+            >
+              Color
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
+              {colorList.map((col) => {
+                const selected = color === col;
+                const bg = colorSwatchHex[col];
+                return (
+                  <SecondaryButton
+                    key={col}
+                    title={selected ? `✓ ${col}` : col}
+                    onPress={() => {
+                      setColor(col);
+                      setHexInput((bg || "").toUpperCase());
+                    }}
+                    style={{
+                      backgroundColor: bg,
+                      borderColor: selected ? t.colors.accent : "transparent",
+                      marginRight: t.spacing(1),
+                      marginBottom: t.spacing(1),
+                    }}
+                    textStyle={{ color: contrastText(bg), fontWeight: "700" }}
+                  />
+                );
+              })}
+            </View>
+
+            {/* Manual HEX entry */}
+            <View
+              style={{
+                marginTop: t.spacing(1),
+                backgroundColor: t.colors.cardBackground,
+                borderRadius: t.radius.md,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: withAlpha(t.colors.muted, 0.25),
+                padding: t.spacing(1.5),
+              }}
+            >
+              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
+                Or enter a HEX color
               </Text>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 6,
+                    backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: withAlpha(t.colors.muted, 0.3),
+                    marginRight: 8,
+                  }}
+                />
+                <TextInput
+                  value={hexInput}
+                  onChangeText={setHexInput}
+                  placeholder="#RRGGBB"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={7}
+                  returnKeyType="done"
+                  onSubmitEditing={Keyboard.dismiss}
+                  style={{
+                    flex: 1,
+                    height: 44,
+                    borderRadius: 8,
+                    paddingHorizontal: 12,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: withAlpha(t.colors.muted, 0.3),
+                    backgroundColor: t.colors.white,
+                    color: t.colors.textPrimary,
+                  }}
+                />
+                <PrimaryButton
+                  title="Use HEX"
+                  onPress={() => {
+                    const norm = normalizeHex(hexInput);
+                    if (!norm) {
+                      Alert.alert("Invalid HEX", "Enter a color like #112233 or #123.");
+                      return;
+                    }
+                    setColor("Custom");
+                    setHexInput(norm);
+                  }}
+                  style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
+                />
+              </View>
+              {!hexIsValid && hexInput.length > 0 && (
+                <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                  Invalid HEX — try formats like #1A2B3C or #ABC
+                </Text>
+              )}
+            </View>
+
+            {/* Save */}
+            <PrimaryButton
+              title={uploading ? "Saving..." : "💾 Save Item"}
+              onPress={handleSave}
+              disabled={uploading || analyzing}
+              style={{ marginTop: t.spacing(2) }}
+            />
+
+            {/* Success message */}
+            {addSuccess && (
+              <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
+                <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
+                  Item added!
+                </Text>
+                <SecondaryButton title="Add Another" onPress={resetForm} />
+              </Animated.View>
             )}
-          </View>
+          </ScrollView>
 
-          {/* Save */}
-          <PrimaryButton
-            title={uploading ? "Saving..." : "💾 Save Item"}
-            onPress={handleSave}
-            disabled={uploading || analyzing}
-            style={{ marginTop: t.spacing(2) }}
-          />
-
-          {/* Success message */}
-          {addSuccess && (
-            <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
-              <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
-                Item added!
-              </Text>
-              <SecondaryButton title="Add Another" onPress={resetForm} />
-            </Animated.View>
+          {/* Upload overlay (single global loader to prevent UI jank) */}
+          {uploading && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                backgroundColor: withAlpha("#000", 0.1),
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <ActivityIndicator size="large" color={t.colors.primary} />
+            </View>
           )}
-        </ScrollView>
-
-        {/* Upload overlay */}
-        {uploading && (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: 0,
-              bottom: 0,
-              backgroundColor: withAlpha("#000", 0.1),
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <ActivityIndicator size="large" color={t.colors.primary} />
-          </View>
-        )}
-      </View>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

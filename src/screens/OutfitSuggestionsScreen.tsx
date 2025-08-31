@@ -1,5 +1,5 @@
 // src/screens/OutfitSuggestionsScreen.tsx
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   View,
   Text,
@@ -8,14 +8,25 @@ import {
   TextInput,
   Image,
   TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "../utils/storage.ts";
 import { auth, db } from "../firebase.ts";
-import { collection, getDocs, getDoc, doc, addDoc } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  addDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+} from "firebase/firestore";
 import Purchases from "react-native-purchases";
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { useNavigation, useRoute, useFocusEffect } from "@react-navigation/native";
 import {
   WardrobeItem,
   WardrobeItemWithScore,
@@ -25,6 +36,7 @@ import { generateOutfitExplanation } from "../utils/explanation.ts";
 import { fetchWeather } from "../utils/weather.ts";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
+import { useUser } from "../context/UserContext.tsx"; // NEW: cached profile
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
@@ -34,18 +46,18 @@ const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
 
 export default function OutfitSuggestionsScreen() {
   const t = useTheme();
-  const userId = auth.currentUser?.uid || undefined;
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
+  const userId = auth.currentUser?.uid || undefined;
+
+  const { profile, loadingProfile } = useUser(); // skin/body cached
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
+  const [firstLoad, setFirstLoad] = useState(true); // wardrobe init
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  // Keep empty string for "Any Occasion" (Picker friendly); convert to undefined as needed
-  const [occasion, setOccasion] = useState<string>("");
+  const [occasion, setOccasion] = useState<string>(""); // "" = Any
   const [weather, setWeather] = useState<string | undefined>();
-  const [skinTone, setSkinTone] = useState<string>("");
-  const [bodyType, setBodyType] = useState<string>("");
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
   const [city, setCity] = useState("Atlanta");
@@ -56,12 +68,16 @@ export default function OutfitSuggestionsScreen() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [explainOpen, setExplainOpen] = useState<boolean>(false);
 
-  const averageScore = (outfit: WardrobeItemWithScore[]) =>
-    Math.round(
-      (outfit.reduce((s, i) => s + (i.score ?? 0), 0) / Math.max(1, outfit.length)) * 100
-    );
+  // ------------ utilities ------------
+  const averageScore = useCallback(
+    (outfit: WardrobeItemWithScore[]) =>
+      Math.round(
+        (outfit.reduce((s, i) => s + (i.score ?? 0), 0) / Math.max(1, outfit.length)) * 100
+      ),
+    []
+  );
 
-  const ensureExplainOpenForFirstRuns = async () => {
+  const ensureExplainOpenForFirstRuns = useCallback(async () => {
     try {
       const raw = await AsyncStorage.getItem(EXPLAIN_LAUNCH_COUNT_KEY);
       const count = raw ? parseInt(raw, 10) : 0;
@@ -74,13 +90,12 @@ export default function OutfitSuggestionsScreen() {
     } catch {
       setExplainOpen(true);
     }
-  };
+  }, []);
 
-  const fetchProAndSavedCount = async () => {
+  const fetchProAndSavedCount = useCallback(async () => {
     try {
-      // @ts-ignore
       const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo.entitlements.active["Pro"]);
+      setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
     } catch {
       setIsPro(false);
     }
@@ -89,9 +104,9 @@ export default function OutfitSuggestionsScreen() {
       const snap = await getDocs(favRef);
       setSavedCount(snap.size);
     }
-  };
+  }, [userId]);
 
-  const fetchFeedbackHistory = async () => {
+  const fetchFeedbackHistory = useCallback(async () => {
     if (!userId) {
       setOutfitHistory([]);
       return;
@@ -106,51 +121,76 @@ export default function OutfitSuggestionsScreen() {
       occasion: d.data().occasion,
     }));
     setOutfitHistory(history);
-  };
+  }, [userId]);
 
+  // ------------ effects ------------
+
+  // Pro status refresh on focus
+  useFocusEffect(
+    useCallback(() => {
+      fetchProAndSavedCount();
+    }, [fetchProAndSavedCount])
+  );
+
+  // Route callback after upgrade
   useEffect(() => {
     if (route.params && typeof route.params.onProUpgrade === "function") {
       fetchProAndSavedCount();
+      // clear it
       navigation.setParams({ onProUpgrade: undefined });
     }
-  }, [route.params]);
+  }, [route.params, navigation, fetchProAndSavedCount]);
 
-  useEffect(() => {
-    fetchProAndSavedCount();
-  }, [userId]);
-
-  useEffect(() => {
-    fetchFeedbackHistory();
-  }, [userId, occasion]);
-
-  useEffect(() => {
-    if (!userId) return;
-    (async () => {
-      try {
-        const profileSnap = await getDoc(doc(db, "users", userId));
-        if (profileSnap.exists()) {
-          const data = profileSnap.data();
-          setSkinTone(data.skinTone || "");
-          setBodyType(data.bodyType || "");
-        }
-        const wardSnap = await getDocs(collection(db, "users", userId, "wardrobeItems"));
-        setWardrobe(wardSnap.docs.map((d) => d.data() as WardrobeItem));
-      } catch (err) {
-        Toast.show({ type: "error", text1: "Error loading wardrobe", text2: String(err) });
-      }
-    })();
-  }, [userId]);
-
+  // First-run explanation
   useEffect(() => {
     ensureExplainOpenForFirstRuns();
-  }, []);
+  }, [ensureExplainOpenForFirstRuns]);
 
+  // Live wardrobe subscription (instant updates; no manual refetch)
   useEffect(() => {
-    if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
-      setLoading(false);
+    if (!userId) {
+      setWardrobe([]);
+      setFirstLoad(false);
       return;
     }
-    setLoading(true);
+    const q = query(
+      collection(db, "users", userId, "wardrobeItems"),
+      orderBy("createdAt", "desc")
+    );
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: WardrobeItem[] = snapshot.docs.map((d) => ({
+          ...(d.data() as any),
+        }));
+        setWardrobe(items);
+        setFirstLoad(false);
+      },
+      (err) => {
+        Toast.show({ type: "error", text1: "Error loading wardrobe", text2: String(err) });
+        setFirstLoad(false);
+      }
+    );
+    return () => unsub();
+  }, [userId]);
+
+  // Feedback history re-load when user/occasion changes (lightweight)
+  useEffect(() => {
+    fetchFeedbackHistory();
+  }, [fetchFeedbackHistory, userId, occasion]);
+
+  // Suggest outfits whenever inputs change
+  const skinTone = profile?.skinTone || "";
+  const bodyType = profile?.bodyType || "";
+
+  useEffect(() => {
+    // If profile not ready or no items, don't block the page — just clear suggestions
+    if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
+      setSuggestions([]);
+      setLoadingSuggestions(false);
+      return;
+    }
+    setLoadingSuggestions(true);
     (async () => {
       try {
         const results = await suggestOutfits(
@@ -165,10 +205,12 @@ export default function OutfitSuggestionsScreen() {
       } catch (err) {
         Toast.show({ type: "error", text1: "Error generating suggestions", text2: String(err) });
       } finally {
-        setLoading(false);
+        setLoadingSuggestions(false);
       }
     })();
-  }, [wardrobe, skinTone, bodyType, occasion, weather, userId, outfitHistory, refreshTick]);
+  }, [userId, skinTone, bodyType, wardrobe, occasion, weather, outfitHistory, refreshTick]);
+
+  // ------------ actions ------------
 
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
     if (!userId) return;
@@ -246,7 +288,8 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // --- Back Button ---
+  // ------------ subcomponents ------------
+
   const BackButton = () => (
     <SecondaryButton
       title="← Back"
@@ -255,7 +298,6 @@ export default function OutfitSuggestionsScreen() {
     />
   );
 
-  // --- Outfit Image ---
   const OutfitImage: React.FC<{ uri: string }> = ({ uri }) => {
     const [imgLoading, setImgLoading] = useState(true);
     const [imgError, setImgError] = useState(false);
@@ -295,234 +337,278 @@ export default function OutfitSuggestionsScreen() {
     );
   };
 
-  // --- Early Exit: Missing Profile ---
-  if (!skinTone || !bodyType) {
+  // ------------ early exits / gates ------------
+
+  if (loadingProfile || firstLoad) {
     return (
-      <View style={{ flex: 1, backgroundColor: t.colors.background, padding: t.spacing(6) }}>
-        <BackButton />
-        <Text style={[t.textStyles.h2, { marginTop: t.spacing(10) }]}>
-          Please complete your profile (skin tone and body type) to get outfit suggestions.
-        </Text>
-      </View>
-    );
-  }
-
-  // --- Pro Gating: Preview ---
-  if (!isPro) {
-    return (
-      <View style={{ flex: 1, backgroundColor: t.colors.background, padding: t.spacing(6) }}>
-        <BackButton />
-        <Text style={[t.textStyles.h1, { marginTop: t.spacing(8) }]}>AI Outfit Suggestions</Text>
-
-        {loading ? (
-          <ActivityIndicator size="large" style={{ marginTop: t.spacing(8) }} />
-        ) : suggestions.length === 0 ? (
-          <Text style={[t.textStyles.body, { marginTop: t.spacing(4) }]}>
-            No suggestions available. Try adding at least a top, bottom, and accessory.
-          </Text>
-        ) : (
-          <>
-            <Text style={[t.textStyles.h3, { marginVertical: t.spacing(4) }]}>
-              Free Preview: Example Suggestion
-            </Text>
-            <FlatList
-              data={suggestions.slice(0, 1)}
-              keyExtractor={(_, index) => `outfit-${index}`}
-              renderItem={({ item: outfit }) => {
-                const explanation = generateOutfitExplanation(
-                  outfit.map((i) => ({
-                    category: i.category,
-                    color: i.color,
-                    score: i.score,
-                  })),
-                  skinTone,
-                  bodyType,
-                  occasion || undefined,
-                  weather
-                );
-                const matchPct = averageScore(outfit);
-                return (
-                  <View
-                    style={{
-                      backgroundColor: t.colors.white,
-                      borderRadius: t.radius.md,
-                      padding: t.spacing(4),
-                      marginBottom: t.spacing(4),
-                    }}
-                  >
-                    <Text style={t.textStyles.body}>Match Quality: {matchPct}%</Text>
-                    <Text style={[t.textStyles.body, { marginBottom: t.spacing(2) }]}>{explanation}</Text>
-                    <FlatList
-                      data={outfit}
-                      horizontal
-                      renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
-                      keyExtractor={(item, idx) => `${item.id}-${idx}`}
-                      showsHorizontalScrollIndicator={false}
-                    />
-                  </View>
-                );
-              }}
-            />
-            <PrimaryButton
-              title="✨ Go Pro"
-              onPress={() =>
-                navigation.navigate("Subscription", {
-                  onProUpgrade: fetchProAndSavedCount,
-                })
-              }
-              style={{ marginTop: t.spacing(6) }}
-            />
-          </>
-        )}
-      </View>
-    );
-  }
-
-  // --- Full Pro Experience ---
-  return (
-    <View style={{ flex: 1, backgroundColor: t.colors.background, padding: t.spacing(6) }}>
-      <BackButton />
-
-      {/* Weather */}
-      <Text style={[t.textStyles.h2, { marginTop: t.spacing(6) }]}>
-        🌤️ Weather-based suggestions (optional)
-      </Text>
-      <TextInput
-        value={city}
-        onChangeText={setCity}
-        placeholder="Enter city..."
-        placeholderTextColor={t.colors.textSecondary}
-        style={{
-          backgroundColor: t.colors.white,
-          borderRadius: t.radius.sm,
-          paddingHorizontal: t.spacing(3),
-          paddingVertical: t.spacing(2),
-          marginTop: t.spacing(2),
-          color: t.colors.textPrimary,
-        }}
-      />
-      <PrimaryButton
-        title={fetchingWeather ? "Fetching..." : "Get Weather"}
-        onPress={handleFetchWeather}
-        disabled={fetchingWeather}
-        style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
-      />
-      {weatherInfo && (
-        <Text style={t.textStyles.body}>
-          {weatherInfo.condition} – {Math.round(weatherInfo.tempF)}°F / {Math.round(weatherInfo.tempC)}°C
-        </Text>
-      )}
-      {weatherError && <Text style={t.textStyles.body}>{weatherError}</Text>}
-
-      {/* Occasion Label */}
-      <Text style={[t.textStyles.small, { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary }]}>
-        Occasion
-      </Text>
-
-      {/* Occasion Picker (fixed text color) */}
-      <View
-        style={{
-          backgroundColor: t.colors.white,
-          borderRadius: t.radius.sm,
-          overflow: "hidden",
-          marginBottom: t.spacing(4),
-          borderWidth: 1,
-          borderColor: t.colors.muted,
-        }}
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
+        edges={["top", "left", "right"]}
       >
-        <Picker
-          selectedValue={occasion}
-          onValueChange={(val) => setOccasion(val)}
-          mode="dropdown"
-          dropdownIconColor={t.colors.textPrimary}
-          style={{
-            color: t.colors.textPrimary,
-            backgroundColor: t.colors.white,
-            height: 48,
-          }}
-        >
-          <Picker.Item label="Any Occasion" value="" color={t.colors.textPrimary} />
-          <Picker.Item label="Casual" value="Casual" color={t.colors.textPrimary} />
-          <Picker.Item label="Formal" value="Formal" color={t.colors.textPrimary} />
-          <Picker.Item label="Business" value="Business" color={t.colors.textPrimary} />
-          <Picker.Item label="Athletic" value="Athletic" color={t.colors.textPrimary} />
-          <Picker.Item label="Party" value="Party" color={t.colors.textPrimary} />
-        </Picker>
-      </View>
+        <ActivityIndicator size="large" color={t.colors.primary} />
+      </SafeAreaView>
+    );
+  }
 
-      <PrimaryButton
-        title="🔄 Refresh Outfit Suggestions"
-        onPress={() => {
-          setLoading(true);
-          setSuggestions([]);
-          fetchFeedbackHistory();
-          setRefreshTick((tck) => tck + 1);
-        }}
-        disabled={loading}
-        style={{ marginBottom: t.spacing(4) }}
-      />
+  if (!profile?.skinTone || !profile?.bodyType) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View style={{ flex: 1, padding: t.spacing(6) }}>
+            <BackButton />
+            <Text style={[t.textStyles.h2, { marginTop: t.spacing(10), color: t.colors.textPrimary }]}>
+              Please complete your profile (skin tone and body type) to get outfit suggestions.
+            </Text>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
 
-      {loading ? (
-        <ActivityIndicator size="large" style={{ marginTop: t.spacing(8) }} />
-      ) : suggestions.length === 0 ? (
-        <Text style={t.textStyles.body}>
-          No suggestions available. Try adding at least a top, bottom, and accessory.
-        </Text>
-      ) : (
-        <FlatList
-          data={suggestions}
-          keyExtractor={(_, index) => `outfit-${index}`}
-          renderItem={({ item: outfit }) => {
-            const explanation = generateOutfitExplanation(
-              outfit.map((i) => ({
-                category: i.category,
-                color: i.color,
-                score: i.score,
-              })),
-              skinTone,
-              bodyType,
-              occasion || undefined,
-              weather
-            );
-            const matchPct = averageScore(outfit);
-            return (
-              <View
-                style={{
-                  backgroundColor: t.colors.white,
-                  borderRadius: t.radius.md,
-                  padding: t.spacing(4),
-                  marginBottom: t.spacing(4),
-                }}
-              >
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                  <Text style={t.textStyles.body}>Match Quality: {matchPct}%</Text>
-                  <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
-                    <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
-                      {explainOpen ? "Hide" : "Why this outfit?"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-                {explainOpen && (
-                  <Text style={[t.textStyles.body, { marginVertical: t.spacing(2) }]}>{explanation}</Text>
-                )}
+  // ------------ main render ------------
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <View style={{ flex: 1, backgroundColor: t.colors.background, padding: t.spacing(6) }}>
+          <BackButton />
+
+          {/* Weather */}
+          <Text style={[t.textStyles.h2, { marginTop: t.spacing(6), color: t.colors.textPrimary }]}>
+            🌤️ Weather-based suggestions (optional)
+          </Text>
+          <TextInput
+            value={city}
+            onChangeText={setCity}
+            placeholder="Enter city..."
+            placeholderTextColor={t.colors.textSecondary}
+            style={{
+              backgroundColor: t.colors.white,
+              borderRadius: t.radius.sm,
+              paddingHorizontal: t.spacing(3),
+              paddingVertical: t.spacing(2),
+              marginTop: t.spacing(2),
+              color: t.colors.textPrimary,
+              borderWidth: 1,
+              borderColor: t.colors.muted,
+            }}
+          />
+          <PrimaryButton
+            title={fetchingWeather ? "Fetching..." : "Get Weather"}
+            onPress={handleFetchWeather}
+            disabled={fetchingWeather}
+            style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
+          />
+          {weatherInfo && (
+            <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+              {weatherInfo.condition} – {Math.round(weatherInfo.tempF)}°F / {Math.round(weatherInfo.tempC)}°C
+            </Text>
+          )}
+          {weatherError && <Text style={[t.textStyles.body, { color: t.colors.danger }]}>{weatherError}</Text>}
+
+          {/* Occasion */}
+          <Text
+            style={[
+              t.textStyles.small,
+              { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary },
+            ]}
+          >
+            Occasion
+          </Text>
+          <View
+            style={{
+              backgroundColor: t.colors.white,
+              borderRadius: t.radius.sm,
+              overflow: "hidden",
+              marginBottom: t.spacing(4),
+              borderWidth: 1,
+              borderColor: t.colors.muted,
+            }}
+          >
+            <Picker
+              selectedValue={occasion}
+              onValueChange={(val) => setOccasion(val)}
+              mode="dropdown"
+              dropdownIconColor={t.colors.textPrimary}
+              style={{
+                color: t.colors.textPrimary,
+                backgroundColor: t.colors.white,
+                height: 48,
+              }}
+            >
+              <Picker.Item label="Any Occasion" value="" color={t.colors.textPrimary} />
+              <Picker.Item label="Casual" value="Casual" color={t.colors.textPrimary} />
+              <Picker.Item label="Formal" value="Formal" color={t.colors.textPrimary} />
+              <Picker.Item label="Business" value="Business" color={t.colors.textPrimary} />
+              <Picker.Item label="Athletic" value="Athletic" color={t.colors.textPrimary} />
+              <Picker.Item label="Party" value="Party" color={t.colors.textPrimary} />
+            </Picker>
+          </View>
+
+          <PrimaryButton
+            title="🔄 Refresh Outfit Suggestions"
+            onPress={() => {
+              setLoadingSuggestions(true);
+              setSuggestions([]);
+              fetchFeedbackHistory();
+              setRefreshTick((tck) => tck + 1);
+            }}
+            disabled={loadingSuggestions}
+            style={{ marginBottom: t.spacing(4) }}
+          />
+
+          {/* PRO gate */}
+          {!isPro && (
+            <>
+              {loadingSuggestions ? (
+                <ActivityIndicator size="large" style={{ marginTop: t.spacing(8) }} color={t.colors.primary} />
+              ) : suggestions.length === 0 ? (
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                  No suggestions available. Try adding at least a top, bottom, and accessory.
+                </Text>
+              ) : (
+                <>
+                  <Text style={[t.textStyles.h3, { marginVertical: t.spacing(4), color: t.colors.textPrimary }]}>
+                    Free Preview: Example Suggestion
+                  </Text>
+                  <FlatList
+                    data={suggestions.slice(0, 1)}
+                    keyExtractor={(_, index) => `outfit-${index}`}
+                    renderItem={({ item: outfit }) => {
+                      const explanation = generateOutfitExplanation(
+                        outfit.map((i) => ({
+                          category: i.category,
+                          color: i.color,
+                          score: i.score,
+                        })),
+                        skinTone,
+                        bodyType,
+                        occasion || undefined,
+                        weather
+                      );
+                      const matchPct = averageScore(outfit);
+                      return (
+                        <View
+                          style={{
+                            backgroundColor: t.colors.white,
+                            borderRadius: t.radius.md,
+                            padding: t.spacing(4),
+                            marginBottom: t.spacing(4),
+                            borderWidth: 1,
+                            borderColor: t.colors.muted,
+                          }}
+                        >
+                          <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                            Match Quality: {matchPct}%
+                          </Text>
+                          <Text style={[t.textStyles.body, { marginBottom: t.spacing(2), color: t.colors.textPrimary }]}>
+                            {explanation}
+                          </Text>
+                          <FlatList
+                            data={outfit}
+                            horizontal
+                            renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
+                            keyExtractor={(item, idx) => `${item.id}-${idx}`}
+                            showsHorizontalScrollIndicator={false}
+                          />
+                        </View>
+                      );
+                    }}
+                  />
+                  <PrimaryButton
+                    title="✨ Go Pro"
+                    onPress={() =>
+                      navigation.navigate("Subscription", {
+                        onProUpgrade: fetchProAndSavedCount,
+                      })
+                    }
+                    style={{ marginTop: t.spacing(2) }}
+                  />
+                </>
+              )}
+            </>
+          )}
+
+          {/* PRO experience */}
+          {isPro && (
+            <>
+              {loadingSuggestions ? (
+                <ActivityIndicator size="large" style={{ marginTop: t.spacing(4) }} color={t.colors.primary} />
+              ) : suggestions.length === 0 ? (
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                  No suggestions available. Try adding at least a top, bottom, and accessory.
+                </Text>
+              ) : (
                 <FlatList
-                  data={outfit}
-                  horizontal
-                  renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
-                  keyExtractor={(item, idx) => `${item.id}-${idx}`}
-                  showsHorizontalScrollIndicator={false}
+                  data={suggestions}
+                  keyExtractor={(_, index) => `outfit-${index}`}
+                  renderItem={({ item: outfit }) => {
+                    const explanation = generateOutfitExplanation(
+                      outfit.map((i) => ({
+                        category: i.category,
+                        color: i.color,
+                        score: i.score,
+                      })),
+                      skinTone,
+                      bodyType,
+                      occasion || undefined,
+                      weather
+                    );
+                    const matchPct = averageScore(outfit);
+                    return (
+                      <View
+                        style={{
+                          backgroundColor: t.colors.white,
+                          borderRadius: t.radius.md,
+                          padding: t.spacing(4),
+                          marginBottom: t.spacing(4),
+                          borderWidth: 1,
+                          borderColor: t.colors.muted,
+                        }}
+                      >
+                        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                          <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                            Match Quality: {matchPct}%
+                          </Text>
+                          <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
+                            <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
+                              {explainOpen ? "Hide" : "Why this outfit?"}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                        {explainOpen && (
+                          <Text style={[t.textStyles.body, { marginVertical: t.spacing(2), color: t.colors.textPrimary }]}>
+                            {explanation}
+                          </Text>
+                        )}
+                        <FlatList
+                          data={outfit}
+                          horizontal
+                          renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
+                          keyExtractor={(item, idx) => `${item.id}-${idx}`}
+                          showsHorizontalScrollIndicator={false}
+                        />
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            marginTop: t.spacing(3),
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <SecondaryButton title="👍 Like" onPress={() => submitFeedback(outfit, true)} />
+                          <SecondaryButton title="👎 Dislike" onPress={() => submitFeedback(outfit, false)} />
+                          <PrimaryButton title="💾 Save" onPress={() => saveOutfit(outfit)} />
+                        </View>
+                      </View>
+                    );
+                  }}
+                  showsVerticalScrollIndicator={false}
                 />
-                <View style={{ flexDirection: "row", marginTop: t.spacing(3), justifyContent: "space-between" }}>
-                  <SecondaryButton title="👍 Like" onPress={() => submitFeedback(outfit, true)} />
-                  <SecondaryButton title="👎 Dislike" onPress={() => submitFeedback(outfit, false)} />
-                  <PrimaryButton title="💾 Save" onPress={() => saveOutfit(outfit)} />
-                </View>
-              </View>
-            );
-          }}
-          showsVerticalScrollIndicator={false}
-        />
-      )}
-    </View>
+              )}
+            </>
+          )}
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
