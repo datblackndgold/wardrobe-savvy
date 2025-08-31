@@ -116,6 +116,7 @@ export default function WardrobeInsightsScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
 
+  // ---- State
   const [loading, setLoading] = useState(true);
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [logs, setLogs] = useState<UsageLog[]>([]);
@@ -125,7 +126,7 @@ export default function WardrobeInsightsScreen() {
   const CELL = isTablet ? CELL_BASE + 2 : CELL_BASE; // slightly bigger on tablet
   const COLUMN_WIDTH = CELL + CELL_GAP;
 
-  // Pro status
+  // ---- Pro status
   const fetchProStatus = useCallback(async () => {
     try {
       // @ts-ignore RevenueCat typings vary
@@ -136,20 +137,25 @@ export default function WardrobeInsightsScreen() {
     }
   }, []);
 
-  // Listen for callback from SubscriptionScreen (Pro upgrade)
+  // Listen for callback from SubscriptionScreen (Pro upgrade) — stabilize params
+  const onProUpgradeParam =
+    (route?.params && typeof (route.params as any).onProUpgrade === "function"
+      ? (route.params as any).onProUpgrade
+      : undefined) as undefined | (() => void);
+
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
-      fetchProStatus();
-      navigation.setParams({ onProUpgrade: undefined });
-    }
-  }, [route.params, fetchProStatus, navigation]);
+    if (!onProUpgradeParam) return;
+    fetchProStatus();
+    // Clear the param to avoid re-trigger
+    navigation.setParams({ onProUpgrade: undefined } as never);
+  }, [onProUpgradeParam, fetchProStatus, navigation]);
 
   // Check Pro on mount
   useEffect(() => {
     fetchProStatus();
   }, [fetchProStatus]);
 
-  // Fetch wardrobe + logs (1y window; server could filter in the future)
+  // ---- Fetch wardrobe + logs (1y window; server could filter in the future)
   useEffect(() => {
     async function fetchData() {
       const uid = auth.currentUser?.uid;
@@ -201,25 +207,19 @@ export default function WardrobeInsightsScreen() {
     fetchData();
   }, []);
 
-  if (loading) {
-    return (
-      <SafeAreaView
-        style={{
-          flex: 1,
-          backgroundColor: theme.colors.background,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        edges={["top", "left", "right"]}
-      >
-        <StatusBar barStyle="dark-content" />
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-      </SafeAreaView>
-    );
-  }
-
-  // --------- Build heatmap data (aligned to previous Sunday) ----------
+  // --------- Build heatmap/under-used data (ALWAYS call this hook; guard inside) ----------
   const { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit } = useMemo(() => {
+    // If we’re still loading, return safe empties (prevents conditional hooks)
+    if (loading) {
+      return {
+        weeks: [] as { date: Date; heat: number }[][],
+        monthLabels: [] as { label: string; columnIndex: number }[],
+        underUsed: [] as WardrobeItem[],
+        visibleUnderused: [] as WardrobeItem[],
+        atFreeLimit: false,
+      };
+    }
+
     // Aggregate counts per day & last used per item
     const counts: Record<string, number> = {};
     const lastUsed: Record<string, Date> = {};
@@ -304,9 +304,9 @@ export default function WardrobeInsightsScreen() {
     const atFreeLimit = !isPro && underUsed.length > FREE_LIMITS.insightUnderused;
 
     return { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit };
-  }, [logs, wardrobe, isPro]);
+  }, [loading, logs, wardrobe, isPro]);
 
-  // Heat colors using theme
+  // Heat colors using theme (no hook; pure const)
   const HEAT_COLORS = [
     withAlpha(theme.colors.muted, 0.2), // 0
     withAlpha(theme.colors.info, 0.25),
@@ -314,6 +314,24 @@ export default function WardrobeInsightsScreen() {
     withAlpha(theme.colors.info, 0.65),
     withAlpha(theme.colors.info, 0.9), // 4+
   ];
+
+  // ---- Render
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={{
+          flex: 1,
+          backgroundColor: theme.colors.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        edges={["top", "left", "right"]}
+      >
+        <StatusBar barStyle="dark-content" />
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>

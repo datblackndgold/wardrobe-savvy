@@ -3,18 +3,30 @@ import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
 import React, { useEffect, useState, useContext } from "react";
-import { Platform, View, ActivityIndicator, ColorSchemeName, useColorScheme } from "react-native";
-import { NavigationContainer, DefaultTheme, DarkTheme, Theme } from "@react-navigation/native";
+import {
+  Platform,
+  View,
+  ActivityIndicator,
+  ColorSchemeName,
+  useColorScheme,
+} from "react-native";
+import {
+  NavigationContainer,
+  DefaultTheme,
+  DarkTheme,
+  Theme,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 
-import app, { auth } from "./src/firebase.ts"; // Firebase instance
+import app, { auth } from "./src/firebase.ts";
 import { onAuthStateChanged, type User } from "firebase/auth";
 
 import { AuthProvider } from "./src/context/AuthContext.tsx";
 import { GamificationProvider } from "./src/context/GamificationContext.tsx";
-import { UserProvider } from "./src/context/UserContext.tsx"; // caches profile + persists
+import { UserProvider } from "./src/context/UserContext.tsx";
 
 import AuthStack from "./src/navigation/AuthStack.tsx";
 import HomeScreen from "./src/screens/HomeScreen.tsx";
@@ -48,15 +60,14 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
-// Build a theme that always uses a white content background to avoid black flashes,
-// but still respects light/dark navigation colors.
+// Build a theme that keeps white content background to avoid flashes
 function getNavTheme(scheme: ColorSchemeName): Theme {
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
   return {
     ...base,
     colors: {
       ...base.colors,
-      background: "#FFFFFF", // ensure screens render on white by default
+      background: "#FFFFFF", // ensures no black flash between transitions
     },
   };
 }
@@ -65,6 +76,7 @@ function AuthGate() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const { rcReady } = useContext(RCContext);
+  const scheme = useColorScheme();
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -94,25 +106,38 @@ function AuthGate() {
 
   if (!ready) {
     return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFF",
+        }}
+      >
         <ActivityIndicator size="large" />
-        <StatusBar style="auto" />
+        {/* Keep StatusBar visible during splash */}
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       </View>
     );
   }
 
   if (!user) {
-    // No headers in auth flow
+    // Auth flow is headerless
     return <AuthStack />;
   }
 
-  // Main app stack (headers hidden here; screens can opt-in themselves if needed)
+  // Main app stack — HEADERS ON by default (fixes "headers behind status bar")
   return (
     <Stack.Navigator
       screenOptions={{
-        headerShown: false,
+        headerShown: true, // <— critical: let native-stack handle safe area
         animation: "fade",
-        contentStyle: { backgroundColor: "#FFFFFF" }, // prevents black background flashes
+        // Native-stack StatusBar options (iOS 13+); Expo fallback still below in App()
+        statusBarStyle: scheme === "dark" ? "light" : "dark",
+        statusBarTranslucent: false,
+        headerStyle: { backgroundColor: "#FFFFFF" },
+        headerTintColor: "#111111",
+        contentStyle: { backgroundColor: "#FFFFFF" }, // no flash in content
       }}
     >
       <Stack.Screen name="Home" component={HomeScreen} />
@@ -126,22 +151,16 @@ function AuthGate() {
       <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
 
-      {/* Calendar planner route */}
+      {/* Calendar planner and Subscription: keep full-bleed, hide header */}
       <Stack.Screen
         name="CalendarPlanner"
         component={CalendarOutfitPlannerScreen}
         options={{ headerShown: false }}
       />
-
-      {/* Subscription / Paywall */}
       <Stack.Screen
         name="Subscription"
         component={SubscriptionScreen}
-        options={{
-          title: "Go Pro",
-          presentation: "modal",
-          headerShown: false,
-        }}
+        options={{ headerShown: false, presentation: "modal" }}
       />
     </Stack.Navigator>
   );
@@ -165,11 +184,9 @@ export default function App() {
   useEffect(() => {
     if (!Purchases || Platform.OS === "web") return;
 
-    // 1) Prefer EXPO_PUBLIC_* runtime envs
     const ANDROID_ENV = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
     const IOS_ENV = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 
-    // 2) Fallback to app-config "extra"
     const extra: any = Constants?.expoConfig?.extra ?? {};
     const ANDROID_EXTRA = extra?.REVENUECAT_ANDROID_API_KEY;
     const IOS_EXTRA = extra?.REVENUECAT_IOS_API_KEY;
@@ -212,20 +229,26 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      {/* Follow system light/dark automatically */}
-      <StatusBar style="auto" />
-      <RCContext.Provider value={{ rcReady }}>
-        <AuthProvider>
-          <GamificationProvider>
-            <UserProvider>
-              <NavigationContainer theme={getNavTheme(colorScheme)}>
-                <AuthGate />
-              </NavigationContainer>
-            </UserProvider>
-          </GamificationProvider>
-        </AuthProvider>
-      </RCContext.Provider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        {/* Global StatusBar follows system; Android not translucent */}
+        <StatusBar
+          style={colorScheme === "dark" ? "light" : "dark"}
+          translucent={false}
+          animated
+        />
+        <RCContext.Provider value={{ rcReady }}>
+          <AuthProvider>
+            <GamificationProvider>
+              <UserProvider>
+                <NavigationContainer theme={getNavTheme(colorScheme)}>
+                  <AuthGate />
+                </NavigationContainer>
+              </UserProvider>
+            </GamificationProvider>
+          </AuthProvider>
+        </RCContext.Provider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

@@ -405,6 +405,15 @@ export default function WardrobeScreen() {
     );
   };
 
+  // ✅ Robust key extractor: guarantees a string key even if an item lacks `id`
+  const keyExtractor = useCallback(
+    (item: WardrobeItem, index: number) =>
+      item?.id
+        ? String(item.id)
+        : `${item?.category ?? "item"}-${item?.color ?? "color"}-${index}`,
+    []
+  );
+
   // Pull-to-refresh: snapshot keeps data live; we just re-run a quick read for confidence,
   // then immediately end the spinner. (Prevents the second loader issue.)
   const onRefresh = useCallback(async () => {
@@ -430,76 +439,77 @@ export default function WardrobeScreen() {
         <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
 
         <FlatList
-          data={wardrobe}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          numColumns={numColumns}
-          contentContainerStyle={{
-            paddingHorizontal: horizontalPadding,
-            paddingTop: t.spacing(1.5),
-            paddingBottom: listBottomPadding, // adaptive to visible bottom bar
-            rowGap: gap,
-            flexGrow: 1,
-          }}
-          columnWrapperStyle={
-            numColumns > 1
-              ? { justifyContent: "space-between", columnGap: gap }
-              : undefined
-          }
-          ListEmptyComponent={
-            !firstLoad ? (
-              <View
-                style={{
-                  flex: 1,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  paddingVertical: t.spacing(6),
-                  paddingHorizontal: t.spacing(3),
-                  gap: t.spacing(1),
-                }}
-              >
-                <Ionicons
-                  name="shirt-outline"
-                  size={48}
-                  color={t.colors.textSecondary}
-                  style={{ marginBottom: t.spacing(1) }}
-                />
-                <Text
-                  style={[
-                    t.textStyles.h2,
-                    { color: t.colors.textPrimary, fontWeight: "700" },
-                  ]}
-                >
-                  No wardrobe items yet
-                </Text>
-                <Text
-                  style={[
-                    t.textStyles.small,
-                    {
-                      color: t.colors.textSecondary,
-                      textAlign: "center",
-                      marginBottom: t.spacing(1),
-                    },
-                  ]}
-                >
-                  Add your first item to start building outfits.
-                </Text>
-                <PrimaryButton title="Add Item" onPress={handleAddItem} />
-              </View>
-            ) : (
-              // Initial fill space while first snapshot loads
-              <View style={{ paddingTop: t.spacing(2) }} />
-            )
-          }
-          // Single source of truth for loading indicator: pull-to-refresh only
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing || firstLoad}
-              onRefresh={onRefresh}
-              tintColor={t.colors.textSecondary}
-            />
-          }
+  data={wardrobe}
+  keyExtractor={keyExtractor}
+  renderItem={renderItem}
+  numColumns={numColumns}
+  extraData={{ selectedIds, imgLoadingMap }}
+  contentContainerStyle={{
+    paddingHorizontal: horizontalPadding,
+    paddingTop: t.spacing(1.5),
+    paddingBottom: listBottomPadding, // adaptive to visible bottom bar
+    rowGap: gap,
+    flexGrow: 1,
+  }}
+  columnWrapperStyle={
+    numColumns > 1
+      ? { justifyContent: "space-between", columnGap: gap }
+      : undefined
+  }
+  ListEmptyComponent={
+    !firstLoad ? (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingVertical: t.spacing(6),
+          paddingHorizontal: t.spacing(3),
+          gap: t.spacing(1),
+        }}
+      >
+        <Ionicons
+          name="shirt-outline"
+          size={48}
+          color={t.colors.textSecondary}
+          style={{ marginBottom: t.spacing(1) }}
         />
+        <Text
+          style={[
+            t.textStyles.h2,
+            { color: t.colors.textPrimary, fontWeight: "700" },
+          ]}
+        >
+          No wardrobe items yet
+        </Text>
+        <Text
+          style={[
+            t.textStyles.small,
+            {
+              color: t.colors.textSecondary,
+              textAlign: "center",
+              marginBottom: t.spacing(1),
+            },
+          ]}
+        >
+          Add your first item to start building outfits.
+        </Text>
+        <PrimaryButton title="Add Item" onPress={handleAddItem} />
+      </View>
+    ) : (
+      // Initial fill space while first snapshot loads
+      <View style={{ paddingTop: t.spacing(2) }} />
+    )
+  }
+  refreshControl={
+    <RefreshControl
+      refreshing={refreshing || firstLoad}
+      onRefresh={onRefresh}
+      tintColor={t.colors.textSecondary}
+    />
+  }
+/>
+
 
         {/* Bottom actions — ONLY when nothing is selected */}
         {!selectionActive && (

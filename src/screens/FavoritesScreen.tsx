@@ -309,6 +309,19 @@ export default function FavoritesScreen() {
     );
   }
 
+  // ✅ Robust key extractors (guarantee a string key even if an id is missing)
+  const keyFavItem = useCallback(
+    (it: WardrobeItem, index: number) =>
+      it._docId ?? it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`,
+    []
+  );
+
+  const keyOutfitItem = useCallback(
+    (it: WardrobeItem, index: number) =>
+      it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`,
+    []
+  );
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
@@ -333,7 +346,7 @@ export default function FavoritesScreen() {
 
               <FlatList
                 data={wardrobeFavorites}
-                keyExtractor={(it) => it._docId!}
+                keyExtractor={keyFavItem}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ paddingVertical: 4 }}
@@ -364,7 +377,7 @@ export default function FavoritesScreen() {
                         <Text
                           style={[
                             t.textStyles.small,
-                            { color: t.colors.textSecondary, marginTop: 2, fontSize: 12 }, // ← replaced xsmall with small + smaller size
+                            { color: t.colors.textSecondary, marginTop: 2, fontSize: 12 },
                           ]}
                         >
                           Saved {formatDistanceToNow(new Date(item.createdAt.seconds * 1000))} ago
@@ -460,7 +473,7 @@ export default function FavoritesScreen() {
                       <Text
                         style={[
                           t.textStyles.small,
-                          { color: t.colors.textSecondary, fontSize: 12 }, // small + smaller size (caption)
+                          { color: t.colors.textSecondary, fontSize: 12 },
                         ]}
                       >
                         Saved {formatDistanceToNow(new Date(outfit.createdAt.seconds * 1000))} ago
@@ -480,7 +493,7 @@ export default function FavoritesScreen() {
 
                   <FlatList
                     data={outfit.items}
-                    keyExtractor={(it) => it.id}
+                    keyExtractor={keyOutfitItem}
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={{ paddingTop: 8 }}

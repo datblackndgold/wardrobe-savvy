@@ -2,21 +2,18 @@
 import axios from 'axios';
 import Constants from 'expo-constants';
 
-type WeatherResult = {
+export type WeatherResult = {
   main: string;   // e.g., "Clear", "Clouds", "Rain"
   tempF: number;  // Fahrenheit
   tempC: number;  // Celsius
 };
 
-// --- Prefer env/runtime config over hardcoding ---
-// 1) EXPO_PUBLIC_OPENWEATHER_API_KEY in your env (EAS/Expo runtime)
-// 2) app.json -> expo.extra.OPENWEATHER_API_KEY
-// 3) LAST RESORT: hardcoded (avoid in production)
+// --- Resolve API key ---
+// 1) EXPO_PUBLIC_OPENWEATHER_API_KEY in env
+// 2) app.config.js -> expo.extra.OPENWEATHER_API_KEY
 const KEY_FROM_ENV = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
 const KEY_FROM_EXTRA = (Constants?.expoConfig?.extra as any)?.OPENWEATHER_API_KEY;
-const FALLBACK_KEY = '7aab1a9daf2ab1b8ae377fd9792959fd'; // <- replace/remove in prod
-
-const OPENWEATHER_API_KEY = KEY_FROM_ENV || KEY_FROM_EXTRA || FALLBACK_KEY;
+const OPENWEATHER_API_KEY: string | undefined = KEY_FROM_ENV || KEY_FROM_EXTRA;
 
 // Simple in-memory cache (resets on app restart)
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -31,7 +28,7 @@ function normalizeQuery(city: string): string {
   return q;
 }
 
-// Convert Celsius to Fahrenheit locally (avoid second API call)
+// Convert Celsius to Fahrenheit locally
 function cToF(c: number): number {
   return c * 9 / 5 + 32;
 }
@@ -47,7 +44,9 @@ export async function fetchWeather(city: string): Promise<WeatherResult> {
   }
 
   if (!OPENWEATHER_API_KEY) {
-    throw new Error('Missing OpenWeather API key. Set EXPO_PUBLIC_OPENWEATHER_API_KEY.');
+    throw new Error(
+      'Missing OpenWeather API key. Set EXPO_PUBLIC_OPENWEATHER_API_KEY in your env or app.config.js extra.'
+    );
   }
 
   const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(
@@ -78,7 +77,6 @@ export async function fetchWeather(city: string): Promise<WeatherResult> {
 
     return result;
   } catch (err: any) {
-    // Axios/network error handling
     const status = err?.response?.status;
     if (status === 401) {
       throw new Error('Invalid OpenWeather API key.');

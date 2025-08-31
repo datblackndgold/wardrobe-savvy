@@ -1,5 +1,5 @@
 // src/screens/OutfitSuggestionsScreen.tsx
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import { Ionicons } from "@expo/vector-icons";
+import * as Location from "expo-location";
 import AsyncStorage from "../utils/storage.ts";
 import { auth, db } from "../firebase.ts";
 import {
@@ -26,7 +27,7 @@ import {
   query,
 } from "firebase/firestore";
 import Purchases from "react-native-purchases";
-import { useNavigation, useRoute, useFocusEffect } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import {
   WardrobeItem,
   WardrobeItemWithScore,
@@ -36,7 +37,7 @@ import { generateOutfitExplanation } from "../utils/explanation.ts";
 import { fetchWeather } from "../utils/weather.ts";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
-import { useUser } from "../context/UserContext.tsx"; // NEW: cached profile
+import { useUser } from "../context/UserContext.tsx"; // cached profile
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
@@ -47,7 +48,6 @@ const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
 export default function OutfitSuggestionsScreen() {
   const t = useTheme();
   const navigation = useNavigation<any>();
-  const route = useRoute<any>();
   const userId = auth.currentUser?.uid || undefined;
 
   const { profile, loadingProfile } = useUser(); // skin/body cached
@@ -60,7 +60,9 @@ export default function OutfitSuggestionsScreen() {
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
-  const [city, setCity] = useState("Atlanta");
+
+  // City now starts blank; we'll auto-detect via location
+  const [city, setCity] = useState("");
   const [fetchingWeather, setFetchingWeather] = useState(false);
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
@@ -125,21 +127,43 @@ export default function OutfitSuggestionsScreen() {
 
   // ------------ effects ------------
 
-  // Pro status refresh on focus
+  // Auto-detect city using device location (foreground)
+  useEffect(() => {
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== "granted") {
+          // Permission denied — leave city blank; user can type
+          return;
+        }
+        const loc = await Location.getCurrentPositionAsync({});
+        const geocode = await Location.reverseGeocodeAsync({
+          latitude: loc.coords.latitude,
+          longitude: loc.coords.longitude,
+        });
+
+        if (geocode.length > 0) {
+          const detectedCity =
+            geocode[0].city ||
+            geocode[0].district ||
+            geocode[0].subregion ||
+            geocode[0].region ||
+            "";
+          if (detectedCity) setCity(detectedCity);
+        }
+      } catch (e) {
+        // Silent fail: keep blank so user can type
+        console.warn("Location lookup failed:", e);
+      }
+    })();
+  }, []);
+
+  // Pro status refresh on focus (also covers coming back from Subscription screen)
   useFocusEffect(
     useCallback(() => {
       fetchProAndSavedCount();
     }, [fetchProAndSavedCount])
   );
-
-  // Route callback after upgrade
-  useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
-      fetchProAndSavedCount();
-      // clear it
-      navigation.setParams({ onProUpgrade: undefined });
-    }
-  }, [route.params, navigation, fetchProAndSavedCount]);
 
   // First-run explanation
   useEffect(() => {
@@ -365,6 +389,16 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
+  // ------------ helpers for keys ------------
+  const keyForOutfit = (outfit: WardrobeItemWithScore[], idx: number) => {
+    const seed = outfit
+      .map((i) => i?.id)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join("-");
+    return seed.length ? `of-${seed}` : `of-idx-${idx}`;
+  };
+
   // ------------ main render ------------
 
   return (
@@ -394,9 +428,9 @@ export default function OutfitSuggestionsScreen() {
             }}
           />
           <PrimaryButton
-            title={fetchingWeather ? "Fetching..." : "Get Weather"}
+            title={fetchingWeather ? "Fetching..." : city ? "Get Weather" : "Use My Location & Get Weather"}
             onPress={handleFetchWeather}
-            disabled={fetchingWeather}
+            disabled={fetchingWeather || !city}
             style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
           />
           {weatherInfo && (
@@ -473,7 +507,7 @@ export default function OutfitSuggestionsScreen() {
                   </Text>
                   <FlatList
                     data={suggestions.slice(0, 1)}
-                    keyExtractor={(_, index) => `outfit-${index}`}
+                    keyExtractor={(_, index) => keyForOutfit(suggestions[0] || [], index)}
                     renderItem={({ item: outfit }) => {
                       const explanation = generateOutfitExplanation(
                         outfit.map((i) => ({
@@ -481,8 +515,8 @@ export default function OutfitSuggestionsScreen() {
                           color: i.color,
                           score: i.score,
                         })),
-                        skinTone,
-                        bodyType,
+                        profile?.skinTone || "",
+                        profile?.bodyType || "",
                         occasion || undefined,
                         weather
                       );
@@ -508,7 +542,7 @@ export default function OutfitSuggestionsScreen() {
                             data={outfit}
                             horizontal
                             renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
-                            keyExtractor={(item, idx) => `${item.id}-${idx}`}
+                            keyExtractor={(item, idx) => `${item.id || "noid"}-${idx}`}
                             showsHorizontalScrollIndicator={false}
                           />
                         </View>
@@ -517,11 +551,7 @@ export default function OutfitSuggestionsScreen() {
                   />
                   <PrimaryButton
                     title="✨ Go Pro"
-                    onPress={() =>
-                      navigation.navigate("Subscription", {
-                        onProUpgrade: fetchProAndSavedCount,
-                      })
-                    }
+                    onPress={() => navigation.navigate("Subscription")}
                     style={{ marginTop: t.spacing(2) }}
                   />
                 </>
@@ -541,7 +571,7 @@ export default function OutfitSuggestionsScreen() {
               ) : (
                 <FlatList
                   data={suggestions}
-                  keyExtractor={(_, index) => `outfit-${index}`}
+                  keyExtractor={(outfit, index) => keyForOutfit(outfit, index)}
                   renderItem={({ item: outfit }) => {
                     const explanation = generateOutfitExplanation(
                       outfit.map((i) => ({
@@ -549,8 +579,8 @@ export default function OutfitSuggestionsScreen() {
                         color: i.color,
                         score: i.score,
                       })),
-                      skinTone,
-                      bodyType,
+                      profile?.skinTone || "",
+                      profile?.bodyType || "",
                       occasion || undefined,
                       weather
                     );
@@ -585,7 +615,7 @@ export default function OutfitSuggestionsScreen() {
                           data={outfit}
                           horizontal
                           renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
-                          keyExtractor={(item, idx) => `${item.id}-${idx}`}
+                          keyExtractor={(item, idx) => `${item.id || "noid"}-${idx}`}
                           showsHorizontalScrollIndicator={false}
                         />
                         <View

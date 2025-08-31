@@ -13,7 +13,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useNavigation, useFocusEffect } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   collection,
@@ -487,6 +487,12 @@ export default function SavedOutfitsScreen() {
     );
   };
 
+  // ✅ Robust key extractor to guarantee string keys
+  const keyExtractor = useCallback(
+    (it: SavedOutfit, index: number) => it?.id ?? `outfit-${index}`,
+    []
+  );
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -494,9 +500,10 @@ export default function SavedOutfitsScreen() {
 
         <FlatList
           data={items}
-          keyExtractor={(it) => it.id}
+          keyExtractor={keyExtractor}
           renderItem={renderItem}
           numColumns={numColumns}
+          extraData={selectedIds}
           contentContainerStyle={{
             paddingHorizontal: H_PAD,
             paddingTop: theme.spacing(1.5),
