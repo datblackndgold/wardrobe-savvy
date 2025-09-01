@@ -12,7 +12,10 @@ import {
   Dimensions,
   RefreshControl,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import {
   collection,
   onSnapshot,
@@ -235,6 +238,7 @@ const WardrobeCard = memo(function WardrobeCard({
 // ---------- Screen ----------
 export default function WardrobeScreen() {
   const t = useTheme();
+  const insets = useSafeAreaInsets();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [firstLoad, setFirstLoad] = useState(true); // replaces separate global spinner
@@ -333,20 +337,16 @@ export default function WardrobeScreen() {
               const uid = auth.currentUser?.uid;
               if (!uid) throw new Error("User not logged in");
 
-              // Get the full item objects for selected ids (to read imageUrl)
               const selectedItems = wardrobe.filter((w) =>
                 selectedIds.includes(w.id)
               );
 
-              // Best-effort delete Storage images first, then delete docs
               await Promise.all(
                 selectedItems.map(async (w) => {
                   await deleteImageIfOwned(w.imageUrl);
                   await deleteDoc(doc(db, "users", uid, "wardrobeItems", w.id));
                 })
               );
-
-              // No manual refetch — snapshot listener updates the list automatically
             } catch (e) {
               Alert.alert("Error", e instanceof Error ? e.message : String(e));
             }
@@ -378,10 +378,12 @@ export default function WardrobeScreen() {
 
   // Only one bottom bar is visible at a time. Adjust List bottom padding accordingly.
   const selectionActive = selectedIds.length > 0;
-  const bottomBarHeight = selectionActive ? 76 : 88; // approximate, matches padding below
+  const baseBottomBarHeight = selectionActive ? 76 : 88; // approximate visible height without insets
+  const bottomBarTotalHeight = baseBottomBarHeight + insets.bottom; // include safe-area
+
   const listBottomPadding = useMemo(
-    () => t.spacing(2) + bottomBarHeight,
-    [t, bottomBarHeight]
+    () => t.spacing(2) + bottomBarTotalHeight,
+    [t, bottomBarTotalHeight]
   );
 
   const renderItem = ({ item }: { item: WardrobeItem }) => {
@@ -405,7 +407,7 @@ export default function WardrobeScreen() {
     );
   };
 
-  // ✅ Robust key extractor: guarantees a string key even if an item lacks `id`
+  // ✅ Robust key extractor
   const keyExtractor = useCallback(
     (item: WardrobeItem, index: number) =>
       item?.id
@@ -414,17 +416,15 @@ export default function WardrobeScreen() {
     []
   );
 
-  // Pull-to-refresh: snapshot keeps data live; we just re-run a quick read for confidence,
-  // then immediately end the spinner. (Prevents the second loader issue.)
+  // Pull-to-refresh
   const onRefresh = useCallback(async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
     setRefreshing(true);
     try {
       await getDocs(collection(db, "users", uid, "wardrobeItems"));
-      // No need to setWardrobe here — onSnapshot already keeps it fresh.
     } catch {
-      // ignore; snapshot will keep current items
+      // ignore
     } finally {
       setRefreshing(false);
     }
@@ -433,83 +433,83 @@ export default function WardrobeScreen() {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: t.colors.background }}
+      // Keep edges off "bottom" because we manage it manually for absolute bars
       edges={["top", "left", "right"]}
     >
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
 
         <FlatList
-  data={wardrobe}
-  keyExtractor={keyExtractor}
-  renderItem={renderItem}
-  numColumns={numColumns}
-  extraData={{ selectedIds, imgLoadingMap }}
-  contentContainerStyle={{
-    paddingHorizontal: horizontalPadding,
-    paddingTop: t.spacing(1.5),
-    paddingBottom: listBottomPadding, // adaptive to visible bottom bar
-    rowGap: gap,
-    flexGrow: 1,
-  }}
-  columnWrapperStyle={
-    numColumns > 1
-      ? { justifyContent: "space-between", columnGap: gap }
-      : undefined
-  }
-  ListEmptyComponent={
-    !firstLoad ? (
-      <View
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          paddingVertical: t.spacing(6),
-          paddingHorizontal: t.spacing(3),
-          gap: t.spacing(1),
-        }}
-      >
-        <Ionicons
-          name="shirt-outline"
-          size={48}
-          color={t.colors.textSecondary}
-          style={{ marginBottom: t.spacing(1) }}
+          data={wardrobe}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          numColumns={numColumns}
+          extraData={{ selectedIds, imgLoadingMap }}
+          contentContainerStyle={{
+            paddingHorizontal: horizontalPadding,
+            paddingTop: t.spacing(1.5),
+            paddingBottom: listBottomPadding, // leaves room for the bottom bar + insets
+            rowGap: gap,
+            flexGrow: 1,
+          }}
+          columnWrapperStyle={
+            numColumns > 1
+              ? { justifyContent: "space-between", columnGap: gap }
+              : undefined
+          }
+          ListEmptyComponent={
+            !firstLoad ? (
+              <View
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingVertical: t.spacing(6),
+                  paddingHorizontal: t.spacing(3),
+                  gap: t.spacing(1),
+                }}
+              >
+                <Ionicons
+                  name="shirt-outline"
+                  size={48}
+                  color={t.colors.textSecondary}
+                  style={{ marginBottom: t.spacing(1) }}
+                />
+                <Text
+                  style={[
+                    t.textStyles.h2,
+                    { color: t.colors.textPrimary, fontWeight: "700" },
+                  ]}
+                >
+                  No wardrobe items yet
+                </Text>
+                <Text
+                  style={[
+                    t.textStyles.small,
+                    {
+                      color: t.colors.textSecondary,
+                      textAlign: "center",
+                      marginBottom: t.spacing(1),
+                    },
+                  ]}
+                >
+                  Add your first item to start building outfits.
+                </Text>
+                <PrimaryButton title="Add Item" onPress={handleAddItem} />
+              </View>
+            ) : (
+              // Initial fill space while first snapshot loads
+              <View style={{ paddingTop: t.spacing(2) }} />
+            )
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing || firstLoad}
+              onRefresh={onRefresh}
+              tintColor={t.colors.textSecondary}
+            />
+          }
         />
-        <Text
-          style={[
-            t.textStyles.h2,
-            { color: t.colors.textPrimary, fontWeight: "700" },
-          ]}
-        >
-          No wardrobe items yet
-        </Text>
-        <Text
-          style={[
-            t.textStyles.small,
-            {
-              color: t.colors.textSecondary,
-              textAlign: "center",
-              marginBottom: t.spacing(1),
-            },
-          ]}
-        >
-          Add your first item to start building outfits.
-        </Text>
-        <PrimaryButton title="Add Item" onPress={handleAddItem} />
-      </View>
-    ) : (
-      // Initial fill space while first snapshot loads
-      <View style={{ paddingTop: t.spacing(2) }} />
-    )
-  }
-  refreshControl={
-    <RefreshControl
-      refreshing={refreshing || firstLoad}
-      onRefresh={onRefresh}
-      tintColor={t.colors.textSecondary}
-    />
-  }
-/>
-
 
         {/* Bottom actions — ONLY when nothing is selected */}
         {!selectionActive && (
@@ -521,7 +521,8 @@ export default function WardrobeScreen() {
               bottom: 0,
               paddingHorizontal: horizontalPadding,
               paddingTop: t.spacing(1.5),
-              paddingBottom: t.spacing(2),
+              // IMPORTANT: add safe-area bottom so it clears the Android navbar
+              paddingBottom: t.spacing(2) + insets.bottom,
               backgroundColor: t.colors.white,
               borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: withAlpha(t.colors.muted, 0.4),
@@ -584,7 +585,9 @@ export default function WardrobeScreen() {
               right: 0,
               bottom: 0,
               paddingHorizontal: horizontalPadding,
-              paddingVertical: t.spacing(1.5),
+              paddingTop: t.spacing(1.5),
+              // IMPORTANT: safe-area for Android/iOS bottom bars
+              paddingBottom: t.spacing(1.5) + insets.bottom,
               backgroundColor: t.colors.white,
               borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: withAlpha(t.colors.muted, 0.4),

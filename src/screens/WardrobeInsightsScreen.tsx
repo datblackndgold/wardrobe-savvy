@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { db, auth } from "../firebase.ts";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import Purchases from "react-native-purchases";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -155,7 +155,7 @@ export default function WardrobeInsightsScreen() {
     fetchProStatus();
   }, [fetchProStatus]);
 
-  // ---- Fetch wardrobe + logs (1y window; server could filter in the future)
+  // ---- Fetch wardrobe + logs (user-scoped to satisfy Firestore rules)
   useEffect(() => {
     async function fetchData() {
       const uid = auth.currentUser?.uid;
@@ -166,33 +166,31 @@ export default function WardrobeInsightsScreen() {
       setLoading(true);
 
       try {
-        // Wardrobe (from your current schema)
-        const clothesSnap = await getDocs(collection(db, "clothes"));
+        // Wardrobe: top-level /clothes but filtered by owner uid
+        const clothesQ = query(collection(db, "clothes"), where("uid", "==", uid));
+        const clothesSnap = await getDocs(clothesQ);
         const clothes: WardrobeItem[] = [];
         clothesSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
-          if (data.uid === uid) {
-            clothes.push({
-              id: docSnap.id,
-              uid: data.uid,
-              category: data.category,
-              color: data.color,
-            });
-          }
+          clothes.push({
+            id: docSnap.id,
+            uid,
+            category: data.category,
+            color: data.color,
+          });
         });
 
-        // Usage logs (when items were worn/used)
-        const logsSnap = await getDocs(collection(db, "usageLogs"));
+        // Usage logs: top-level /usageLogs filtered by owner uid
+        const logsQ = query(collection(db, "usageLogs"), where("uid", "==", uid));
+        const logsSnap = await getDocs(logsQ);
         const usage: UsageLog[] = [];
         logsSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
-          if (data.uid === uid) {
-            usage.push({
-              uid: data.uid,
-              itemId: data.itemId,
-              timestamp: data.timestamp,
-            });
-          }
+          usage.push({
+            uid,
+            itemId: data.itemId,
+            timestamp: data.timestamp,
+          });
         });
 
         setWardrobe(clothes);
@@ -207,9 +205,8 @@ export default function WardrobeInsightsScreen() {
     fetchData();
   }, []);
 
-  // --------- Build heatmap/under-used data (ALWAYS call this hook; guard inside) ----------
+  // --------- Build heatmap/under-used data ----------
   const { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit } = useMemo(() => {
-    // If we’re still loading, return safe empties (prevents conditional hooks)
     if (loading) {
       return {
         weeks: [] as { date: Date; heat: number }[][],
@@ -275,7 +272,7 @@ export default function WardrobeInsightsScreen() {
       weeks.push(heatDays.slice(i, i + 7));
     }
 
-    // Month labels: label at the first column where the month changes
+    // Month labels at the first column where the month changes
     const monthLabels: { label: string; columnIndex: number }[] = [];
     let prevMonth = -1;
     weeks.forEach((week, idx) => {
