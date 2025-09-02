@@ -13,13 +13,13 @@ export function getOpenWeatherKey(): string | undefined {
   const fromEnv = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
 
   // 2) Expo Go / dev clients (new style)
-  const fromExpoConfig = (Constants?.expoConfig?.extra as any)?.OPENWEATHER_API_KEY;
+  const fromExpoConfig = (Constants?.expoConfig?.extra as any)?.EXPO_PUBLIC_OPENWEATHER_API_KEY;
 
   // 3) EAS production/internal builds (via expo-updates)
-  const fromUpdates = (Updates as any)?.manifest?.extra?.OPENWEATHER_API_KEY;
+  const fromUpdates = (Updates as any)?.manifest?.extra?.EXPO_PUBLIC_OPENWEATHER_API_KEY;
 
   // 4) Legacy manifest (older Expo runtime)
-  const fromManifest = (Constants as any)?.manifest?.extra?.OPENWEATHER_API_KEY;
+  const fromManifest = (Constants as any)?.manifest?.extra?.EXPO_PUBLIC_OPENWEATHER_API_KEY;
 
   return fromEnv || fromExpoConfig || fromUpdates || fromManifest;
 }
