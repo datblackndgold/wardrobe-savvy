@@ -1,34 +1,24 @@
 // src/utils/weather.ts
-import axios from 'axios';
-import Constants from 'expo-constants';
+import axios from "axios";
+import { getOpenWeatherKey } from "./getOpenWeatherKey";
 
 export type WeatherResult = {
-  main: string;   // e.g., "Clear", "Clouds", "Rain"
-  tempF: number;  // Fahrenheit
-  tempC: number;  // Celsius
+  main: string;   // "Clear", "Clouds", "Rain", etc.
+  tempF: number;
+  tempC: number;
 };
 
-// --- Resolve API key ---
-// 1) EXPO_PUBLIC_OPENWEATHER_API_KEY in env
-// 2) app.config.js -> expo.extra.OPENWEATHER_API_KEY
-const KEY_FROM_ENV = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
-const KEY_FROM_EXTRA = (Constants?.expoConfig?.extra as any)?.OPENWEATHER_API_KEY;
-const OPENWEATHER_API_KEY: string | undefined = KEY_FROM_ENV || KEY_FROM_EXTRA;
-
-// Simple in-memory cache (resets on app restart)
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const weatherCache: Record<string, { when: number; value: WeatherResult }> = {};
 
-// Normalize user input: add country if missing, trim spaces
+// Normalize user input: trims spaces and adds default ",US" if no country provided
 function normalizeQuery(city: string): string {
-  let q = (city || '').trim();
-  if (!q) throw new Error('Please enter a city name.');
-  // Append ",US" if no ",CC" country code present (two letters)
-  if (!/,[A-Za-z]{2}$/.test(q)) q += ',US';
+  let q = (city || "").trim();
+  if (!q) throw new Error("Please enter a city name.");
+  if (!/,[A-Za-z]{2}$/.test(q)) q += ",US";
   return q;
 }
 
-// Convert Celsius to Fahrenheit locally
 function cToF(c: number): number {
   return c * 9 / 5 + 32;
 }
@@ -36,57 +26,57 @@ function cToF(c: number): number {
 export async function fetchWeather(city: string): Promise<WeatherResult> {
   const query = normalizeQuery(city);
 
-  // Cache hit?
+  // cache check
   const cached = weatherCache[query];
   const now = Date.now();
-  if (cached && (now - cached.when) < CACHE_TTL_MS) {
+  if (cached && now - cached.when < CACHE_TTL_MS) {
     return cached.value;
   }
 
-  if (!OPENWEATHER_API_KEY) {
+  const key = getOpenWeatherKey();
+  if (!key || key.trim().length < 8) {
     throw new Error(
-      'Missing OpenWeather API key. Set EXPO_PUBLIC_OPENWEATHER_API_KEY in your env or app.config.js extra.'
+      "Missing OpenWeather API key. Ensure EXPO_PUBLIC_OPENWEATHER_API_KEY is set (plaintext) in your EAS env or .env, and mapped in app.config.js extra."
     );
   }
 
-  const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(
-    query
-  )}&appid=${OPENWEATHER_API_KEY}&units=metric`;
+  const url =
+    `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(query)}` +
+    `&appid=${key}&units=metric`;
 
   try {
     const resp = await axios.get(url, { timeout: 8000 });
 
-    const weatherArray = resp?.data?.weather;
-    const main: string =
-      Array.isArray(weatherArray) && weatherArray[0]?.main
-        ? String(weatherArray[0].main)
-        : 'Unknown';
+    const main = Array.isArray(resp?.data?.weather) && resp.data.weather[0]?.main
+      ? String(resp.data.weather[0].main)
+      : "Unknown";
 
     const tempCraw = resp?.data?.main?.temp;
-    if (typeof tempCraw !== 'number') {
-      throw new Error('Weather data missing temperature.');
+    if (typeof tempCraw !== "number") {
+      throw new Error("Weather data missing temperature.");
     }
 
-    const tempC = tempCraw;
-    const tempF = cToF(tempC);
+    const result: WeatherResult = {
+      main,
+      tempC: tempCraw,
+      tempF: cToF(tempCraw),
+    };
 
-    const result: WeatherResult = { main, tempF, tempC };
-
-    // Save to cache
+    // save to cache
     weatherCache[query] = { when: now, value: result };
 
     return result;
   } catch (err: any) {
     const status = err?.response?.status;
     if (status === 401) {
-      throw new Error('Invalid OpenWeather API key.');
+      throw new Error("Invalid OpenWeather API key (401).");
     }
     if (status === 404) {
-      throw new Error('City not found or weather unavailable.');
+      throw new Error("City not found or weather unavailable.");
     }
-    if (err?.code === 'ECONNABORTED') {
-      throw new Error('Weather request timed out. Try again.');
+    if (err?.code === "ECONNABORTED") {
+      throw new Error("Weather request timed out. Try again.");
     }
-    throw new Error('Failed to fetch weather.');
+    throw new Error("Failed to fetch weather.");
   }
 }

@@ -10,9 +10,10 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Picker } from "@react-native-picker/picker";
+import DropDownPicker from "react-native-dropdown-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import AsyncStorage from "../utils/storage.ts";
@@ -37,9 +38,12 @@ import { generateOutfitExplanation } from "../utils/explanation.ts";
 import { fetchWeather } from "../utils/weather.ts";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
-import { useUser } from "../context/UserContext.tsx"; // cached profile
+import { useUser } from "../context/UserContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
+
+// ✅ debug helper to confirm the API key is in the app
+import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
 
 const Toast = require("react-native-toast-message").default;
 
@@ -50,25 +54,48 @@ export default function OutfitSuggestionsScreen() {
   const navigation = useNavigation<any>();
   const userId = auth.currentUser?.uid || undefined;
 
-  const { profile, loadingProfile } = useUser(); // skin/body cached
+  const { profile, loadingProfile } = useUser();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [firstLoad, setFirstLoad] = useState(true); // wardrobe init
+  const [firstLoad, setFirstLoad] = useState(true);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  const [occasion, setOccasion] = useState<string>(""); // "" = Any
+  // 🔧 Type as string | null and provide setValue to DropDownPicker
+  const [occasion, setOccasion] = useState<string | null>(""); // "" = Any
   const [weather, setWeather] = useState<string | undefined>();
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
 
-  // City now starts blank; we'll auto-detect via location
+  // City starts blank; we’ll auto-detect, or use GPS if blank on button press
   const [city, setCity] = useState("");
   const [fetchingWeather, setFetchingWeather] = useState(false);
-  const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
+  const [weatherInfo, setWeatherInfo] = useState<{
+    condition: string;
+    tempF: number;
+    tempC: number;
+  } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
   const [explainOpen, setExplainOpen] = useState<boolean>(false);
+
+  // ----- Occasion dropdown (DropDownPicker) -----
+  const [occOpen, setOccOpen] = useState(false);
+  const [occItems, setOccItems] = useState<{ label: string; value: string }[]>([
+    { label: "Any Occasion", value: "" },
+    { label: "Casual", value: "Casual" },
+    { label: "Formal", value: "Formal" },
+    { label: "Business", value: "Business" },
+    { label: "Athletic", value: "Athletic" },
+    { label: "Party", value: "Party" },
+  ]);
+
+  // ---------- one-time debug log (remove after you confirm) ----------
+  useEffect(() => {
+    const k = getOpenWeatherKey();
+    console.log("[WS] OpenWeather key length:", k?.length, "last4:", k?.slice(-4));
+  }, []);
+  // -------------------------------------------------------------------
 
   // ------------ utilities ------------
   const averageScore = useCallback(
@@ -133,8 +160,7 @@ export default function OutfitSuggestionsScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== "granted") {
-          // Permission denied — leave city blank; user can type
-          return;
+          return; // leave blank; user can type or use GPS button mode
         }
         const loc = await Location.getCurrentPositionAsync({});
         const geocode = await Location.reverseGeocodeAsync({
@@ -152,13 +178,12 @@ export default function OutfitSuggestionsScreen() {
           if (detectedCity) setCity(detectedCity);
         }
       } catch (e) {
-        // Silent fail: keep blank so user can type
         console.warn("Location lookup failed:", e);
       }
     })();
   }, []);
 
-  // Pro status refresh on focus (also covers coming back from Subscription screen)
+  // Pro status refresh on focus
   useFocusEffect(
     useCallback(() => {
       fetchProAndSavedCount();
@@ -170,17 +195,14 @@ export default function OutfitSuggestionsScreen() {
     ensureExplainOpenForFirstRuns();
   }, [ensureExplainOpenForFirstRuns]);
 
-  // Live wardrobe subscription (instant updates; no manual refetch)
+  // Live wardrobe subscription
   useEffect(() => {
     if (!userId) {
       setWardrobe([]);
       setFirstLoad(false);
       return;
     }
-    const q = query(
-      collection(db, "users", userId, "wardrobeItems"),
-      orderBy("createdAt", "desc")
-    );
+    const q = query(collection(db, "users", userId, "wardrobeItems"), orderBy("createdAt", "desc"));
     const unsub = onSnapshot(
       q,
       (snapshot) => {
@@ -198,7 +220,7 @@ export default function OutfitSuggestionsScreen() {
     return () => unsub();
   }, [userId]);
 
-  // Feedback history re-load when user/occasion changes (lightweight)
+  // Feedback history re-load
   useEffect(() => {
     fetchFeedbackHistory();
   }, [fetchFeedbackHistory, userId, occasion]);
@@ -208,7 +230,6 @@ export default function OutfitSuggestionsScreen() {
   const bodyType = profile?.bodyType || "";
 
   useEffect(() => {
-    // If profile not ready or no items, don't block the page — just clear suggestions
     if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
       setSuggestions([]);
       setLoadingSuggestions(false);
@@ -221,7 +242,7 @@ export default function OutfitSuggestionsScreen() {
           wardrobe,
           skinTone,
           bodyType,
-          occasion || undefined,
+          (occasion || undefined) as string | undefined,
           weather,
           outfitHistory
         );
@@ -296,15 +317,57 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
+  // ✅ Optional UI fix: when city is blank, use GPS directly
+  const fetchWeatherFromGPS = async () => {
+    try {
+      const key = getOpenWeatherKey();
+      if (!key) throw new Error("Missing OpenWeather API key.");
+
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission needed", "Location permission was denied.");
+        throw new Error("Location permission denied");
+      }
+
+      const pos = await Location.getCurrentPositionAsync({});
+      const url =
+        `https://api.openweathermap.org/data/2.5/weather?lat=${pos.coords.latitude}` +
+        `&lon=${pos.coords.longitude}&appid=${key}&units=metric`;
+
+      const res = await fetch(url);
+      const txt = await res.text();
+      if (!res.ok) {
+        throw new Error(`OpenWeather error (${res.status}): ${txt}`);
+      }
+      const data = JSON.parse(txt);
+      const cond = data?.weather?.[0]?.main ?? "Clear";
+      const c = data?.main?.temp ?? 0;
+      const f = (c * 9) / 5 + 32;
+
+      setWeatherInfo({ condition: cond, tempF: f, tempC: c });
+      setWeather(cond);
+
+      if (typeof data?.name === "string" && data.name.length > 0) {
+        setCity((prev) => prev || data.name);
+      }
+    } catch (e: any) {
+      setWeatherError(e?.message || "Weather unavailable");
+    }
+  };
+
   const handleFetchWeather = async () => {
-    if (!city) return;
     setFetchingWeather(true);
     setWeatherError(null);
     setWeatherInfo(null);
+
     try {
-      const { main, tempF, tempC } = await fetchWeather(city);
-      setWeatherInfo({ condition: main, tempF, tempC });
-      setWeather(main);
+      if (!city.trim()) {
+        await fetchWeatherFromGPS(); // ➜ use GPS path when input is empty
+      } else {
+        const { main, tempF, tempC } = await fetchWeather(city);
+        setWeatherInfo({ condition: main, tempF, tempC });
+        setWeather(main);
+      }
     } catch (err: any) {
       setWeatherError(err.message || "Weather unavailable");
     } finally {
@@ -414,7 +477,7 @@ export default function OutfitSuggestionsScreen() {
           <TextInput
             value={city}
             onChangeText={setCity}
-            placeholder="Enter city..."
+            placeholder="Enter city (or leave blank to use GPS)"
             placeholderTextColor={t.colors.textSecondary}
             style={{
               backgroundColor: t.colors.white,
@@ -428,9 +491,9 @@ export default function OutfitSuggestionsScreen() {
             }}
           />
           <PrimaryButton
-            title={fetchingWeather ? "Fetching..." : city ? "Get Weather" : "Use My Location & Get Weather"}
+            title={fetchingWeather ? "Fetching..." : city.trim() ? "Get Weather" : "Use My Location & Get Weather"}
             onPress={handleFetchWeather}
-            disabled={fetchingWeather || !city}
+            disabled={fetchingWeather}
             style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
           />
           {weatherInfo && (
@@ -442,41 +505,47 @@ export default function OutfitSuggestionsScreen() {
 
           {/* Occasion */}
           <Text
-            style={[
-              t.textStyles.small,
-              { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary },
-            ]}
+            style={[t.textStyles.small, { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary }]}
           >
             Occasion
           </Text>
-          <View
-            style={{
-              backgroundColor: t.colors.white,
-              borderRadius: t.radius.sm,
-              overflow: "hidden",
-              marginBottom: t.spacing(4),
-              borderWidth: 1,
-              borderColor: t.colors.muted,
-            }}
-          >
-            <Picker
-              selectedValue={occasion}
-              onValueChange={(val) => setOccasion(val)}
-              mode="dropdown"
-              dropdownIconColor={t.colors.textPrimary}
+
+          {/* zIndex helps dropdown appear above other elements on Android */}
+          <View style={{ zIndex: 1000, marginBottom: t.spacing(4) }}>
+            <DropDownPicker
+              open={occOpen}
+              value={occasion}
+              items={occItems}
+              setOpen={setOccOpen}
+              setValue={setOccasion}            // ✅ REQUIRED for TS to pick single-select props
+              setItems={setOccItems}
+              onChangeValue={(val) => setOccasion((val as string) ?? "")}
+              placeholder="Any Occasion"
+              listMode="MODAL"                 // consistent, themed modal (no dark overlay)
+              modalTitle="Select occasion"
+              modalProps={{ animationType: "slide" }}
+              theme="LIGHT"
               style={{
-                color: t.colors.textPrimary,
+                borderColor: t.colors.muted,
                 backgroundColor: t.colors.white,
-                height: 48,
+                minHeight: 48,
               }}
-            >
-              <Picker.Item label="Any Occasion" value="" color={t.colors.textPrimary} />
-              <Picker.Item label="Casual" value="Casual" color={t.colors.textPrimary} />
-              <Picker.Item label="Formal" value="Formal" color={t.colors.textPrimary} />
-              <Picker.Item label="Business" value="Business" color={t.colors.textPrimary} />
-              <Picker.Item label="Athletic" value="Athletic" color={t.colors.textPrimary} />
-              <Picker.Item label="Party" value="Party" color={t.colors.textPrimary} />
-            </Picker>
+              dropDownContainerStyle={{
+                borderColor: t.colors.muted,
+                backgroundColor: t.colors.white,
+              }}
+              textStyle={{ color: t.colors.textPrimary }}
+              placeholderStyle={{ color: t.colors.textSecondary }}
+              // ⬇️ Custom icons (fixes prior tintColor/type issue)
+              ArrowDownIconComponent={() => (
+                <Ionicons name="chevron-down" size={18} color={t.colors.textPrimary} />
+              )}
+              ArrowUpIconComponent={() => (
+                <Ionicons name="chevron-up" size={18} color={t.colors.textPrimary} />
+              )}
+              TickIconComponent={() => <Ionicons name="checkmark" size={16} color={t.colors.primary} />}
+              CloseIconComponent={() => <Ionicons name="close" size={18} color={t.colors.textPrimary} />}
+            />
           </View>
 
           <PrimaryButton
@@ -549,11 +618,7 @@ export default function OutfitSuggestionsScreen() {
                       );
                     }}
                   />
-                  <PrimaryButton
-                    title="✨ Go Pro"
-                    onPress={() => navigation.navigate("Subscription")}
-                    style={{ marginTop: t.spacing(2) }}
-                  />
+                  <PrimaryButton title="✨ Go Pro" onPress={() => navigation.navigate("Subscription")} style={{ marginTop: t.spacing(2) }} />
                 </>
               )}
             </>
@@ -618,13 +683,7 @@ export default function OutfitSuggestionsScreen() {
                           keyExtractor={(item, idx) => `${item.id || "noid"}-${idx}`}
                           showsHorizontalScrollIndicator={false}
                         />
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            marginTop: t.spacing(3),
-                            justifyContent: "space-between",
-                          }}
-                        >
+                        <View style={{ flexDirection: "row", marginTop: t.spacing(3), justifyContent: "space-between" }}>
                           <SecondaryButton title="👍 Like" onPress={() => submitFeedback(outfit, true)} />
                           <SecondaryButton title="👎 Dislike" onPress={() => submitFeedback(outfit, false)} />
                           <PrimaryButton title="💾 Save" onPress={() => saveOutfit(outfit)} />
