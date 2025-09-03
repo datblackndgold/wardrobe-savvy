@@ -116,8 +116,11 @@ export default {
       REVENUECAT_IOS_API_KEY:
         process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
 
-      // Weather
-      OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
+      // ✅ Weather — expose with the SAME name code expects
+  EXPO_PUBLIC_OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
+
+  // (optional legacy) keep your old name too
+  OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
 
       // EAS project id
       eas: { projectId: '344b8eee-6f5e-428b-b32e-ccf851778539' },

@@ -12,7 +12,7 @@ import {
   Platform,
   Alert,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import DropDownPicker from "react-native-dropdown-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
@@ -26,6 +26,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
 } from "firebase/firestore";
 import Purchases from "react-native-purchases";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
@@ -42,15 +43,26 @@ import { useUser } from "../context/UserContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
-// ✅ debug helper to confirm the API key is in the app
+// Debug helper (kept but silenced in prod)
 import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
 
 const Toast = require("react-native-toast-message").default;
-
 const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
+
+// Small helper to compare outfits (by item IDs)
+const isSameOutfit = (a: { id?: string }[], b: { id?: string }[]) => {
+  const norm = (arr: { id?: string }[]) =>
+    arr
+      .map((i) => i.id)
+      .filter(Boolean)
+      .sort()
+      .join(",");
+  return norm(a) === norm(b);
+};
 
 export default function OutfitSuggestionsScreen() {
   const t = useTheme();
+  const insets = useSafeAreaInsets(); // ✅ for Android bottom safe area
   const navigation = useNavigation<any>();
   const userId = auth.currentUser?.uid || undefined;
 
@@ -59,21 +71,16 @@ export default function OutfitSuggestionsScreen() {
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [firstLoad, setFirstLoad] = useState(true);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  // 🔧 Type as string | null and provide setValue to DropDownPicker
-  const [occasion, setOccasion] = useState<string | null>(""); // "" = Any
+  const [occasion, setOccasion] = useState<string | null>(""); // "" => Any
   const [weather, setWeather] = useState<string | undefined>();
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
 
-  // City starts blank; we’ll auto-detect, or use GPS if blank on button press
+  // City starts blank; auto-detect or use GPS path when blank
   const [city, setCity] = useState("");
   const [fetchingWeather, setFetchingWeather] = useState(false);
-  const [weatherInfo, setWeatherInfo] = useState<{
-    condition: string;
-    tempF: number;
-    tempC: number;
-  } | null>(null);
+  const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -90,12 +97,14 @@ export default function OutfitSuggestionsScreen() {
     { label: "Party", value: "Party" },
   ]);
 
-  // ---------- one-time debug log (remove after you confirm) ----------
+  // ---------- one-time debug log (kept for dev only) ----------
   useEffect(() => {
-    const k = getOpenWeatherKey();
-    console.log("[WS] OpenWeather key length:", k?.length, "last4:", k?.slice(-4));
+    if (__DEV__) {
+      const k = getOpenWeatherKey();
+      console.log("[WS] OpenWeather key length:", k?.length, "last4:", k?.slice(-4));
+    }
   }, []);
-  // -------------------------------------------------------------------
+  // ------------------------------------------------------------
 
   // ------------ utilities ------------
   const averageScore = useCallback(
@@ -160,9 +169,11 @@ export default function OutfitSuggestionsScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== "granted") {
-          return; // leave blank; user can type or use GPS button mode
+          return;
         }
         const loc = await Location.getCurrentPositionAsync({});
+        // Small delay helps on a few Android OEMs
+        await new Promise((r) => setTimeout(r, 50));
         const geocode = await Location.reverseGeocodeAsync({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
@@ -190,12 +201,17 @@ export default function OutfitSuggestionsScreen() {
     }, [fetchProAndSavedCount])
   );
 
+  // Also fetch Pro on initial mount (cold start correctness)
+  useEffect(() => {
+    fetchProAndSavedCount();
+  }, [fetchProAndSavedCount]);
+
   // First-run explanation
   useEffect(() => {
     ensureExplainOpenForFirstRuns();
   }, [ensureExplainOpenForFirstRuns]);
 
-  // Live wardrobe subscription
+  // Live wardrobe subscription (inject Firestore doc id)
   useEffect(() => {
     if (!userId) {
       setWardrobe([]);
@@ -207,6 +223,7 @@ export default function OutfitSuggestionsScreen() {
       q,
       (snapshot) => {
         const items: WardrobeItem[] = snapshot.docs.map((d) => ({
+          id: d.id, // ✅ ensure we always have an ID, even if not stored in doc
           ...(d.data() as any),
         }));
         setWardrobe(items);
@@ -275,9 +292,24 @@ export default function OutfitSuggestionsScreen() {
       Toast.show({ type: "error", text1: "Cannot save outfit", text2: "Missing fields." });
       return;
     }
+
     try {
+      // Client-side duplicate guard
       const favRef = collection(doc(db, "users", userId), "favoritesOutfits");
-      await addDoc(favRef, { items: validItems, createdAt: new Date() });
+      const existingSnap = await getDocs(favRef);
+      const duplicate = existingSnap.docs.some((d) =>
+        isSameOutfit(validItems, (d.data().items || []) as any[])
+      );
+      if (duplicate) {
+        Toast.show({
+          type: "info",
+          text1: "Already saved",
+          text2: "This outfit is already in your favorites.",
+        });
+        return;
+      }
+
+      await addDoc(favRef, { items: validItems, createdAt: serverTimestamp() }); // ✅ server time
       setSavedCount((count) => count + 1);
       Toast.show({ type: "success", text1: "Outfit saved to favorites!" });
     } catch (err) {
@@ -304,7 +336,7 @@ export default function OutfitSuggestionsScreen() {
         items: validItems,
         liked,
         occasion: occasion || null,
-        createdAt: new Date(),
+        createdAt: serverTimestamp(), // ✅ server time
       });
       await fetchFeedbackHistory();
       Toast.show({
@@ -431,17 +463,21 @@ export default function OutfitSuggestionsScreen() {
     return (
       <SafeAreaView
         style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
-        edges={["top", "left", "right"]}
+        edges={["top", "left", "right", "bottom"]} // include bottom
       >
         <ActivityIndicator size="large" color={t.colors.primary} />
       </SafeAreaView>
     );
-  }
+    }
 
   if (!profile?.skinTone || !profile?.bodyType) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          enabled={Platform.OS === "ios"} // ✅ stabilize Android layouts
+        >
           <View style={{ flex: 1, padding: t.spacing(6) }}>
             <BackButton />
             <Text style={[t.textStyles.h2, { marginTop: t.spacing(10), color: t.colors.textPrimary }]}>
@@ -472,14 +508,21 @@ export default function OutfitSuggestionsScreen() {
       : suggestions.slice(0, 1);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        enabled={Platform.OS === "ios"} // ✅ Android stays stable
+      >
         <FlatList
           data={mainData}
           keyExtractor={(outfit, index) => keyForOutfit(outfit, index)}
+          keyboardShouldPersistTaps="handled"     // ✅ fixes scroll lock when keyboard up
+          nestedScrollEnabled                      // ✅ Android nested scroll stability
           contentContainerStyle={{
+            flexGrow: 1,                           // ✅ allow scrolling in all states
             padding: t.spacing(6),
-            paddingBottom: t.spacing(10),
+            paddingBottom: (t.spacing(10) ?? 0) + insets.bottom + t.spacing(4), // ✅ keep footer above nav bar
             backgroundColor: t.colors.background,
           }}
           ListHeaderComponent={
@@ -539,7 +582,7 @@ export default function OutfitSuggestionsScreen() {
 
               {/* zIndex helps dropdown appear above content on Android */}
               <View style={{ zIndex: 1000, marginBottom: t.spacing(4) }}>
-                <DropDownPicker
+                <DropDownPicker<string>
                   open={occOpen}
                   value={occasion}
                   items={occItems}
@@ -569,12 +612,8 @@ export default function OutfitSuggestionsScreen() {
                   ArrowUpIconComponent={() => (
                     <Ionicons name="chevron-up" size={18} color={t.colors.textPrimary} />
                   )}
-                  TickIconComponent={() => (
-                    <Ionicons name="checkmark" size={16} color={t.colors.primary} />
-                  )}
-                  CloseIconComponent={() => (
-                    <Ionicons name="close" size={18} color={t.colors.textPrimary} />
-                  )}
+                  TickIconComponent={() => <Ionicons name="checkmark" size={16} color={t.colors.primary} />}
+                  CloseIconComponent={() => <Ionicons name="close" size={18} color={t.colors.textPrimary} />}
                 />
               </View>
 
@@ -592,11 +631,7 @@ export default function OutfitSuggestionsScreen() {
 
               {/* Loading / empty states shown above the list items */}
               {loadingSuggestions && (
-                <ActivityIndicator
-                  size="large"
-                  style={{ marginTop: t.spacing(4) }}
-                  color={t.colors.primary}
-                />
+                <ActivityIndicator size="large" style={{ marginTop: t.spacing(4) }} color={t.colors.primary} />
               )}
 
               {!loadingSuggestions && suggestions.length === 0 && (
@@ -655,9 +690,7 @@ export default function OutfitSuggestionsScreen() {
                 </View>
 
                 {(isPro ? explainOpen : true) && (
-                  <Text
-                    style={[t.textStyles.body, { marginVertical: t.spacing(2), color: t.colors.textPrimary }]}
-                  >
+                  <Text style={[t.textStyles.body, { marginVertical: t.spacing(2), color: t.colors.textPrimary }]}>
                     {explanation}
                   </Text>
                 )}
@@ -686,11 +719,14 @@ export default function OutfitSuggestionsScreen() {
           }}
           ListFooterComponent={
             !isPro && !loadingSuggestions && suggestions.length > 0 ? (
-              <PrimaryButton
-                title="✨ Go Pro"
-                onPress={() => navigation.navigate("Subscription")}
-                style={{ marginTop: t.spacing(4) }}
-              />
+              // Wrap footer so it never sits under Android nav bar
+              <View style={{ paddingBottom: insets.bottom + t.spacing(4) }}>
+                <PrimaryButton
+                  title="✨ Go Pro"
+                  onPress={() => navigation.navigate("Subscription")}
+                  style={{ marginTop: t.spacing(4) }}
+                />
+              </View>
             ) : null
           }
           showsVerticalScrollIndicator={false}
