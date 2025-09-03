@@ -5,7 +5,7 @@ export default {
   expo: {
     name: 'wardrobe-savvy',
     slug: 'wardrobe-savvy',
-    version: '1.1.15',
+    version: '1.1.16',
     orientation: 'portrait',
     icon: './assets/icon.png',
     userInterfaceStyle: 'light',
