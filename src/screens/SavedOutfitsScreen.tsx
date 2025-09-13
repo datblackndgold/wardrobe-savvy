@@ -27,13 +27,11 @@ import {
 import { auth, db } from "../firebase.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 
-// If you already have a SavedOutfit type in navigation/types.ts, feel free to import it instead
 type SavedOutfit = {
   id: string;
   imageUrl?: string;
   title?: string;
-  tags?: string[]; // e.g., ["smart-casual", "blue", "summer"]
-  // any other fields are ignored safely
+  tags?: string[];
 };
 
 // ---------- Responsive ----------
@@ -69,7 +67,7 @@ function PrimaryButton({
       disabled={disabled}
       style={[
         {
-          height: 52, // ≥48pt for HIG
+          height: 52,
           borderRadius: theme.radius.lg,
           backgroundColor: theme.colors.primary,
           alignItems: "center",
@@ -196,7 +194,7 @@ const OutfitCard = memo(function OutfitCard({
   selected: boolean;
   onToggleSelect: () => void;
   onUnsave: () => void;
-  onOpen?: () => void; // optional, if you wire a detail screen later
+  onOpen?: () => void;
 }) {
   const theme = useTheme();
   const CARD_IMAGE_HEIGHT = isTablet ? 220 : 180;
@@ -253,7 +251,7 @@ const OutfitCard = memo(function OutfitCard({
             source={
               item.imageUrl
                 ? { uri: item.imageUrl }
-                : // @ts-ignore - provide a local placeholder if present
+                : // @ts-ignore local fallback if you have one
                   require("../../assets/placeholder.png")
             }
             onLoadEnd={() => setImgLoading(false)}
@@ -282,7 +280,6 @@ const OutfitCard = memo(function OutfitCard({
         )}
       </View>
 
-      {/* Title */}
       {(item.title || selected) && (
         <Text
           numberOfLines={1}
@@ -296,16 +293,14 @@ const OutfitCard = memo(function OutfitCard({
         </Text>
       )}
 
-      {/* Tags */}
       {!!item.tags?.length && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", marginTop: 6 }}>
-          {item.tags!.slice(0, 3).map((tag, idx) => (
+          {item.tags.slice(0, 3).map((tag, idx) => (
             <TagChip key={`${tag}-${idx}`} text={tag} />
           ))}
         </View>
       )}
 
-      {/* Actions */}
       <View
         style={{
           marginTop: theme.spacing(1.25),
@@ -329,9 +324,7 @@ const OutfitCard = memo(function OutfitCard({
           accessibilityRole="button"
           accessibilityLabel="Unsave outfit"
         >
-          <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: "700" }]}>
-            Unsave
-          </Text>
+          <Text style={[theme.textStyles.body, { color: theme.colors.danger, fontWeight: "700" }]}>Unsave</Text>
         </TouchableOpacity>
 
         {onOpen ? (
@@ -349,9 +342,7 @@ const OutfitCard = memo(function OutfitCard({
             accessibilityRole="button"
             accessibilityLabel="Open outfit details"
           >
-            <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: "700" }]}>
-              Open
-            </Text>
+            <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: "700" }]}>Open</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -371,11 +362,14 @@ export default function SavedOutfitsScreen() {
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
   const gap = isTablet ? theme.spacing(3) : theme.spacing(2);
-  const cardWidth = useMemo(() => {
-    return (screenWidth - H_PAD * 2 - gap * (numColumns - 1)) / numColumns;
-  }, [H_PAD, gap]);
+  const cardWidth = useMemo(
+    () => (screenWidth - H_PAD * 2 - gap * (numColumns - 1)) / numColumns,
+    [H_PAD, gap]
+  );
 
-  // ---- Live subscription to favorites (aligns with OutfitSuggestions save path)
+  const isGuest = !!auth.currentUser?.isAnonymous;
+
+  // ---- Live subscription to favoritesOutfits
   useEffect(() => {
     const uid = auth.currentUser?.uid;
     if (!uid) {
@@ -391,10 +385,10 @@ export default function SavedOutfitsScreen() {
       q,
       (snapshot) => {
         const rows: SavedOutfit[] = snapshot.docs.map((d) => {
-          const data = d.data() || {};
+          const data: any = d.data() || {};
           return {
             id: d.id,
-            imageUrl: data.imageUrl, // if you save arrays of items, you might compute a collage/thumb server-side
+            imageUrl: data.imageUrl,
             title: data.title,
             tags: Array.isArray(data.tags) ? data.tags : undefined,
           };
@@ -413,7 +407,7 @@ export default function SavedOutfitsScreen() {
     return () => unsub();
   }, []);
 
-  // (Optional) pull-to-refresh performs a quick read; snapshot already keeps it fresh
+  // Pull-to-refresh (snapshot already keeps it live; this is a soft ping)
   const onRefresh = useCallback(async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
@@ -434,7 +428,7 @@ export default function SavedOutfitsScreen() {
       const uid = auth.currentUser?.uid;
       if (!uid) throw new Error("User not logged in");
       await deleteDoc(doc(db, "users", uid, "favoritesOutfits", id));
-      // No manual state updates needed — snapshot listener will update the list
+      // snapshot updates UI
     } catch (e: any) {
       Alert.alert("Error", e?.message || "Unable to unsave outfit.");
     }
@@ -457,7 +451,6 @@ export default function SavedOutfitsScreen() {
               await Promise.all(
                 selectedIds.map((id) => deleteDoc(doc(db, "users", uid, "favoritesOutfits", id)))
               );
-              // Snapshot will clear them from UI
             } catch (e: any) {
               Alert.alert("Error", e?.message || "Unable to remove selected outfits.");
             }
@@ -467,9 +460,8 @@ export default function SavedOutfitsScreen() {
     );
   };
 
-  // Optional: wire to a detail/planner route if you have one
-  const openOutfit = (outfit: SavedOutfit) => {
-    // navigation.navigate('OutfitDetail', { outfit }) // <- if you have this route
+  const openOutfit = (_outfit: SavedOutfit) => {
+    // navigation.navigate('OutfitDetail', { outfit: _outfit })
   };
 
   const renderItem = ({ item }: { item: SavedOutfit }) => {
@@ -487,16 +479,32 @@ export default function SavedOutfitsScreen() {
     );
   };
 
-  // ✅ Robust key extractor to guarantee string keys
-  const keyExtractor = useCallback(
-    (it: SavedOutfit, index: number) => it?.id ?? `outfit-${index}`,
-    []
-  );
+  const keyExtractor = useCallback((it: SavedOutfit, index: number) => it?.id ?? `outfit-${index}`, []);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Header count={items.length} onBack={() => navigation.goBack()} />
+
+        {/* Gentle nudge for guests */}
+        {isGuest ? (
+          <View
+            style={{
+              marginHorizontal: H_PAD,
+              marginTop: theme.spacing(1),
+              padding: theme.spacing(1.25),
+              borderRadius: theme.radius.md,
+              backgroundColor: withAlpha(theme.colors.info, 0.12),
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(theme.colors.info, 0.3),
+            }}
+          >
+            <Text style={[theme.textStyles.small, { color: theme.colors.textPrimary }]}>
+              You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>. Create an account in Profile to sync
+              saved outfits across devices.
+            </Text>
+          </View>
+        ) : null}
 
         <FlatList
           data={items}
@@ -507,7 +515,7 @@ export default function SavedOutfitsScreen() {
           contentContainerStyle={{
             paddingHorizontal: H_PAD,
             paddingTop: theme.spacing(1.5),
-            paddingBottom: theme.spacing(12), // room for bottom bar
+            paddingBottom: theme.spacing(12),
             rowGap: gap,
             flexGrow: 1,
           }}
@@ -556,7 +564,7 @@ export default function SavedOutfitsScreen() {
           }
         />
 
-        {/* Bottom bulk action bar (appears when selecting) */}
+        {/* Bottom bulk action bar */}
         {selectedIds.length > 0 && (
           <View
             style={{

@@ -240,6 +240,9 @@ export default function WardrobeScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
 
+  const user = auth.currentUser || null;
+  const isGuest = !!user?.isAnonymous;
+
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [firstLoad, setFirstLoad] = useState(true); // replaces separate global spinner
   const [refreshing, setRefreshing] = useState(false); // for pull-to-refresh UI only
@@ -438,6 +441,26 @@ export default function WardrobeScreen() {
     >
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
+
+        {/* Guest banner (info only) */}
+        {isGuest ? (
+          <View
+            style={{
+              marginHorizontal: isTablet ? t.spacing(4) : t.spacing(2),
+              marginTop: t.spacing(1),
+              padding: t.spacing(1.25),
+              borderRadius: t.radius.md,
+              backgroundColor: withAlpha(t.colors.info, 0.12),
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.info, 0.3),
+            }}
+          >
+            <Text style={[t.textStyles.small, { color: t.colors.textPrimary }]}>
+              You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>. Create an account in Profile to sync
+              your wardrobe across devices.
+            </Text>
+          </View>
+        ) : null}
 
         <FlatList
           data={wardrobe}

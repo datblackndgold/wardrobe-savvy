@@ -20,11 +20,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import * as FileSystem from "expo-file-system"; // for MD5 of local image
+import * as FileSystem from "expo-file-system";
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
 import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
 import { categoryMap } from "../utils/categoryMap.ts";
 import { colors as colorList, colorSwatchHex, colorMap } from "../utils/colorMap.ts";
@@ -38,14 +38,11 @@ import { FREE_LIMITS } from "../utils/proLimits.ts";
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
-const CAT_PLACEHOLDER = "__select_category__"; // Android-friendly placeholder
+const CAT_PLACEHOLDER = "__select_category__";
 
-// For picker media type (works across picker versions)
+// For picker media type (SDK compat)
 const MEDIA_IMAGES =
-  // newer API
-  (ImagePicker as any).MediaType?.Images ??
-  // older API
-  ImagePicker.MediaTypeOptions.Images;
+  (ImagePicker as any).MediaType?.Images ?? ImagePicker.MediaTypeOptions.Images;
 
 // ---------- Helpers ----------
 function fuzzyMap(val: string, map: Record<string, string>): string {
@@ -111,8 +108,7 @@ function normalizeHex(input: string): string | null {
   const long = /^#([0-9a-f]{6})$/i;
   if (short.test(v)) {
     const s = v.slice(1);
-    const e = `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
-    return e;
+    return `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
   }
   if (long.test(v)) return v.toUpperCase();
   return null;
@@ -122,9 +118,8 @@ function pickBest(conf: number | null, suggestions: string[]): string {
   if (!suggestions?.length) return "";
   if ((conf ?? 0) >= 0.7) return suggestions[0];
   if (suggestions.length === 1) return suggestions[0];
-  return ""; // leave empty to let the user choose
+  return "";
 }
-
 // Auto-contrast text (for color chips)
 function contrastText(hex?: string) {
   const h = normalizeHex(hex || "");
@@ -135,13 +130,9 @@ function contrastText(hex?: string) {
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return luminance > 160 ? "#000" : "#fff";
 }
-
-// Nice equals for text
 function eq(a?: string, b?: string) {
   return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
 }
-
-// Better visibility into Storage errors
 function logStorageError(e: any) {
   try {
     console.log("[Storage] code:", e?.code);
@@ -151,7 +142,6 @@ function logStorageError(e: any) {
     console.log("[Storage] customData:", e?.customData);
   } catch {}
 }
-
 // —— Visual helpers for grid overlay
 function gridLineStyle() {
   return {
@@ -248,11 +238,10 @@ export default function AddItemScreen() {
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [hexInput, setHexInput] = useState<string>("");
 
-  // local cache of existing items for duplicate checks
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const savingRef = useRef(false); // debounce guard for save
+  const savingRef = useRef(false);
   const mountedRef = useRef(true);
 
   const atCap = useMemo(
@@ -281,7 +270,7 @@ export default function AddItemScreen() {
       if (!mountedRef.current) return;
       setWardrobeCount(snap.size);
 
-      // Light cache of existing items (id, category, color, hash if present)
+      // Cache for duplicate checks
       const items: ExistingItem[] = [];
       snap.forEach((doc) => {
         const d = doc.data() as any;
@@ -295,7 +284,6 @@ export default function AddItemScreen() {
       });
       setExistingItems(items);
 
-      // RevenueCat
       const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
       if (!mountedRef.current) return;
       setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
@@ -350,7 +338,7 @@ export default function AddItemScreen() {
         let mappedCategory = fuzzyMap(rawCat, categoryMap);
         let mappedColor = fuzzyMap(rawCol, colorMap);
 
-        // 2) if mapping failed, try auto-pick from suggestions
+        // 2) fallback to suggestions
         if (!mappedCategory) {
           const sugCat = suggestLikely(rawCat, categories);
           const best = pickBest(conf, sugCat);
@@ -434,7 +422,7 @@ export default function AddItemScreen() {
     }
   };
 
-  /** Final guard: if category/color still empty, try to auto-pick a single suggestion before blocking save */
+  /** Ensure we have category & color; try auto-pick from suggestions as last resort */
   function ensureSelections(): { ok: boolean; finalCategory: string; finalColor: string } {
     let finalCategory = category;
     let finalColor = color;
@@ -453,7 +441,6 @@ export default function AddItemScreen() {
     if (!finalCategory || !finalColor) {
       return { ok: false, finalCategory, finalColor };
     }
-    // push to state so UI reflects auto-picked values
     if (finalCategory !== category) setCategory(finalCategory);
     if (finalColor !== color) {
       setColor(finalColor);
@@ -462,7 +449,7 @@ export default function AddItemScreen() {
     return { ok: true, finalCategory, finalColor };
   }
 
-  // ---------- Duplicate detection helpers ----------
+  // ---------- Duplicate detection ----------
   function findDuplicates(finalCategory: string, finalColor: string, imageHash?: string | null) {
     const byHash = imageHash
       ? existingItems.find((it) => it.imageHash && it.imageHash === imageHash)
@@ -482,7 +469,7 @@ export default function AddItemScreen() {
   ): Promise<boolean> {
     const { byHash, byMeta } = findDuplicates(finalCategory, finalColor, imageHash);
 
-    if (!byHash && !byMeta) return true; // no duplicates → proceed
+    if (!byHash && !byMeta) return true;
 
     const lines: string[] = [];
     if (byHash) lines.push("• This photo matches an item you already saved.");
@@ -505,7 +492,7 @@ export default function AddItemScreen() {
   }
 
   const handleSave = async () => {
-    if (savingRef.current) return; // debounce
+    if (savingRef.current) return;
     savingRef.current = true;
 
     try {
@@ -525,7 +512,6 @@ export default function AddItemScreen() {
         return;
       }
 
-      // Auto-pick if needed
       const ready = ensureSelections();
       if (!ready.ok) {
         Alert.alert(
@@ -549,17 +535,17 @@ export default function AddItemScreen() {
       const net = await NetInfo.fetch();
       if (!net.isConnected) throw new Error("No network connection.");
 
-      // ---- Resize before hashing/upload so hash reflects the actual uploaded content
+      // ---- Resize before hashing/upload so hash reflects uploaded content
       let finalUri = image;
       try {
         const manip = await ImageManipulator.manipulateAsync(
           image,
-          [{ resize: { width: 2048 } }], // cap width; preserves aspect
+          [{ resize: { width: 2048 } }],
           { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG }
         );
         finalUri = manip.uri;
       } catch {
-        // continue with original URI if manipulation fails
+        // continue with original URI
       }
 
       // ---- Compute MD5 hash of the local file for duplicate detection
@@ -582,7 +568,7 @@ export default function AddItemScreen() {
       const blob: any = await response.blob();
 
       const storagePath = `wardrobeItems/${uid}/${Date.now()}.jpg`;
-      const refPath = ref(storage, storagePath);
+      const refPath = storageRef(storage, storagePath);
       const contentType =
         blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
 
@@ -591,7 +577,7 @@ export default function AddItemScreen() {
       await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
-      // ---- Create Firestore doc (now includes imageHash) ----
+      // ---- Create Firestore doc (includes imageHash) ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
         category: ready.finalCategory,
         color: ready.finalColor,
@@ -603,13 +589,11 @@ export default function AddItemScreen() {
         createdAt: new Date(),
       });
 
-      // Attach ID for convenience
       await setDoc(docRef, { id: docRef.id }, { merge: true });
 
       if (!mountedRef.current) return;
       setAddSuccess(true);
       setWardrobeCount((count) => count + 1);
-      // Keep our in-memory cache fresh for the *next* add
       setExistingItems((prev) => [
         ...prev,
         {
@@ -650,7 +634,6 @@ export default function AddItemScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
-      {/* Root keyboard handler to keep inputs visible */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -872,7 +855,7 @@ export default function AddItemScreen() {
               <Picker
                 selectedValue={category ? category : CAT_PLACEHOLDER}
                 onValueChange={(val) => {
-                  if (val === CAT_PLACEHOLDER) return; // ignore placeholder taps
+                  if (val === CAT_PLACEHOLDER) return;
                   setCategory(val);
                 }}
                 enabled={!!image}
@@ -1017,7 +1000,7 @@ export default function AddItemScreen() {
             )}
           </ScrollView>
 
-          {/* Upload overlay (single global loader to prevent UI jank) */}
+          {/* Upload overlay */}
           {uploading && (
             <View
               pointerEvents="none"
@@ -1040,3 +1023,6 @@ export default function AddItemScreen() {
     </SafeAreaView>
   );
 }
+
+// Minimal extra styles
+const styles = StyleSheet.create({});

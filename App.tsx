@@ -2,19 +2,22 @@
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState, useContext } from "react";
+import React, { useEffect, useState, useContext, useMemo } from "react";
 import {
   Platform,
   View,
   ActivityIndicator,
   ColorSchemeName,
   useColorScheme,
+  Text,
+  TouchableOpacity,
 } from "react-native";
 import {
   NavigationContainer,
   DefaultTheme,
   DarkTheme,
   Theme,
+  createNavigationContainerRef,
 } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -60,6 +63,9 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
+// ---- Global navigation ref so non-screen helpers can navigate
+export const navigationRef = createNavigationContainerRef<RootStackParamList>();
+
 // Build a theme that keeps white content background to avoid flashes
 function getNavTheme(scheme: ColorSchemeName): Theme {
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
@@ -70,6 +76,62 @@ function getNavTheme(scheme: ColorSchemeName): Theme {
       background: "#FFFFFF", // ensures no black flash between transitions
     },
   };
+}
+
+/** Simple hook to know if current Firebase user is a guest */
+function useIsGuest(user: User | null) {
+  return useMemo(() => !!user?.isAnonymous, [user]);
+}
+
+/** Guard UI shown to guests on protected routes */
+function RequireFullAccount({ user, children }: { user: User | null; children: React.ReactNode }) {
+  const isGuest = useIsGuest(user);
+
+  if (!user) {
+    // Not signed in — let AuthStack handle it (we never render this guard unless user exists)
+    return null;
+  }
+
+  if (!isGuest) {
+    return <>{children}</>;
+  }
+
+  return (
+    <View style={{ flex: 1, padding: 20, backgroundColor: "#FFF", justifyContent: "center" }}>
+      <Text style={{ fontSize: 24, fontWeight: "800", marginBottom: 10 }}>Upgrade required</Text>
+      <Text style={{ color: "#555", marginBottom: 16 }}>
+        You’re currently in Guest Mode. Create a free account to access this feature and keep your
+        wardrobe synced across devices.
+      </Text>
+      <TouchableOpacity
+        onPress={() => {
+          if (navigationRef.isReady()) {
+            navigationRef.navigate("ProfileSetup");
+          }
+        }}
+        style={{ backgroundColor: "#111", padding: 14, borderRadius: 10 }}
+      >
+        <Text style={{ color: "#fff", textAlign: "center", fontWeight: "700" }}>Upgrade Account</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+/** Guarded wrappers for protected screens */
+function SubscriptionGuardedScreen({ currentUser }: { currentUser: User | null }) {
+  return (
+    <RequireFullAccount user={currentUser}>
+      <SubscriptionScreen />
+    </RequireFullAccount>
+  );
+}
+
+function SavedOutfitsGuardedScreen({ currentUser }: { currentUser: User | null }) {
+  return (
+    <RequireFullAccount user={currentUser}>
+      <SavedOutfitsScreen />
+    </RequireFullAccount>
+  );
 }
 
 function AuthGate() {
@@ -148,20 +210,29 @@ function AuthGate() {
       <Stack.Screen name="Favorites" component={FavoritesScreen} />
       <Stack.Screen name="EditItem" component={EditItemScreen} />
       <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
-      <Stack.Screen name="SavedOutfits" component={SavedOutfitsScreen} />
+
+      {/* Guarded routes (guest → upgrade prompt) */}
+      <Stack.Screen
+        name="SavedOutfits"
+        // Use an inline component so we can pass current user to the guard
+        children={() => <SavedOutfitsGuardedScreen currentUser={user} />}
+      />
+
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
 
-      {/* Calendar planner and Subscription: keep full-bleed, hide header */}
+      {/* Calendar planner and Subscription: keep full-bleed, but Subscription is guarded */}
       <Stack.Screen
         name="CalendarPlanner"
         component={CalendarOutfitPlannerScreen}
         options={{ headerShown: false }}
       />
+
       <Stack.Screen
         name="Subscription"
-        component={SubscriptionScreen}
         options={{ headerShown: false, presentation: "modal" }}
-      />
+      >
+        {() => <SubscriptionGuardedScreen currentUser={user} />}
+      </Stack.Screen>
     </Stack.Navigator>
   );
 }
@@ -241,7 +312,7 @@ export default function App() {
           <AuthProvider>
             <GamificationProvider>
               <UserProvider>
-                <NavigationContainer theme={getNavTheme(colorScheme)}>
+                <NavigationContainer ref={navigationRef} theme={getNavTheme(colorScheme)}>
                   <AuthGate />
                 </NavigationContainer>
               </UserProvider>

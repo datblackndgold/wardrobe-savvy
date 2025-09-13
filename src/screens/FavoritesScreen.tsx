@@ -73,7 +73,9 @@ export default function FavoritesScreen() {
   const t = useTheme();
   const navigation = useNavigation<FavoritesNav>();
   const route = useRoute<FavoritesRoute>();
-  const uid = auth.currentUser?.uid || null;
+  const user = auth.currentUser || null;
+  const uid = user?.uid || null;
+  const isGuest = !!user?.isAnonymous;
 
   const [wardrobeFavorites, setWardrobeFavorites] = useState<WardrobeItem[]>([]);
   const [outfitFavorites, setOutfitFavorites] = useState<Outfit[]>([]);
@@ -328,6 +330,26 @@ export default function FavoritesScreen() {
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         <Header />
 
+        {/* Guest banner (info only) */}
+        {isGuest ? (
+          <View
+            style={{
+              marginHorizontal: t.spacing(2),
+              marginTop: t.spacing(1),
+              padding: t.spacing(1.25),
+              borderRadius: t.radius.md,
+              backgroundColor: withAlpha(t.colors.info, 0.12),
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: withAlpha(t.colors.info, 0.3),
+            }}
+          >
+            <Text style={[t.textStyles.small, { color: t.colors.textPrimary }]}>
+              You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>. Create an account in Profile to sync
+              favorites across devices.
+            </Text>
+          </View>
+        ) : null}
+
         <ScrollView
           contentContainerStyle={{ paddingHorizontal: t.spacing(2), paddingTop: t.spacing(1.5), paddingBottom: t.spacing(3) }}
           showsVerticalScrollIndicator={false}
@@ -470,12 +492,7 @@ export default function FavoritesScreen() {
                 >
                   <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                     {!!outfit.createdAt?.seconds ? (
-                      <Text
-                        style={[
-                          t.textStyles.small,
-                          { color: t.colors.textSecondary, fontSize: 12 },
-                        ]}
-                      >
+                      <Text style={[t.textStyles.small, { color: t.colors.textSecondary, fontSize: 12 }]}>
                         Saved {formatDistanceToNow(new Date(outfit.createdAt.seconds * 1000))} ago
                       </Text>
                     ) : (

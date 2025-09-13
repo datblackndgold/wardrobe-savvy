@@ -11,10 +11,11 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
-import { auth, db } from "../firebase.ts";
+import { auth, db, signInAsGuest, linkWithEmailPassword, linkWithApple, linkWithGoogle } from "../firebase.ts";
 import { doc, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
 import { Ionicons } from "@expo/vector-icons";
 import { deleteUser } from "firebase/auth";
@@ -22,7 +23,14 @@ import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
-import { useUser } from "../context/UserContext.tsx"; // NEW: profile context
+import { useUser } from "../context/UserContext.tsx";
+
+// Auth providers (optional – used only when upgrading)
+import * as AppleAuthentication from "expo-apple-authentication";
+import * as WebBrowser from "expo-web-browser";
+import * as Google from "expo-auth-session/providers/google";
+import Constants from "expo-constants";
+WebBrowser.maybeCompleteAuthSession();
 
 const STYLE_OPTIONS = [
   "Minimalist",
@@ -44,16 +52,7 @@ const STYLE_OPTIONS = [
   "Artsy",
 ];
 
-const SKIN_TONES = [
-  "Fair",
-  "Light",
-  "Medium",
-  "Olive",
-  "Tan",
-  "Brown",
-  "Dark",
-  "Deep",
-];
+const SKIN_TONES = ["Fair", "Light", "Medium", "Olive", "Tan", "Brown", "Dark", "Deep"];
 
 const BODY_TYPES = [
   "Ectomorph (Lean)",
@@ -78,14 +77,31 @@ type Props = {
 export default function ProfileSetupScreen({ navigation }: Props) {
   const theme = useTheme();
   const nav = navigation ?? (useNavigation() as any);
-  const { profile, setProfile, refreshProfile, loadingProfile } = useUser();
+  const { profile, setProfile, loadingProfile } = useUser();
 
   const [skinTone, setSkinTone] = useState(profile?.skinTone || "");
   const [bodyType, setBodyType] = useState(profile?.bodyType || "");
-  const [preferredStyles, setPreferredStyles] = useState<string[]>(
-    profile?.preferredStyles || []
-  );
+  const [preferredStyles, setPreferredStyles] = useState<string[]>(profile?.preferredStyles || []);
   const [saving, setSaving] = useState(false);
+
+  // Account/upgrade local state
+  const [busyAccountAction, setBusyAccountAction] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  // Google auth session (read from env first, then from app.config.js -> extra)
+  const [googleRequest, googleResponse, googlePromptAsync] = Google.useAuthRequest({
+    iosClientId:
+      process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
+      (Constants.expoConfig?.extra as any)?.GOOGLE_IOS_CLIENT_ID,
+    androidClientId:
+      process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
+      (Constants.expoConfig?.extra as any)?.GOOGLE_ANDROID_CLIENT_ID,
+    // NOTE: on your SDK/types, use `clientId` (not expoClientId)
+    clientId:
+      process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID ||
+      (Constants.expoConfig?.extra as any)?.GOOGLE_EXPO_CLIENT_ID,
+  });
 
   const H_PAD = useMemo(() => 16, []);
 
@@ -100,12 +116,115 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
   // ---- UI helpers ----
   const toggleStyle = (style: string) => {
-    setPreferredStyles((prev) =>
-      prev.includes(style) ? prev.filter((s) => s !== style) : [...prev, style]
-    );
+    setPreferredStyles((prev) => (prev.includes(style) ? prev.filter((s) => s !== style) : [...prev, style]));
   };
 
-  // ---- SAVE PROFILE ----
+  // =========================
+  // Guest / Upgrade handlers
+  // =========================
+
+  const handleContinueAsGuest = async () => {
+    try {
+      setBusyAccountAction(true);
+      await signInAsGuest();
+      Alert.alert("Guest Mode", "You’re now exploring as a guest. Upgrade anytime to sync across devices.");
+      // If this screen was reached from an unauthenticated flow, go back or to Home
+      if (nav.canGoBack?.()) {
+        nav.goBack();
+      } else {
+        nav.navigate("Home");
+      }
+    } catch (e: any) {
+      console.error("Guest sign-in failed:", e);
+      Alert.alert("Guest Sign-In Failed", e?.message ?? String(e));
+    } finally {
+      setBusyAccountAction(false);
+    }
+  };
+
+  const handleUpgradeEmail = async () => {
+    if (!auth.currentUser?.isAnonymous) {
+      Alert.alert("Not in Guest Mode", "You’re already signed in with a full account.");
+      return;
+    }
+    if (!email || !password) {
+      Alert.alert("Missing Info", "Enter email and password to upgrade your account.");
+      return;
+    }
+    try {
+      setBusyAccountAction(true);
+      await linkWithEmailPassword(email.trim().toLowerCase(), password);
+      Alert.alert("Success", "Your account is upgraded. Your data stays with you.");
+      if (nav.canGoBack?.()) nav.goBack();
+    } catch (e: any) {
+      console.error("Email upgrade failed:", e);
+      Alert.alert("Upgrade Failed", e?.message ?? String(e));
+    } finally {
+      setBusyAccountAction(false);
+    }
+  };
+
+  const handleUpgradeApple = async () => {
+    if (Platform.OS !== "ios") {
+      Alert.alert("Unavailable", "Sign in with Apple is available on iOS only.");
+      return;
+    }
+    if (!auth.currentUser?.isAnonymous) {
+      Alert.alert("Not in Guest Mode", "You’re already signed in with a full account.");
+      return;
+    }
+    try {
+      setBusyAccountAction(true);
+      const appleCred = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+        AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      const idToken = appleCred.identityToken;
+      if (!idToken) throw new Error("Missing Apple identity token.");
+      await linkWithApple(idToken, "");
+      Alert.alert("Success", "Your account is upgraded with Apple.");
+      if (nav.canGoBack?.()) nav.goBack();
+    } catch (e: any) {
+      if (e?.code === "ERR_CANCELED") return;
+      console.error("Apple upgrade failed:", e);
+      Alert.alert("Apple Upgrade Failed", e?.message ?? String(e));
+    } finally {
+      setBusyAccountAction(false);
+    }
+  };
+
+  const handleUpgradeGoogle = async () => {
+    if (!auth.currentUser?.isAnonymous) {
+      Alert.alert("Not in Guest Mode", "You’re already signed in with a full account.");
+      return;
+    }
+    try {
+      setBusyAccountAction(true);
+      const result = await googlePromptAsync();
+      if (result.type !== "success") {
+        setBusyAccountAction(false);
+        return;
+      }
+      const idToken = result.authentication?.idToken;
+      const accessToken = result.authentication?.accessToken;
+      if (!idToken) throw new Error("Missing Google idToken.");
+      await linkWithGoogle(idToken, accessToken);
+      Alert.alert("Success", "Your account is upgraded with Google.");
+      if (nav.canGoBack?.()) nav.goBack();
+    } catch (e: any) {
+      console.error("Google upgrade failed:", e);
+      Alert.alert("Google Upgrade Failed", e?.message ?? String(e));
+    } finally {
+      setBusyAccountAction(false);
+    }
+  };
+
+  // =========================
+  // Profile save / reset / delete
+  // =========================
+
   const saveProfile = async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) {
@@ -124,15 +243,10 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         preferredStyles: Array.isArray(preferredStyles) ? preferredStyles : [],
         updatedAt: serverTimestamp(),
       };
-
       await setDoc(doc(db, "users", uid), payload, { merge: true });
-
       setProfile({ ...profile, ...payload }); // update context cache
       Alert.alert("Success", "Your profile has been saved.", [
-        {
-          text: "OK",
-          onPress: () => (nav.canGoBack?.() ? nav.goBack() : null),
-        },
+        { text: "OK", onPress: () => (nav.canGoBack?.() ? nav.goBack() : null) },
       ]);
     } catch (err: any) {
       console.error("Save profile failed:", err);
@@ -142,7 +256,6 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     }
   };
 
-  // ---- RESET ----
   const handleReset = () => {
     setSkinTone("");
     setBodyType("");
@@ -150,7 +263,6 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     Alert.alert("Reset", "Your selections have been cleared.");
   };
 
-  // ---- DELETE ACCOUNT ----
   const handleDeleteAccount = async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) {
@@ -177,14 +289,10 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   };
 
   const confirmDelete = () => {
-    Alert.alert(
-      "Delete Your Account?",
-      "This will permanently delete your account and all data.",
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Delete", style: "destructive", onPress: handleDeleteAccount },
-      ]
-    );
+    Alert.alert("Delete Your Account?", "This will permanently delete your account and all data.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: handleDeleteAccount },
+    ]);
   };
 
   // ---------- Header ----------
@@ -220,20 +328,10 @@ export default function ProfileSetupScreen({ navigation }: Props) {
       </TouchableOpacity>
 
       <View style={{ flex: 1 }}>
-        <Text
-          style={[
-            theme.textStyles.h2,
-            { color: theme.colors.textPrimary, fontWeight: "700" },
-          ]}
-        >
+        <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: "700" }]}>
           Complete Your Style Profile
         </Text>
-        <Text
-          style={[
-            theme.textStyles.small,
-            { color: theme.colors.textSecondary, marginTop: 2 },
-          ]}
-        >
+        <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
           Tailor picks to your tones & fit
         </Text>
       </View>
@@ -246,12 +344,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   if (loadingProfile) {
     return (
       <SafeAreaView
-        style={{
-          flex: 1,
-          backgroundColor: theme.colors.background,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
+        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: "center", justifyContent: "center" }}
         edges={["top", "left", "right"]}
       >
         <StatusBar barStyle="dark-content" />
@@ -260,27 +353,126 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     );
   }
 
+  const user = auth.currentUser || null;
+  const isGuest = !!user?.isAnonymous;
+  const isSignedIn = !!user;
+
   return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      edges={["top", "left", "right"]}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
           <Header />
           <ScrollView
-            contentContainerStyle={{
-              paddingHorizontal: H_PAD,
-              paddingTop: theme.spacing(2),
-              paddingBottom: theme.spacing(4),
-            }}
+            contentContainerStyle={{ paddingHorizontal: H_PAD, paddingTop: theme.spacing(2), paddingBottom: theme.spacing(4) }}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {/* ===================== */}
+            {/* Account Section       */}
+            {/* ===================== */}
+            <View
+              style={{
+                padding: 14,
+                borderRadius: theme.radius.md,
+                backgroundColor: theme.colors.white,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: withAlpha(theme.colors.muted, 0.25),
+                marginBottom: theme.spacing(2),
+              }}
+            >
+              <Text style={[theme.textStyles.h3, { fontWeight: "700", color: theme.colors.textPrimary, marginBottom: 6 }]}>
+                Account
+              </Text>
+
+              {!isSignedIn ? (
+                <>
+                  <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginBottom: 10 }]}>
+                    You’re not signed in. Continue as a guest to try the app instantly, then upgrade anytime.
+                  </Text>
+                  <PrimaryButton
+                    label={busyAccountAction ? "Starting Guest Mode…" : "Continue as Guest"}
+                    onPress={handleContinueAsGuest}
+                    disabled={busyAccountAction}
+                  />
+                </>
+              ) : isGuest ? (
+                <>
+                  <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginBottom: 10 }]}>
+                    You’re in <Text style={{ fontWeight: "700", color: theme.colors.textPrimary }}>Guest Mode</Text>. Upgrade to
+                    keep your wardrobe synced across devices and unlock purchases.
+                  </Text>
+
+                  {/* Email/password upgrade */}
+                  <View style={{ gap: 8, marginBottom: 10 }}>
+                    <TextInput
+                      value={email}
+                      onChangeText={setEmail}
+                      placeholder="Email"
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      style={inputStyle(theme)}
+                    />
+                    <TextInput
+                      value={password}
+                      onChangeText={setPassword}
+                      placeholder="Password"
+                      secureTextEntry
+                      style={inputStyle(theme)}
+                    />
+                    <PrimaryButton
+                      label={busyAccountAction ? "Upgrading…" : "Create Account (Email)"}
+                      onPress={handleUpgradeEmail}
+                      disabled={busyAccountAction}
+                    />
+                  </View>
+
+                  {/* Apple (iOS only) */}
+                  {Platform.OS === "ios" ? (
+                    <AppleAuthentication.AppleAuthenticationButton
+                      buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP}
+                      buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                      cornerRadius={10}
+                      style={{ height: 48, marginBottom: 10 }}
+                      onPress={handleUpgradeApple}
+                    />
+                  ) : null}
+
+                  {/* Google */}
+                  <TouchableOpacity
+                    onPress={handleUpgradeGoogle}
+                    disabled={busyAccountAction || !googleRequest}
+                    activeOpacity={0.85}
+                    style={[
+                      {
+                        height: 48,
+                        borderRadius: 10,
+                        backgroundColor: theme.colors.white,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: withAlpha(theme.colors.muted, 0.25),
+                      },
+                      busyAccountAction && { opacity: 0.6 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Continue with Google"
+                  >
+                    <Text style={[theme.textStyles.button, { color: theme.colors.textPrimary }]}>Continue with Google</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
+                    You’re signed in with a full account. You can update your style profile below.
+                  </Text>
+                </>
+              )}
+            </View>
+
+            {/* ===================== */}
+            {/* Style Profile Section */}
+            {/* ===================== */}
             {/* Skin Tone */}
             <Text
               style={[
@@ -357,29 +549,13 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
             {/* Preferred Styles */}
             <View style={{ marginBottom: theme.spacing(1) }}>
-              <Text
-                style={[
-                  theme.textStyles.h3,
-                  { color: theme.colors.textPrimary, fontWeight: "600" },
-                ]}
-              >
+              <Text style={[theme.textStyles.h3, { color: theme.colors.textPrimary, fontWeight: "600" }]}>
                 Preferred Styles
               </Text>
-              <Text
-                style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}
-              >
-                Tap to select multiple
-              </Text>
+              <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>Tap to select multiple</Text>
             </View>
 
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                marginBottom: theme.spacing(2),
-              }}
-            >
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: theme.spacing(2) }}>
               {STYLE_OPTIONS.map((style) => {
                 const selected = preferredStyles.includes(style);
                 return (
@@ -424,13 +600,10 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
             {/* Actions */}
             <View style={{ marginTop: theme.spacing(2), gap: 12 }}>
-              <PrimaryButton
-                label={saving ? "Saving…" : "Save Profile"}
-                onPress={saveProfile}
-                disabled={saving || !auth.currentUser?.uid}
-              />
+              <PrimaryButton label={saving ? "Saving…" : "Save Profile"} onPress={saveProfile} disabled={saving || !auth.currentUser?.uid} />
               <SecondaryButton label="Reset" onPress={handleReset} disabled={saving} />
-              <DangerButton label="Delete My Account" onPress={confirmDelete} />
+              {/* Show delete only when fully signed in (avoid guest confusion) */}
+              {!isGuest && isSignedIn ? <DangerButton label="Delete My Account" onPress={confirmDelete} /> : null}
             </View>
           </ScrollView>
         </View>
@@ -541,4 +714,16 @@ function withAlpha(hex: string, alpha: number) {
   const g = parseInt(m[2], 16);
   const b = parseInt(m[3], 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function inputStyle(theme: any) {
+  return {
+    height: 48,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    backgroundColor: theme.colors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: withAlpha(theme.colors.muted, 0.25),
+    color: theme.colors.textPrimary,
+  } as const;
 }

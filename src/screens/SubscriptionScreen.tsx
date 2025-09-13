@@ -1,5 +1,5 @@
 // src/screens/SubscriptionScreen.tsx
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -12,11 +12,12 @@ import {
   StatusBar,
   StyleSheet,
   Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
-import { useTheme } from '../context/ThemeContext.tsx';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../context/ThemeContext.tsx";
+import { auth } from "../firebase.ts";
 
 import {
   ensureConfigured,
@@ -28,26 +29,26 @@ import {
   hasActiveEntitlement,
   ENTITLEMENT_ID,
   rcDiagnostics,
-} from '../utils/purchases.ts';
+} from "../utils/purchases.ts";
 
 import type {
   PurchasesPackage,
   PurchasesOffering,
   CustomerInfo,
-} from '../utils/purchases.ts';
+} from "../utils/purchases.ts";
 
-const screenWidth = Dimensions.get('window').width;
+const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 
 type RouteParams = { onProUpgrade?: () => void };
 
 // TODO: Update with your live legal URLs
-const TERMS_URL = 'https://wardrobe-savvy.com/terms';
-const PRIVACY_URL = 'https://wardrobe-savvy.com/privacy';
+const TERMS_URL = "https://wardrobe-savvy.com/terms";
+const PRIVACY_URL = "https://wardrobe-savvy.com/privacy";
 
 // Safe price formatter
 const fmtPrice = (pkg?: PurchasesPackage) =>
-  pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || 'Unavailable';
+  pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || "Unavailable";
 
 // Add alpha to hex (#RRGGBB)
 function withAlpha(hex: string, alpha: number) {
@@ -69,17 +70,17 @@ export default function SubscriptionScreen() {
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [subStatus, setSubStatus] = useState<'Pro' | 'Free' | 'Unknown'>('Unknown');
-  const [selected, setSelected] = useState<'monthly' | 'annual' | 'lifetime'>('monthly');
+  const [subStatus, setSubStatus] = useState<"Pro" | "Free" | "Unknown">("Unknown");
+  const [selected, setSelected] = useState<"monthly" | "annual" | "lifetime">("monthly");
 
   // --- Fetch customer info & offering ---
   const fetchCustomerInfo = useCallback(async () => {
     try {
       const info = await rcGetCustomerInfo();
       const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
-      setSubStatus(isPro ? 'Pro' : 'Free');
+      setSubStatus(isPro ? "Pro" : "Free");
     } catch {
-      setSubStatus('Unknown');
+      setSubStatus("Unknown");
     }
   }, []);
 
@@ -88,7 +89,7 @@ export default function SubscriptionScreen() {
       const ofs = await rcGetOfferings();
       setOffering(ofs?.current ?? null);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to fetch subscription options.');
+      Alert.alert("Error", e?.message || "Failed to fetch subscription options.");
       setOffering(null);
     } finally {
       setLoading(false);
@@ -99,20 +100,18 @@ export default function SubscriptionScreen() {
     setLoading(true);
     ensureConfigured(); // idempotent
     // Optional: diagnostics to verify keys/source at runtime (comment out for prod)
-    if ((process.env.EXPO_PUBLIC_ENV || '').toLowerCase() !== 'production') {
+    if ((process.env.EXPO_PUBLIC_ENV || "").toLowerCase() !== "production") {
       rcDiagnostics();
     }
-    Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() =>
-      setLoading(false)
-    );
+    Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() => setLoading(false));
   }, [fetchCustomerInfo, fetchOfferings]);
 
   // Listen for entitlement updates
   useEffect(() => {
     const remove = addCustomerInfoUpdateListener((info: CustomerInfo) => {
       const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
-      setSubStatus(isPro ? 'Pro' : 'Free');
-      if (isPro && typeof onProUpgrade === 'function') {
+      setSubStatus(isPro ? "Pro" : "Free");
+      if (isPro && typeof onProUpgrade === "function") {
         try {
           onProUpgrade();
         } catch {}
@@ -132,19 +131,19 @@ export default function SubscriptionScreen() {
 
     // Try to infer from identifiers or titles
     const monthlyGuess =
-      byId('rc_monthly') ||
+      byId("rc_monthly") ||
       pkgs.find((p) => /month/i.test(p.identifier)) ||
-      pkgs.find((p) => /month/i.test(p.product?.title || ''));
+      pkgs.find((p) => /month/i.test(p.product?.title || ""));
 
     const annualGuess =
-      byId('rc_annual') ||
+      byId("rc_annual") ||
       pkgs.find((p) => /year|annual/i.test(p.identifier)) ||
-      pkgs.find((p) => /year|annual/i.test(p.product?.title || ''));
+      pkgs.find((p) => /year|annual/i.test(p.product?.title || ""));
 
     const lifetimeGuess =
-      byId('rc_lifetime') ||
+      byId("rc_lifetime") ||
       pkgs.find((p) => /lifetime/i.test(p.identifier)) ||
-      pkgs.find((p) => /lifetime/i.test(p.product?.title || ''));
+      pkgs.find((p) => /lifetime/i.test(p.product?.title || ""));
 
     const known = new Set([monthlyGuess, annualGuess, lifetimeGuess].filter(Boolean));
     const rest = pkgs.filter((p) => !known.has(p));
@@ -160,30 +159,54 @@ export default function SubscriptionScreen() {
   // If monthly not available, pick another by default
   useEffect(() => {
     if (!monthly && (annual || lifetime)) {
-      setSelected(annual ? 'annual' : 'lifetime');
+      setSelected(annual ? "annual" : "lifetime");
     }
   }, [monthly, annual, lifetime]);
 
   const selectedPkg: PurchasesPackage | undefined = useMemo(
-    () => (selected === 'monthly' ? monthly : selected === 'annual' ? annual : lifetime),
+    () => (selected === "monthly" ? monthly : selected === "annual" ? annual : lifetime),
     [selected, monthly, annual, lifetime]
   );
 
+  // ---- Guard: require a full account before purchasing/restoring
+  const guardOrUpgrade = useCallback((): boolean => {
+    const user = auth.currentUser;
+    if (!user) {
+      Alert.alert(
+        "Sign in required",
+        "Create a free account to subscribe and sync across devices.",
+        [{ text: "Upgrade", onPress: () => navigation.navigate("ProfileSetup") }]
+      );
+      return false;
+    }
+    if (user.isAnonymous) {
+      Alert.alert(
+        "Upgrade required",
+        "You’re in Guest Mode. Upgrade to a full account before subscribing.",
+        [{ text: "Upgrade", onPress: () => navigation.navigate("ProfileSetup") }]
+      );
+      return false;
+    }
+    return true;
+  }, [navigation]);
+
   const handlePurchaseSelected = async () => {
     if (!selectedPkg) {
-      Alert.alert('Not available', 'This package is not available right now.');
+      Alert.alert("Not available", "This package is not available right now.");
       return;
     }
+    if (!guardOrUpgrade()) return;
+
     try {
       setPurchasing(true);
       const { customerInfo } = await rcPurchasePackage(selectedPkg);
       const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
-      setSubStatus(isPro ? 'Pro' : 'Free');
+      setSubStatus(isPro ? "Pro" : "Free");
       if (isPro) {
-        Alert.alert('Success', 'Pro unlocked. Enjoy unlimited wardrobe items!', [
-          { text: 'Continue', onPress: () => navigation.goBack() },
+        Alert.alert("Success", "Pro unlocked. Enjoy unlimited wardrobe items!", [
+          { text: "Continue", onPress: () => navigation.goBack() },
         ]);
-        if (typeof onProUpgrade === 'function') {
+        if (typeof onProUpgrade === "function") {
           try {
             onProUpgrade();
           } catch {}
@@ -192,32 +215,34 @@ export default function SubscriptionScreen() {
     } catch (e: any) {
       // RevenueCat sets e.userCancelled for user dismiss
       if (e?.userCancelled) return;
-      Alert.alert('Purchase Error', e?.message || 'Unable to complete purchase.');
+      Alert.alert("Purchase Error", e?.message || "Unable to complete purchase.");
     } finally {
       setPurchasing(false);
     }
   };
 
   const handleRestore = async () => {
+    if (!guardOrUpgrade()) return;
+
     try {
       setRestoring(true);
       const { customerInfo } = await rcRestorePurchases();
       const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
-      setSubStatus(isPro ? 'Pro' : 'Free');
+      setSubStatus(isPro ? "Pro" : "Free");
       if (isPro) {
-        Alert.alert('Restored', 'Your Pro access has been restored.', [
-          { text: 'Continue', onPress: () => navigation.goBack() },
+        Alert.alert("Restored", "Your Pro access has been restored.", [
+          { text: "Continue", onPress: () => navigation.goBack() },
         ]);
-        if (typeof onProUpgrade === 'function') {
+        if (typeof onProUpgrade === "function") {
           try {
             onProUpgrade();
           } catch {}
         }
       } else {
-        Alert.alert('No Purchases', 'No active Pro subscription was found to restore.');
+        Alert.alert("No Purchases", "No active Pro subscription was found to restore.");
       }
     } catch (e: any) {
-      Alert.alert('Restore Error', e?.message || 'Unable to restore purchases.');
+      Alert.alert("Restore Error", e?.message || "Unable to restore purchases.");
     } finally {
       setRestoring(false);
     }
@@ -231,8 +256,8 @@ export default function SubscriptionScreen() {
   if (loading) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}
-        edges={['top', 'left', 'right']}
+        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: "center", justifyContent: "center" }}
+        edges={["top", "left", "right"]}
       >
         <StatusBar barStyle="dark-content" />
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -244,22 +269,21 @@ export default function SubscriptionScreen() {
 
   // Platform-specific legal line (helps Play review vs App Store review text)
   const legalLine =
-    Platform.OS === 'ios'
-      ? 'Payment will be charged to your Apple ID account. Subscriptions auto‑renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings.'
-      : 'Payments and subscriptions are processed by Google Play. Subscriptions auto‑renew unless canceled at least 24 hours before the end of the period. You can manage or cancel in Google Play.';
+    Platform.OS === "ios"
+      ? "Payment will be charged to your Apple ID account. Subscriptions auto-renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings."
+      : "Payments and subscriptions are processed by Google Play. Subscriptions auto-renew unless canceled at least 24 hours before the end of the period. You can manage or cancel in Google Play.";
+
+  const isGuest = !!auth.currentUser?.isAnonymous;
 
   return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      edges={['top', 'left', 'right']}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         {/* Header */}
         <View
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
+            flexDirection: "row",
+            alignItems: "center",
             paddingHorizontal: H_PAD,
             paddingTop: theme.spacing(1),
             paddingBottom: theme.spacing(1.5),
@@ -274,8 +298,8 @@ export default function SubscriptionScreen() {
               width: 44,
               height: 44,
               borderRadius: 22,
-              alignItems: 'center',
-              justifyContent: 'center',
+              alignItems: "center",
+              justifyContent: "center",
               marginRight: theme.spacing(1),
               backgroundColor: withAlpha(theme.colors.textSecondary, 0.08),
             }}
@@ -288,20 +312,10 @@ export default function SubscriptionScreen() {
           </TouchableOpacity>
 
           <View style={{ flex: 1 }}>
-            <Text
-              style={[
-                theme.textStyles.h2,
-                { color: theme.colors.textPrimary, fontWeight: '700' },
-              ]}
-            >
+            <Text style={[theme.textStyles.h2, { color: theme.colors.textPrimary, fontWeight: "700" }]}>
               Wardrobe Savvy Premium
             </Text>
-            <Text
-              style={[
-                theme.textStyles.small,
-                { color: theme.colors.textSecondary, marginTop: 2 },
-              ]}
-            >
+            <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
               Look your best, every day.
             </Text>
           </View>
@@ -319,6 +333,36 @@ export default function SubscriptionScreen() {
           }}
           testID="paywall-scroll"
         >
+          {/* Optional guest banner */}
+          {isGuest ? (
+            <View
+              style={{
+                backgroundColor: withAlpha(theme.colors.warning || "#FFC107", 0.15),
+                borderColor: withAlpha(theme.colors.warning || "#FFC107", 0.35),
+                borderWidth: StyleSheet.hairlineWidth,
+                borderRadius: theme.radius.lg,
+                padding: theme.spacing(1.5),
+              }}
+            >
+              <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}>
+                You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>. Create a free account to subscribe and
+                sync across devices.
+              </Text>
+              <TouchableOpacity
+                onPress={() => navigation.navigate("ProfileSetup")}
+                style={{
+                  marginTop: theme.spacing(1),
+                  paddingVertical: 10,
+                  borderRadius: theme.radius.md,
+                  backgroundColor: theme.colors.primary,
+                  alignItems: "center",
+                }}
+              >
+                <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>Upgrade Account</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {/* Benefits Card */}
           <View
             style={{
@@ -331,26 +375,21 @@ export default function SubscriptionScreen() {
             }}
           >
             {[
-              'Unlimited favorites & outfits',
-              'Calendar planning without limits',
-              'Advanced AI outfit suggestions',
-              'Priority support & early access',
+              "Unlimited favorites & outfits",
+              "Calendar planning without limits",
+              "Advanced AI outfit suggestions",
+              "Priority support & early access",
             ].map((line, idx) => (
               <View
                 key={idx}
                 style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
+                  flexDirection: "row",
+                  alignItems: "center",
                   marginBottom: idx === 3 ? 0 : theme.spacing(1),
                 }}
               >
                 <Ionicons name="checkmark-circle" size={18} color={theme.colors.success} />
-                <Text
-                  style={[
-                    theme.textStyles.body,
-                    { marginLeft: theme.spacing(1), color: theme.colors.textPrimary },
-                  ]}
-                >
+                <Text style={[theme.textStyles.body, { marginLeft: theme.spacing(1), color: theme.colors.textPrimary }]}>
                   {line}
                 </Text>
               </View>
@@ -368,34 +407,29 @@ export default function SubscriptionScreen() {
               borderColor: withAlpha(theme.colors.muted, 0.2),
             }}
           >
-            <Text
-              style={[
-                theme.textStyles.body,
-                { color: theme.colors.textSecondary, marginBottom: theme.spacing(1) },
-              ]}
-            >
+            <Text style={[theme.textStyles.body, { color: theme.colors.textSecondary, marginBottom: theme.spacing(1) }]}>
               Choose your plan
             </Text>
 
-            <View style={{ flexDirection: 'row', gap: theme.spacing(1) }}>
+            <View style={{ flexDirection: "row", gap: theme.spacing(1) }}>
               <PlanChip
                 label={`Monthly · ${fmtPrice(monthly)}`}
-                selected={selected === 'monthly'}
-                onPress={() => setSelected('monthly')}
+                selected={selected === "monthly"}
+                onPress={() => setSelected("monthly")}
                 disabled={!monthly}
               />
               <PlanChip
                 label={`Annual · ${fmtPrice(annual)}`}
                 badge="Save"
-                selected={selected === 'annual'}
-                onPress={() => setSelected('annual')}
+                selected={selected === "annual"}
+                onPress={() => setSelected("annual")}
                 disabled={!annual}
               />
               {lifetime ? (
                 <PlanChip
                   label={`Lifetime · ${fmtPrice(lifetime)}`}
-                  selected={selected === 'lifetime'}
-                  onPress={() => setSelected('lifetime')}
+                  selected={selected === "lifetime"}
+                  onPress={() => setSelected("lifetime")}
                 />
               ) : null}
             </View>
@@ -411,8 +445,8 @@ export default function SubscriptionScreen() {
                 height: 56, // >= 48pt for HIG
                 borderRadius: theme.radius.lg,
                 backgroundColor: theme.colors.primary,
-                alignItems: 'center',
-                justifyContent: 'center',
+                alignItems: "center",
+                justifyContent: "center",
               },
               purchasing && { opacity: 0.7 },
               theme.shadow.md,
@@ -424,25 +458,21 @@ export default function SubscriptionScreen() {
             {purchasing ? (
               <ActivityIndicator color={theme.colors.white} />
             ) : (
-              <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>
-                Continue
-              </Text>
+              <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>Continue</Text>
             )}
           </TouchableOpacity>
 
           {/* Restore + Legal */}
-          <View style={{ alignItems: 'center', marginTop: theme.spacing(1) }}>
+          <View style={{ alignItems: "center", marginTop: theme.spacing(1) }}>
             <TouchableOpacity onPress={handleRestore} accessibilityRole="button" disabled={restoring} testID="restore-button">
               {restoring ? (
                 <ActivityIndicator />
               ) : (
-                <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
-                  Restore Purchases
-                </Text>
+                <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>Restore Purchases</Text>
               )}
             </TouchableOpacity>
 
-            <View style={{ flexDirection: 'row', gap: theme.spacing(1), marginTop: theme.spacing(1) }}>
+            <View style={{ flexDirection: "row", gap: theme.spacing(1), marginTop: theme.spacing(1) }}>
               <TouchableOpacity onPress={() => openLink(TERMS_URL)}>
                 <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>Terms</Text>
               </TouchableOpacity>
@@ -458,7 +488,7 @@ export default function SubscriptionScreen() {
                 {
                   color: theme.colors.textSecondary,
                   opacity: 0.9,
-                  textAlign: 'center',
+                  textAlign: "center",
                   marginTop: theme.spacing(1),
                 },
               ]}
@@ -470,24 +500,18 @@ export default function SubscriptionScreen() {
           {/* Status Pill */}
           <View
             style={{
-              alignSelf: 'center',
+              alignSelf: "center",
               marginTop: theme.spacing(2),
               paddingHorizontal: theme.spacing(1.5),
               paddingVertical: theme.spacing(0.75),
               borderRadius: 999,
               backgroundColor:
-                subStatus === 'Pro'
+                subStatus === "Pro"
                   ? withAlpha(theme.colors.success, 0.15)
                   : withAlpha(theme.colors.info, 0.15),
             }}
           >
-            <Text
-              style={[
-                theme.textStyles.small,
-                { color: theme.colors.textPrimary, fontWeight: '600' },
-              ]}
-              testID="status-pill"
-            >
+            <Text style={[theme.textStyles.small, { color: theme.colors.textPrimary, fontWeight: "600" }]} testID="status-pill">
               Status: {subStatus}
             </Text>
           </View>
@@ -497,7 +521,7 @@ export default function SubscriptionScreen() {
             <Text
               style={[
                 theme.textStyles.body,
-                { color: theme.colors.textSecondary, textAlign: 'center', marginTop: theme.spacing(2) },
+                { color: theme.colors.textSecondary, textAlign: "center", marginTop: theme.spacing(2) },
               ]}
             >
               No subscription options are available at this time. Please try again later.
@@ -512,8 +536,11 @@ export default function SubscriptionScreen() {
                   key={p.identifier}
                   title={p.product?.title || p.identifier}
                   price={fmtPrice(p)}
-                  caption={p.product?.description || 'Subscription'}
-                  onPress={() => rcPurchasePackage(p).catch(() => {})}
+                  caption={p.product?.description || "Subscription"}
+                  onPress={() => {
+                    if (!guardOrUpgrade()) return;
+                    rcPurchasePackage(p).catch(() => {});
+                  }}
                 />
               ))}
             </View>
@@ -552,9 +579,9 @@ function PlanChip({
           borderWidth: 1.5,
           borderColor: selected ? theme.colors.primary : withAlpha(theme.colors.muted, 0.3),
           backgroundColor: selected ? withAlpha(theme.colors.primary, 0.08) : theme.colors.white,
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexDirection: 'row',
+          alignItems: "center",
+          justifyContent: "center",
+          flexDirection: "row",
           gap: 6,
           opacity: disabled ? 0.5 : 1,
         },
@@ -573,14 +600,7 @@ function PlanChip({
             marginRight: 2,
           }}
         >
-          <Text
-            style={[
-              theme.textStyles.small,
-              { color: theme.colors.black, fontWeight: '700' },
-            ]}
-          >
-            {badge}
-          </Text>
+          <Text style={[theme.textStyles.small, { color: theme.colors.black, fontWeight: "700" }]}>{badge}</Text>
         </View>
       ) : null}
       <Text
@@ -588,7 +608,7 @@ function PlanChip({
           theme.textStyles.body,
           {
             color: selected ? theme.colors.textPrimary : theme.colors.textSecondary,
-            fontWeight: selected ? '700' : '500',
+            fontWeight: selected ? "700" : "500",
           },
         ]}
       >
@@ -624,18 +644,12 @@ function PlanRow({
         marginTop: theme.spacing(1),
       }}
     >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <View style={{ flex: 1, marginRight: theme.spacing(1) }}>
-          <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary, fontWeight: '700' }]}>
-            {title}
-          </Text>
-          <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>
-            {caption}
-          </Text>
+          <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary, fontWeight: "700" }]}>{title}</Text>
+          <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary, marginTop: 2 }]}>{caption}</Text>
         </View>
-        <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: '800' }]}>
-          {price}
-        </Text>
+        <Text style={[theme.textStyles.body, { color: theme.colors.primary, fontWeight: "800" }]}>{price}</Text>
       </View>
     </TouchableOpacity>
   );

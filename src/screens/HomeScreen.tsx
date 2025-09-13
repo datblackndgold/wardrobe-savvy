@@ -35,11 +35,12 @@ export default function HomeScreen() {
         text: "Logout",
         style: "destructive",
         onPress: async () => {
+          if (loading) return;
           setLoading(true);
           try {
             await signOut(auth);
           } catch (error: any) {
-            Alert.alert("Logout Failed", error.message);
+            Alert.alert("Logout Failed", error?.message || "Please try again.");
           } finally {
             setLoading(false);
           }
@@ -62,6 +63,7 @@ export default function HomeScreen() {
           padding: t.spacing(6),
           paddingBottom: t.spacing(14),
         }}
+        showsVerticalScrollIndicator={false}
       >
         {/* ===== Header ===== */}
         <View style={styles.headerFlat}>
@@ -159,6 +161,7 @@ export default function HomeScreen() {
                 "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
               )
             }
+            accessibilityRole="link"
           >
             Terms of Use
           </Text>
@@ -173,6 +176,7 @@ export default function HomeScreen() {
                 "https://odd-minnow-ae2.notion.site/Privacy-Policy-2390e065a90c80429d34e87d5e0f64dd"
               )
             }
+            accessibilityRole="link"
           >
             Privacy Policy
           </Text>

@@ -36,7 +36,12 @@ import {
   suggestOutfits,
 } from "../utils/matching.ts";
 import { generateOutfitExplanation } from "../utils/explanation.ts";
-import { fetchWeather } from "../utils/weather.ts";
+import {
+  fetchWeather,                // worldwide (city → geocode → lat/lon)
+  fetchWeatherByLatLon,        // direct coords fetch
+  searchCityWorldwide,         // NEW: disambiguation search
+  GeoResult,
+} from "../utils/weather.ts";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { useUser } from "../context/UserContext.tsx";
@@ -62,7 +67,7 @@ const isSameOutfit = (a: { id?: string }[], b: { id?: string }[]) => {
 
 export default function OutfitSuggestionsScreen() {
   const t = useTheme();
-  const insets = useSafeAreaInsets(); // ✅ for Android bottom safe area
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const userId = auth.currentUser?.uid || undefined;
 
@@ -71,17 +76,22 @@ export default function OutfitSuggestionsScreen() {
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [firstLoad, setFirstLoad] = useState(true);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  const [occasion, setOccasion] = useState<string | null>(""); // "" => Any
+  const [occasion, setOccasion] = useState<string | null>("");
   const [weather, setWeather] = useState<string | undefined>();
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
 
-  // City starts blank; auto-detect or use GPS path when blank
+  // City text input; blank = use GPS path
   const [city, setCity] = useState("");
   const [fetchingWeather, setFetchingWeather] = useState(false);
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+
+  // NEW: worldwide search/disambiguation UI
+  const [searchingCities, setSearchingCities] = useState(false);
+  const [cityResults, setCityResults] = useState<GeoResult[]>([]);
+
   const [outfitHistory, setOutfitHistory] = useState<any[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
   const [explainOpen, setExplainOpen] = useState<boolean>(false);
@@ -97,14 +107,14 @@ export default function OutfitSuggestionsScreen() {
     { label: "Party", value: "Party" },
   ]);
 
-  // ---------- one-time debug log (kept for dev only) ----------
+  // ---------- one-time debug log (dev only) ----------
   useEffect(() => {
     if (__DEV__) {
       const k = getOpenWeatherKey();
       console.log("[WS] OpenWeather key length:", k?.length, "last4:", k?.slice(-4));
     }
   }, []);
-  // ------------------------------------------------------------
+  // ---------------------------------------------------
 
   // ------------ utilities ------------
   const averageScore = useCallback(
@@ -163,22 +173,18 @@ export default function OutfitSuggestionsScreen() {
 
   // ------------ effects ------------
 
-  // Auto-detect city using device location (foreground)
+  // Auto-detect city using device location (for label only)
   useEffect(() => {
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== "granted") {
-          return;
-        }
+        if (status !== "granted") return;
         const loc = await Location.getCurrentPositionAsync({});
-        // Small delay helps on a few Android OEMs
         await new Promise((r) => setTimeout(r, 50));
         const geocode = await Location.reverseGeocodeAsync({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
         });
-
         if (geocode.length > 0) {
           const detectedCity =
             geocode[0].city ||
@@ -186,7 +192,7 @@ export default function OutfitSuggestionsScreen() {
             geocode[0].subregion ||
             geocode[0].region ||
             "";
-          if (detectedCity) setCity(detectedCity);
+          if (detectedCity) setCity((prev) => prev || detectedCity);
         }
       } catch (e) {
         console.warn("Location lookup failed:", e);
@@ -201,7 +207,7 @@ export default function OutfitSuggestionsScreen() {
     }, [fetchProAndSavedCount])
   );
 
-  // Also fetch Pro on initial mount (cold start correctness)
+  // Also fetch Pro on initial mount
   useEffect(() => {
     fetchProAndSavedCount();
   }, [fetchProAndSavedCount]);
@@ -223,7 +229,7 @@ export default function OutfitSuggestionsScreen() {
       q,
       (snapshot) => {
         const items: WardrobeItem[] = snapshot.docs.map((d) => ({
-          id: d.id, // ✅ ensure we always have an ID, even if not stored in doc
+          id: d.id,
           ...(d.data() as any),
         }));
         setWardrobe(items);
@@ -245,7 +251,6 @@ export default function OutfitSuggestionsScreen() {
   // Suggest outfits whenever inputs change
   const skinTone = profile?.skinTone || "";
   const bodyType = profile?.bodyType || "";
-
   useEffect(() => {
     if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
       setSuggestions([]);
@@ -309,7 +314,7 @@ export default function OutfitSuggestionsScreen() {
         return;
       }
 
-      await addDoc(favRef, { items: validItems, createdAt: serverTimestamp() }); // ✅ server time
+      await addDoc(favRef, { items: validItems, createdAt: serverTimestamp() });
       setSavedCount((count) => count + 1);
       Toast.show({ type: "success", text1: "Outfit saved to favorites!" });
     } catch (err) {
@@ -336,7 +341,7 @@ export default function OutfitSuggestionsScreen() {
         items: validItems,
         liked,
         occasion: occasion || null,
-        createdAt: serverTimestamp(), // ✅ server time
+        createdAt: serverTimestamp(),
       });
       await fetchFeedbackHistory();
       Toast.show({
@@ -349,7 +354,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // ✅ Use the shared util for GPS too (single source of truth)
+  // ✅ GPS path (uses worldwide fetchWeather({ lat, lon }))
   const fetchWeatherFromGPS = async () => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -357,7 +362,6 @@ export default function OutfitSuggestionsScreen() {
         Alert.alert("Permission needed", "Location permission was denied.");
         throw new Error("Location permission denied");
       }
-
       const pos = await Location.getCurrentPositionAsync({});
       const { main, tempF, tempC } = await fetchWeather({
         lat: pos.coords.latitude,
@@ -367,7 +371,7 @@ export default function OutfitSuggestionsScreen() {
       setWeatherInfo({ condition: main, tempF, tempC });
       setWeather(main);
 
-      // Optionally set detected city name without blocking the UI
+      // Try to show a city label (non-blocking)
       try {
         const geocode = await Location.reverseGeocodeAsync({
           latitude: pos.coords.latitude,
@@ -381,13 +385,62 @@ export default function OutfitSuggestionsScreen() {
           "";
         if (detectedCity) setCity((prev) => prev || detectedCity);
       } catch {
-        // ignore reverse geocode failures
+        /* ignore */
       }
     } catch (e: any) {
       setWeatherError(e?.message || "Weather unavailable");
     }
   };
 
+  // 🔍 NEW: search cities worldwide and show a result list
+  const onSearchCities = async () => {
+    const q = city.trim();
+    if (!q) {
+      setCityResults([]);
+      return;
+    }
+    setSearchingCities(true);
+    setWeatherError(null);
+    try {
+      const results = await searchCityWorldwide(q, 8);
+      setCityResults(results);
+      if (results.length === 0) {
+        setWeatherError("No matching cities found.");
+      }
+    } catch (e: any) {
+      setWeatherError(e?.message || "City search failed.");
+      setCityResults([]);
+    } finally {
+      setSearchingCities(false);
+    }
+  };
+
+  // 🧭 NEW: pick a city result → fetch weather by lat/lon
+  const onPickCity = async (item: GeoResult) => {
+    setCityResults([]);
+    setFetchingWeather(true);
+    setWeatherError(null);
+    setWeatherInfo(null);
+
+    try {
+      const data = await fetchWeatherByLatLon({
+        lat: item.lat,
+        lon: item.lon,
+        // You can add units/lang here later if desired
+      });
+      // Label text like "Paris, Île-de-France — FR"
+      const label = `${item.name}${item.state ? `, ${item.state}` : ""} — ${item.country}`;
+      setCity(label);
+      setWeatherInfo({ condition: data.main, tempF: data.tempF, tempC: data.tempC });
+      setWeather(data.main);
+    } catch (e: any) {
+      setWeatherError(e?.message || "Weather unavailable for that city.");
+    } finally {
+      setFetchingWeather(false);
+    }
+  };
+
+  // 🔁 Button handler: blank city → GPS; typed city → try direct fetch (auto-geocode)
   const handleFetchWeather = async () => {
     setFetchingWeather(true);
     setWeatherError(null);
@@ -395,14 +448,20 @@ export default function OutfitSuggestionsScreen() {
 
     try {
       if (!city.trim()) {
-        await fetchWeatherFromGPS(); // ➜ use GPS path when input is empty
+        await fetchWeatherFromGPS();
       } else {
-        const { main, tempF, tempC } = await fetchWeather({ city });
+        // Direct call which geocodes the FIRST best match (fast path)
+        const { main, tempF, tempC } = await fetchWeather({ city: city.trim() });
         setWeatherInfo({ condition: main, tempF, tempC });
         setWeather(main);
+        setCityResults([]); // hide list if previously open
       }
     } catch (err: any) {
-      setWeatherError(err.message || "Weather unavailable");
+      // Encourage using the disambiguation list
+      setWeatherError(
+        (err?.message || "Weather unavailable") +
+          " — Try the search button to select your city from the list."
+      );
     } finally {
       setFetchingWeather(false);
     }
@@ -463,12 +522,12 @@ export default function OutfitSuggestionsScreen() {
     return (
       <SafeAreaView
         style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
-        edges={["top", "left", "right", "bottom"]} // include bottom
+        edges={["top", "left", "right", "bottom"]}
       >
         <ActivityIndicator size="large" color={t.colors.primary} />
       </SafeAreaView>
     );
-    }
+  }
 
   if (!profile?.skinTone || !profile?.bodyType) {
     return (
@@ -476,7 +535,7 @@ export default function OutfitSuggestionsScreen() {
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          enabled={Platform.OS === "ios"} // ✅ stabilize Android layouts
+          enabled={Platform.OS === "ios"}
         >
           <View style={{ flex: 1, padding: t.spacing(6) }}>
             <BackButton />
@@ -512,17 +571,17 @@ export default function OutfitSuggestionsScreen() {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        enabled={Platform.OS === "ios"} // ✅ Android stays stable
+        enabled={Platform.OS === "ios"}
       >
         <FlatList
           data={mainData}
           keyExtractor={(outfit, index) => keyForOutfit(outfit, index)}
-          keyboardShouldPersistTaps="handled"     // ✅ fixes scroll lock when keyboard up
-          nestedScrollEnabled                      // ✅ Android nested scroll stability
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
           contentContainerStyle={{
-            flexGrow: 1,                           // ✅ allow scrolling in all states
+            flexGrow: 1,
             padding: t.spacing(6),
-            paddingBottom: (t.spacing(10) ?? 0) + insets.bottom + t.spacing(4), // ✅ keep footer above nav bar
+            paddingBottom: (t.spacing(10) ?? 0) + insets.bottom + t.spacing(4),
             backgroundColor: t.colors.background,
           }}
           ListHeaderComponent={
@@ -533,34 +592,100 @@ export default function OutfitSuggestionsScreen() {
               <Text style={[t.textStyles.h2, { marginTop: t.spacing(6), color: t.colors.textPrimary }]}>
                 🌤️ Weather-based suggestions (optional)
               </Text>
-              <TextInput
-                value={city}
-                onChangeText={setCity}
-                placeholder="Enter city (or leave blank to use GPS)"
-                placeholderTextColor={t.colors.textSecondary}
-                style={{
-                  backgroundColor: t.colors.white,
-                  borderRadius: t.radius.sm,
-                  paddingHorizontal: t.spacing(3),
-                  paddingVertical: t.spacing(2),
-                  marginTop: t.spacing(2),
-                  color: t.colors.textPrimary,
-                  borderWidth: 1,
-                  borderColor: t.colors.muted,
-                }}
-              />
+
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: t.spacing(2) }}>
+                <TextInput
+                  value={city}
+                  onChangeText={(v) => {
+                    setCity(v);
+                    setCityResults(v.trim() ? cityResults : []); // clear list when empty
+                  }}
+                  placeholder="Enter ANY city worldwide (or leave blank to use GPS)"
+                  placeholderTextColor={t.colors.textSecondary}
+                  style={{
+                    flex: 1,
+                    backgroundColor: t.colors.white,
+                    borderRadius: t.radius.sm,
+                    paddingHorizontal: t.spacing(3),
+                    paddingVertical: t.spacing(2),
+                    color: t.colors.textPrimary,
+                    borderWidth: 1,
+                    borderColor: t.colors.muted,
+                  }}
+                  autoCapitalize="words"
+                  returnKeyType="search"
+                  onSubmitEditing={handleFetchWeather}
+                />
+                <TouchableOpacity
+                  onPress={onSearchCities}
+                  style={{
+                    paddingHorizontal: t.spacing(3),
+                    paddingVertical: t.spacing(2),
+                    backgroundColor: t.colors.white,
+                    borderRadius: t.radius.sm,
+                    borderWidth: 1,
+                    borderColor: t.colors.muted,
+                  }}
+                >
+                  {searchingCities ? (
+                    <ActivityIndicator />
+                  ) : (
+                    <Ionicons name="search" size={18} color={t.colors.textPrimary} />
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              {/* Search results list (disambiguation) */}
+              {cityResults.length > 0 && (
+                <View
+                  style={{
+                    marginTop: t.spacing(2),
+                    backgroundColor: t.colors.white,
+                    borderRadius: t.radius.sm,
+                    borderWidth: 1,
+                    borderColor: t.colors.muted,
+                    overflow: "hidden",
+                  }}
+                >
+                  <FlatList
+                    data={cityResults}
+                    keyExtractor={(_, i) => String(i)}
+                    renderItem={({ item }) => (
+                      <TouchableOpacity
+                        onPress={() => onPickCity(item)}
+                        style={{ paddingVertical: 10, paddingHorizontal: 12 }}
+                      >
+                        <Text style={{ color: t.colors.textPrimary, fontSize: 16 }}>
+                          {item.name}
+                          {item.state ? `, ${item.state}` : ""} — {item.country}
+                        </Text>
+                        <Text style={{ color: t.colors.textSecondary, fontSize: 12 }}>
+                          lat {item.lat.toFixed(3)}, lon {item.lon.toFixed(3)}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    ItemSeparatorComponent={() => (
+                      <View
+                        style={{ height: 1, backgroundColor: t.colors.muted }}
+                      />
+                    )}
+                  />
+                </View>
+              )}
+
               <PrimaryButton
                 title={
-                  fetchingWeather
-                    ? "Fetching..."
-                    : city.trim()
-                    ? "Get Weather"
-                    : "Use My Location & Get Weather"
-                }
+                    fetchingWeather
+                      ? "Fetching..."
+                      : city.trim()
+                      ? "Get Weather"
+                      : "Use My Location & Get Weather"
+                  }
                 onPress={handleFetchWeather}
                 disabled={fetchingWeather}
                 style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
               />
+
               {weatherInfo && (
                 <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
                   {weatherInfo.condition} – {Math.round(weatherInfo.tempF)}°F / {Math.round(weatherInfo.tempC)}°C
@@ -584,7 +709,7 @@ export default function OutfitSuggestionsScreen() {
               <View style={{ zIndex: 1000, marginBottom: t.spacing(4) }}>
                 <DropDownPicker<string>
                   open={occOpen}
-                  value={occasion}
+                  value={occasion ?? ""}
                   items={occItems}
                   setOpen={setOccOpen}
                   setValue={setOccasion}
@@ -629,7 +754,7 @@ export default function OutfitSuggestionsScreen() {
                 style={{ marginBottom: t.spacing(2) }}
               />
 
-              {/* Loading / empty states shown above the list items */}
+              {/* Loading / empty states */}
               {loadingSuggestions && (
                 <ActivityIndicator size="large" style={{ marginTop: t.spacing(4) }} color={t.colors.primary} />
               )}
@@ -719,7 +844,6 @@ export default function OutfitSuggestionsScreen() {
           }}
           ListFooterComponent={
             !isPro && !loadingSuggestions && suggestions.length > 0 ? (
-              // Wrap footer so it never sits under Android nav bar
               <View style={{ paddingBottom: insets.bottom + t.spacing(4) }}>
                 <PrimaryButton
                   title="✨ Go Pro"
