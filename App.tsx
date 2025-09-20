@@ -24,6 +24,10 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
+import * as WebBrowser from "expo-web-browser";
+import * as Linking from "expo-linking";
+WebBrowser.maybeCompleteAuthSession(); // ✅ Needed for Google OAuth redirect handling
+
 import app, { auth } from "./src/firebase.ts";
 import { onAuthStateChanged, type User } from "firebase/auth";
 
@@ -44,11 +48,13 @@ import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
 import ForgotPasswordScreen from "./src/screens/ForgotPasswordScreen.tsx";
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
+import SettingsScreen from "./src/screens/SettingsScreen.tsx";
+
+import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
 
-// ---- RevenueCat guarded import (safe on web)
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -59,65 +65,83 @@ try {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-// ---- Tiny context to share "RevenueCat is configured" flag
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
-// ---- Global navigation ref so non-screen helpers can navigate
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-// Build a theme that keeps white content background to avoid flashes
+/** Optional: deep-linking config (helps OAuth + future links) */
+const linking = {
+  // Your scheme is set in app.config.js → expo.scheme = "wardrobesavvy"
+  prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
+  // You can add screen mappings if you want strict routing; not required here.
+};
+
 function getNavTheme(scheme: ColorSchemeName): Theme {
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
   return {
     ...base,
-    colors: {
-      ...base.colors,
-      background: "#FFFFFF", // ensures no black flash between transitions
-    },
+    colors: { ...base.colors, background: "#FFFFFF" },
   };
 }
 
-/** Simple hook to know if current Firebase user is a guest */
 function useIsGuest(user: User | null) {
   return useMemo(() => !!user?.isAnonymous, [user]);
 }
 
-/** Guard UI shown to guests on protected routes */
-function RequireFullAccount({ user, children }: { user: User | null; children: React.ReactNode }) {
+function RequireFullAccount({
+  user,
+  children,
+}: {
+  user: User | null;
+  children: React.ReactNode;
+}) {
   const isGuest = useIsGuest(user);
 
-  if (!user) {
-    // Not signed in — let AuthStack handle it (we never render this guard unless user exists)
-    return null;
-  }
-
-  if (!isGuest) {
-    return <>{children}</>;
-  }
+  if (!user) return null;
+  if (!isGuest) return <>{children}</>;
 
   return (
-    <View style={{ flex: 1, padding: 20, backgroundColor: "#FFF", justifyContent: "center" }}>
-      <Text style={{ fontSize: 24, fontWeight: "800", marginBottom: 10 }}>Upgrade required</Text>
+    <View
+      style={{
+        flex: 1,
+        padding: 20,
+        backgroundColor: "#FFF",
+        justifyContent: "center",
+      }}
+    >
+      <TouchableOpacity
+        onPress={() => {
+          if (navigationRef.isReady()) navigationRef.goBack();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        style={{ position: "absolute", top: 20, left: 20, padding: 8 }}
+      >
+        <Text style={{ color: "#3887fd", fontSize: 16 }}>← Back</Text>
+      </TouchableOpacity>
+
+      <Text style={{ fontSize: 24, fontWeight: "800", marginBottom: 10 }}>
+        Upgrade required
+      </Text>
       <Text style={{ color: "#555", marginBottom: 16 }}>
-        You’re currently in Guest Mode. Create a free account to access this feature and keep your
-        wardrobe synced across devices.
+        You’re currently in Guest Mode. Create a free account to access this
+        feature and keep your wardrobe synced across devices.
       </Text>
       <TouchableOpacity
         onPress={() => {
-          if (navigationRef.isReady()) {
-            navigationRef.navigate("ProfileSetup");
-          }
+          if (navigationRef.isReady()) navigationRef.navigate("ProfileSetup");
         }}
         style={{ backgroundColor: "#111", padding: 14, borderRadius: 10 }}
       >
-        <Text style={{ color: "#fff", textAlign: "center", fontWeight: "700" }}>Upgrade Account</Text>
+        <Text style={{ color: "#fff", textAlign: "center", fontWeight: "700" }}>
+          Upgrade Account
+        </Text>
       </TouchableOpacity>
     </View>
   );
 }
 
-/** Guarded wrappers for protected screens */
 function SubscriptionGuardedScreen({ currentUser }: { currentUser: User | null }) {
   return (
     <RequireFullAccount user={currentUser}>
@@ -148,7 +172,6 @@ function AuthGate() {
     return unsub;
   }, []);
 
-  // Sync Firebase user with RevenueCat (only after RC configured)
   useEffect(() => {
     if (!Purchases || !rcReady) return;
     (async () => {
@@ -177,32 +200,37 @@ function AuthGate() {
         }}
       >
         <ActivityIndicator size="large" />
-        {/* Keep StatusBar visible during splash */}
         <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       </View>
     );
   }
 
   if (!user) {
-    // Auth flow is headerless
     return <AuthStack />;
   }
 
-  // Main app stack — HEADERS ON by default (fixes "headers behind status bar")
+  // Wrappers to avoid inline children in <Stack.Screen>
+  const SavedOutfitsWrapper = () => (
+    <SavedOutfitsGuardedScreen currentUser={user} />
+  );
+  const SubscriptionWrapper = () => (
+    <SubscriptionGuardedScreen currentUser={user} />
+  );
+
   return (
     <Stack.Navigator
       screenOptions={{
-        headerShown: true, // <— critical: let native-stack handle safe area
+        headerShown: true,
         animation: "fade",
-        // Native-stack StatusBar options (iOS 13+); Expo fallback still below in App()
         statusBarStyle: scheme === "dark" ? "light" : "dark",
         statusBarTranslucent: false,
         headerStyle: { backgroundColor: "#FFFFFF" },
         headerTintColor: "#111111",
-        contentStyle: { backgroundColor: "#FFFFFF" }, // no flash in content
+        contentStyle: { backgroundColor: "#FFFFFF" },
       }}
     >
       <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen name="AddItem" component={AddItemScreen} />
       <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
       <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
@@ -210,29 +238,18 @@ function AuthGate() {
       <Stack.Screen name="Favorites" component={FavoritesScreen} />
       <Stack.Screen name="EditItem" component={EditItemScreen} />
       <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
-
-      {/* Guarded routes (guest → upgrade prompt) */}
-      <Stack.Screen
-        name="SavedOutfits"
-        // Use an inline component so we can pass current user to the guard
-        children={() => <SavedOutfitsGuardedScreen currentUser={user} />}
-      />
-
+      <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
       <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-
-      {/* Calendar planner and Subscription: keep full-bleed, but Subscription is guarded */}
       <Stack.Screen
         name="CalendarPlanner"
         component={CalendarOutfitPlannerScreen}
         options={{ headerShown: false }}
       />
-
       <Stack.Screen
         name="Subscription"
+        component={SubscriptionWrapper}
         options={{ headerShown: false, presentation: "modal" }}
-      >
-        {() => <SubscriptionGuardedScreen currentUser={user} />}
-      </Stack.Screen>
+      />
     </Stack.Navigator>
   );
 }
@@ -241,7 +258,6 @@ export default function App() {
   const [rcReady, setRcReady] = useState(false);
   const colorScheme = useColorScheme();
 
-  // Boot logs (safe to remove later)
   useEffect(() => {
     const env = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
     // @ts-ignore
@@ -251,7 +267,6 @@ export default function App() {
     console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
   }, []);
 
-  // Configure RevenueCat on app start (env-first, extra fallback)
   useEffect(() => {
     if (!Purchases || Platform.OS === "web") return;
 
@@ -289,7 +304,6 @@ export default function App() {
           console.warn("[RevenueCat] Skipped (unsupported platform)");
         }
 
-        // Health check so we know SDK is alive before allowing logIn/logOut
         await Purchases.getOfferings();
         setRcReady(true);
       } catch (e) {
@@ -302,7 +316,6 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        {/* Global StatusBar follows system; Android not translucent */}
         <StatusBar
           style={colorScheme === "dark" ? "light" : "dark"}
           translucent={false}
@@ -312,9 +325,15 @@ export default function App() {
           <AuthProvider>
             <GamificationProvider>
               <UserProvider>
-                <NavigationContainer ref={navigationRef} theme={getNavTheme(colorScheme)}>
-                  <AuthGate />
-                </NavigationContainer>
+                <SnackbarProvider>
+                  <NavigationContainer
+                    ref={navigationRef}
+                    theme={getNavTheme(colorScheme)}
+                    linking={linking} // ✅ helps OAuth redirect + future deep links
+                  >
+                    <AuthGate />
+                  </NavigationContainer>
+                </SnackbarProvider>
               </UserProvider>
             </GamificationProvider>
           </AuthProvider>

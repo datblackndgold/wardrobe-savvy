@@ -1,5 +1,5 @@
 // src/firebase.ts
-import { initializeApp, getApp, getApps, FirebaseApp } from "firebase/app";
+import { initializeApp, getApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   initializeAuth,
   getAuth,
@@ -7,6 +7,7 @@ import {
   signInAnonymously,
   onAuthStateChanged,
   linkWithCredential,
+  signInWithCredential, // ✅ add
   EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
@@ -26,17 +27,13 @@ import {
 } from "firebase/firestore";
 import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
-/**
- * Runtime & emulator flags
- */
+/** Runtime & emulator flags */
 const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase(); // 'development' | 'preview' | 'production'
 const USE_EMULATOR = RUNTIME_ENV === "development";
 
-/**
- * IMPORTANT:
- * Console shows your bucket = gs://wardrobe-savvy.firebasestorage.app
- */
+/** Firebase config (bucket: gs://wardrobe-savvy.firebasestorage.app) */
 const firebaseConfig = {
   apiKey: "AIzaSyBhNl-9eAIZKQhKiqLpD3f7foBlxR8LQCU",
   authDomain: "wardrobe-savvy.firebaseapp.com",
@@ -46,19 +43,46 @@ const firebaseConfig = {
   appId: "1:259921065417:web:7ad3d6b6372a5a3288a418",
 };
 
-/* -----------------------------------------------------------------------------
- *  Single app instance
- * ---------------------------------------------------------------------------*/
+/** Single app instance */
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-/* -----------------------------------------------------------------------------
- *  Auth (Expo/RN friendly): initializeAuth() first, fall back to getAuth()
- *  - No explicit persistence passed => defaults to in-memory (safe in Expo Go)
- * ---------------------------------------------------------------------------*/
+/** Safe loader for RN persistence to avoid Metro subpath resolution issues */
+function loadReactNativePersistence() {
+  try {
+    // Use require so Metro doesn’t try to statically resolve at build time.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require("firebase/auth/react-native");
+    return typeof mod?.getReactNativePersistence === "function"
+      ? mod.getReactNativePersistence
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Auth initialization (RN: AsyncStorage persistence if available; Web: default getAuth) */
 let authInstance: Auth;
+
 try {
-  authInstance = initializeAuth(app);
-  console.log("[Auth] Initialized with default (in-memory) persistence");
+  if (Platform.OS === "web") {
+    authInstance = getAuth(app);
+    console.log("[Auth] Web environment detected; using default web auth");
+  } else {
+    const getRNPersistence = loadReactNativePersistence();
+    if (getRNPersistence) {
+      authInstance = initializeAuth(app, {
+        persistence: getRNPersistence(AsyncStorage),
+      });
+      console.log("[Auth] Initialized with React-Native persistence (AsyncStorage)");
+    } else {
+      // Fallback keeps the app running if Metro can't resolve the subpath.
+      authInstance = initializeAuth(app);
+      console.warn(
+        "[Auth] RN persistence helper not found. Using in-memory persistence. " +
+          "Run cleanup steps to enable AsyncStorage persistence."
+      );
+    }
+  }
 } catch (e: any) {
   const msg = e?.message || String(e);
   if (msg.includes("already exists") || msg.includes("already been initialized")) {
@@ -68,23 +92,18 @@ try {
     throw e;
   }
 }
+
 export const auth: Auth = authInstance;
 
-/* -----------------------------------------------------------------------------
- *  Firestore
- * ---------------------------------------------------------------------------*/
+/** Firestore */
 export const db: Firestore = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
 });
 
-/* -----------------------------------------------------------------------------
- *  Storage (bound to Console bucket)
- * ---------------------------------------------------------------------------*/
+/** Storage (bound to Console bucket) */
 export const storage = getStorage(app, "gs://wardrobe-savvy.firebasestorage.app");
 
-/* -----------------------------------------------------------------------------
- *  Emulators in development
- * ---------------------------------------------------------------------------*/
+/** Emulators (development only). Call AFTER Auth is initialized. */
 if (USE_EMULATOR) {
   const HOST =
     process.env.EXPO_PUBLIC_EMULATOR_HOST ||
@@ -115,9 +134,7 @@ if (USE_EMULATOR) {
   console.log("[Firebase] Connected to emulators", { HOST, FS_PORT, ST_PORT, AU_PORT });
 }
 
-/* -----------------------------------------------------------------------------
- *  Debug logs (remove when stable)
- * ---------------------------------------------------------------------------*/
+/** Debug logs (remove when stable) */
 setTimeout(() => {
   console.log("[BOOT] EXPO_PUBLIC_ENV =", RUNTIME_ENV);
   console.log("[BOOT] Firebase projectId =", app.options.projectId);
@@ -129,10 +146,8 @@ setTimeout(() => {
  *  Guest Mode + Seamless Upgrade helpers
  * =============================================================================*/
 
-/** Account type stored on users/{uid} */
 export type AccountType = "guest" | "full";
 
-/** Shape of users/{uid} baseline doc */
 export interface UserProfileDoc {
   accountType: AccountType;
   createdAt: any;
@@ -141,14 +156,8 @@ export interface UserProfileDoc {
   bodyType?: string | null;
 }
 
-/** Convenience ref builder for users/{uid} */
 export const userDocRef = (uid: string) => doc(db, "users", uid);
 
-/**
- * Ensure a baseline user document exists.
- * - If not exists: create with accountType based on u.isAnonymous.
- * - If exists: do not overwrite user choices; only backfill accountType if missing.
- */
 export async function ensureUserDoc(u: User): Promise<void> {
   const ref = userDocRef(u.uid);
   const snap = await getDoc(ref);
@@ -173,10 +182,7 @@ export async function ensureUserDoc(u: User): Promise<void> {
   }
 }
 
-/**
- * Anonymous sign-in flow.
- * Returns the signed-in anonymous User (UID is your stable key for local data).
- */
+/** Anonymous sign-in (Guest Mode) */
 export async function signInAsGuest(): Promise<User> {
   const cred = await signInAnonymously(auth);
   const u = cred.user;
@@ -184,10 +190,7 @@ export async function signInAsGuest(): Promise<User> {
   return u;
 }
 
-/**
- * Link current anonymous session with Email/Password (seamless upgrade).
- * Keeps the SAME UID when linking succeeds.
- */
+/** Link current (usually anonymous) user with email/password */
 export async function linkWithEmailPassword(email: string, password: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const credential = EmailAuthProvider.credential(email, password);
@@ -196,10 +199,7 @@ export async function linkWithEmailPassword(email: string, password: string): Pr
   return user;
 }
 
-/**
- * Link with Apple (seamless upgrade).
- * - Pass Apple ID token (and rawNonce if you generated one during the Apple flow).
- */
+/** Link current (usually anonymous) user with Apple */
 export async function linkWithApple(idToken: string, rawNonce: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const provider = new OAuthProvider("apple.com");
@@ -209,10 +209,7 @@ export async function linkWithApple(idToken: string, rawNonce: string): Promise<
   return user;
 }
 
-/**
- * Link with Google (seamless upgrade).
- * - Provide Google ID token (and optional accessToken) from your Expo Google auth flow.
- */
+/** Link current (usually anonymous) user with Google */
 export async function linkWithGoogle(idToken: string, accessToken?: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const credential = GoogleAuthProvider.credential(idToken, accessToken);
@@ -221,9 +218,16 @@ export async function linkWithGoogle(idToken: string, accessToken?: string): Pro
   return user;
 }
 
-/**
- * Generic upgrade dispatcher if you already built an AuthCredential elsewhere.
- */
+/** ✅ Direct Google sign-in (non-link flow) from expo-auth-session tokens */
+export async function signInWithGoogleTokens(idToken: string | null, accessToken?: string | null): Promise<User> {
+  if (!idToken && !accessToken) throw new Error("Missing Google tokens.");
+  const credential = GoogleAuthProvider.credential(idToken || undefined, accessToken || undefined);
+  const { user } = await signInWithCredential(auth, credential);
+  await ensureUserDoc(user);
+  return user;
+}
+
+/** Generic upgrade with an AuthCredential (kept for flexibility) */
 export async function upgradeCurrentUserWithCredential(credential: AuthCredential): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const { user } = await linkWithCredential(auth.currentUser, credential);
@@ -231,16 +235,12 @@ export async function upgradeCurrentUserWithCredential(credential: AuthCredentia
   return user;
 }
 
-/**
- * Optional: simple auth state listener wrapper.
- */
+/** Auth listener passthrough */
 export function listenToAuthState(cb: (u: User | null) => void) {
   return onAuthStateChanged(auth, cb);
 }
 
-/* -----------------------------------------------------------------------------
- *  (Optional) Example: batched write utility (kept for future migrations)
- * ---------------------------------------------------------------------------*/
+/** Batched Firestore writes helper */
 export async function runBatchedWrite<T>(
   dbArg: Firestore,
   rows: T[],

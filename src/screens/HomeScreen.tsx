@@ -1,5 +1,5 @@
 // src/screens/HomeScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useLayoutEffect } from "react";
 import {
   View,
   Text,
@@ -8,9 +8,12 @@ import {
   Linking,
   StyleSheet,
   Image,
+  TouchableOpacity,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+
 import { auth } from "../firebase.ts";
 import { signOut } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
@@ -27,6 +30,22 @@ export default function HomeScreen() {
   const navigation = useNavigation<HomeScreenNav>();
   const t = useTheme();
   const [loading, setLoading] = useState(false);
+
+  // Add a settings cog in the top-right of the header
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity
+          onPress={() => navigation.navigate("Settings")}
+          style={{ paddingHorizontal: 8, paddingVertical: 4 }}
+          accessibilityLabel="Open settings"
+          testID="header-settings-button"
+        >
+          <Ionicons name="settings-outline" size={22} color={t.colors.textPrimary} />
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation, t.colors.textPrimary]);
 
   const handleLogout = () => {
     Alert.alert("Confirm Logout", "Are you sure you want to log out?", [

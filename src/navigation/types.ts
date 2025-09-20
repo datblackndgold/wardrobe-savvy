@@ -60,6 +60,10 @@ export type SavedOutfit = {
 export type RootStackParamList = {
   Auth: undefined;
   Home: undefined;
+
+  /** Settings screen (header cog) */
+  Settings: undefined; // ✅ added
+
   AddItem: undefined;
   Wardrobe: undefined;
   ProfileSetup: undefined;

@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "259921065417",
+    "project_id": "wardrobe-savvy",
+    "storage_bucket": "wardrobe-savvy.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:259921065417:android:364c0924c104ac2e88a418",
+        "android_client_info": {
+          "package_name": "com.bresolus.wardrobesavvy"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "259921065417-dho4ripv2naikg11b7m1ir0ra8ic6ojj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.bresolus.wardrobesavvy",
+            "certificate_hash": "cc18308ca7a720ff23ea31cf89f06dcbf627ced6"
+          }
+        },
+        {
+          "client_id": "259921065417-144squbmat68l3b07db5ajojdtkcshnq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpCaRy9dNYYNLerkb5ODaMVQaPCmV7GR4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "259921065417-144squbmat68l3b07db5ajojdtkcshnq.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "259921065417-ucdoombeh82nqoe099goq1fiu3pk55jv.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.bresolus.wardrobesavvy"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

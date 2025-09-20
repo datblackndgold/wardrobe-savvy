@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CLIENT_ID</key>
+	<string>259921065417-ucdoombeh82nqoe099goq1fiu3pk55jv.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.259921065417-ucdoombeh82nqoe099goq1fiu3pk55jv</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>259921065417-dho4ripv2naikg11b7m1ir0ra8ic6ojj.apps.googleusercontent.com</string>
+	<key>API_KEY</key>
+	<string>AIzaSyByYjm-wXWNbUxeOeH1Yx_AriDn3Xlrnsk</string>
+	<key>GCM_SENDER_ID</key>
+	<string>259921065417</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.bresolus.wardrobesavvy</string>
+	<key>PROJECT_ID</key>
+	<string>wardrobe-savvy</string>
+	<key>STORAGE_BUCKET</key>
+	<string>wardrobe-savvy.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:259921065417:ios:e3eaf4f4b06c1d6b88a418</string>
+</dict>
+</plist>
