@@ -13,7 +13,7 @@ export default {
   expo: {
     name: "wardrobe-savvy",
     slug: "wardrobe-savvy",
-    owner: "datblackndgold", // ✅ ensures stable Expo redirect URI
+    owner: "bresolus", // ✅ ensures stable Expo redirect URI
     version: "1.1.16",
     orientation: "portrait",
     icon: "./assets/icon.png",
