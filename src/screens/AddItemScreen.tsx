@@ -491,6 +491,25 @@ export default function AddItemScreen() {
     });
   }
 
+  // ---------- Light validation + derived UI state ----------
+  const validationErrors = useMemo(() => {
+    return {
+      image: image ? "" : "Add a photo.",
+      category: category ? "" : "Select a category.",
+      color: color ? "" : "Select a color.",
+    };
+  }, [image, category, color]);
+
+  const isValid = useMemo(() => {
+    return !validationErrors.image && !validationErrors.category && !validationErrors.color;
+  }, [validationErrors]);
+
+  const canSave = useMemo(() => {
+    // Also block when at free cap
+    return isValid && !atCap && !uploading && !analyzing;
+  }, [isValid, atCap, uploading, analyzing]);
+
+  // ---------- Save ----------
   const handleSave = async () => {
     if (savingRef.current) return;
     savingRef.current = true;
@@ -512,17 +531,26 @@ export default function AddItemScreen() {
         return;
       }
 
+      // Hard validation guardrails
+      if (!image) {
+        Alert.alert("Missing Photo", "Please add a photo of the item.");
+        return;
+      }
+      if (!category) {
+        Alert.alert("Missing Category", "Please select a category.");
+        return;
+      }
+      if (!color) {
+        Alert.alert("Missing Color", "Please select a color.");
+        return;
+      }
+
       const ready = ensureSelections();
       if (!ready.ok) {
         Alert.alert(
           "Missing Info",
           "Please select a category and color (we couldn’t confidently auto-select)."
         );
-        return;
-      }
-
-      if (!image) {
-        Alert.alert("Missing Photo", "Please add a photo of the item.");
         return;
       }
 
@@ -559,9 +587,7 @@ export default function AddItemScreen() {
 
       // ---- Ask user if they want to proceed when duplicates are detected
       const proceed = await confirmIfDuplicate(ready.finalCategory, ready.finalColor, imageHash);
-      if (!proceed) {
-        return;
-      }
+      if (!proceed) return;
 
       // ---- Upload to Storage ----
       const response = await fetch(finalUri);
@@ -684,6 +710,20 @@ export default function AddItemScreen() {
               <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
               <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
             </View>
+
+            {/* Validation tips (top-level) */}
+            {!isValid && (
+              <View style={{ marginBottom: t.spacing(1) }}>
+                {!image && (
+                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>Add a photo to continue.</Text>
+                )}
+                {!!image && (!category || !color) && (
+                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
+                    Select a category and color to continue.
+                  </Text>
+                )}
+              </View>
+            )}
 
             {/* AI activity inline */}
             {analyzing && (
@@ -880,6 +920,11 @@ export default function AddItemScreen() {
                 ))}
               </Picker>
             </View>
+            {!category && !!image && (
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                {validationErrors.category}
+              </Text>
+            )}
 
             {/* Color Swatches */}
             <Text
@@ -913,6 +958,11 @@ export default function AddItemScreen() {
                 );
               })}
             </View>
+            {!color && !!image && (
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginBottom: t.spacing(1) }]}>
+                {validationErrors.color}
+              </Text>
+            )}
 
             {/* Manual HEX entry */}
             <View
@@ -983,10 +1033,12 @@ export default function AddItemScreen() {
 
             {/* Save */}
             <PrimaryButton
-              title={uploading ? "Saving..." : "💾 Save Item"}
+              title={
+                uploading ? "Saving..." : canSave ? "💾 Save Item" : "Select photo, category & color"
+              }
               onPress={handleSave}
-              disabled={uploading || analyzing}
-              style={{ marginTop: t.spacing(2) }}
+              disabled={!canSave}
+              style={{ marginTop: t.spacing(2), opacity: canSave ? 1 : 0.7 }}
             />
 
             {/* Success message */}

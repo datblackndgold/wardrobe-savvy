@@ -51,6 +51,7 @@ import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScre
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
 
 import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
+import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx"; // ✅ global safety net
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
@@ -72,9 +73,9 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 /** Optional: deep-linking config (helps OAuth + future links) */
 const linking = {
-  // Your scheme is set in app.config.js → expo.scheme = "wardrobesavvy"
+  // Your scheme should be set in app config (e.g., app.config.ts -> expo.scheme = "wardrobesavvy")
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
-  // You can add screen mappings if you want strict routing; not required here.
+  // You can add explicit screen mappings here if needed.
 };
 
 function getNavTheme(scheme: ColorSchemeName): Theme {
@@ -326,13 +327,16 @@ export default function App() {
             <GamificationProvider>
               <UserProvider>
                 <SnackbarProvider>
-                  <NavigationContainer
-                    ref={navigationRef}
-                    theme={getNavTheme(colorScheme)}
-                    linking={linking} // ✅ helps OAuth redirect + future deep links
-                  >
-                    <AuthGate />
-                  </NavigationContainer>
+                  {/* ✅ Global safety net so unexpected errors don't blank the app */}
+                  <AppErrorBoundary>
+                    <NavigationContainer
+                      ref={navigationRef}
+                      theme={getNavTheme(colorScheme)}
+                      linking={linking} // ✅ helps OAuth redirect + future deep links
+                    >
+                      <AuthGate />
+                    </NavigationContainer>
+                  </AppErrorBoundary>
                 </SnackbarProvider>
               </UserProvider>
             </GamificationProvider>

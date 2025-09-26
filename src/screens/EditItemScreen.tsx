@@ -12,14 +12,17 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  TextInput, // 👈 added
+  Keyboard,   // 👈 added
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import NetInfo from "@react-native-community/netinfo";
 import { useRoute, useNavigation } from "@react-navigation/native";
 import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
-import { deleteObject, ref as storageRef, uploadBytes, getDownloadURL, ref } from "firebase/storage";
+import { deleteObject, ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage } from "../firebase.ts";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext.tsx";
@@ -38,6 +41,7 @@ type WardrobeItem = {
 
 // Build category options from your normalized category map
 const categories: string[] = Object.values(categoryMap);
+const CAT_PLACEHOLDER = ""; // keep empty-string placeholder consistent with Add screen
 
 // ---------- utils ----------
 function withAlpha(hex: string, alpha: number) {
@@ -145,6 +149,17 @@ export default function EditItemScreen() {
   const [aiRawCol, setAiRawCol] = useState<string>("");
   const [confidence, setConfidence] = useState<number | null>(null);
 
+  // HEX entry state (mirrors Add screen)
+  const [hexInput, setHexInput] = useState<string>("");
+  const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
+
+  // Initialize HEX preview if current color has a known swatch
+  useEffect(() => {
+    if (color && colorSwatchHex[color]) {
+      setHexInput(colorSwatchHex[color].toUpperCase());
+    }
+  }, [color]);
+
   // Load latest from Firestore (ensure we edit freshest data)
   useEffect(() => {
     const fetchItem = async () => {
@@ -158,9 +173,16 @@ export default function EditItemScreen() {
         const snap = await getDoc(ref);
         if (snap.exists()) {
           const data = snap.data() as Partial<WardrobeItem>;
-          setCategory((data.category as string) || "");
-          setColor((data.color as string) || "");
-          setImageUrl((data.imageUrl as string) || "");
+          const cat = (data.category as string) || "";
+          const col = (data.color as string) || "";
+          const url = (data.imageUrl as string) || "";
+          setCategory(cat);
+          setColor(col);
+          setImageUrl(url);
+          if (col && colorSwatchHex[col]) setHexInput(colorSwatchHex[col].toUpperCase());
+        } else {
+          Alert.alert("Not found", "This item no longer exists.");
+          navigation.goBack();
         }
       } catch (e: any) {
         Alert.alert("Error", e?.message || "Failed to load item.");
@@ -205,7 +227,10 @@ export default function EditItemScreen() {
       }
 
       if (mappedCategory) setCategory(mappedCategory);
-      if (mappedColor) setColor(mappedColor);
+      if (mappedColor) {
+        setColor(mappedColor);
+        if (colorSwatchHex[mappedColor]) setHexInput(colorSwatchHex[mappedColor].toUpperCase());
+      }
     } catch (e: any) {
       Alert.alert("Image analysis failed", e?.message || String(e));
     } finally {
@@ -282,6 +307,12 @@ export default function EditItemScreen() {
         return;
       }
 
+      const net = await NetInfo.fetch();
+      if (!net.isConnected) {
+        Alert.alert("Offline", "You’re not connected. Please try again when online.");
+        return;
+      }
+
       let updatedImageUrl = imageUrl;
 
       // If there's a new local image, upload first
@@ -292,7 +323,7 @@ export default function EditItemScreen() {
           blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
 
         const path = `wardrobeItems/${uid}/${item.id}-${Date.now()}.jpg`;
-        const r = ref(storage, path);
+        const r = storageRef(storage, path);
         await uploadBytes(r, blob, { contentType });
         updatedImageUrl = await getDownloadURL(r);
       }
@@ -333,6 +364,12 @@ export default function EditItemScreen() {
       const uid = auth.currentUser?.uid;
       if (!uid) throw new Error("User not logged in.");
       if (!item?.id) throw new Error("Missing item id.");
+
+      const net = await NetInfo.fetch();
+      if (!net.isConnected) {
+        Alert.alert("Offline", "You’re not connected. Please try again when online.");
+        return;
+      }
 
       await deleteDoc(doc(db, "users", uid, "wardrobeItems", item.id));
 
@@ -477,8 +514,8 @@ export default function EditItemScreen() {
                     { color: t.colors.textSecondary, marginTop: t.spacing(1) },
                   ]}
                 >
-                  AI: {aiRawCat ? `category "${aiRawCat}"` : ""} {aiRawCol ? `• color "${aiRawCol}"` : ""}
-                  {confidence !== null ? ` • ${(confidence * 100).toFixed(0)}%` : ""}
+                  AI: {aiRawCat ? `category "${aiRawCat}"` : ""} {aiRawCol ? `• color "${aiRawCol}"` : ""}{" "}
+                  {confidence !== null ? `• ${(confidence * 100).toFixed(0)}%` : ""}
                 </Text>
               )}
             </View>
@@ -503,7 +540,7 @@ export default function EditItemScreen() {
               }}
             >
               <Picker
-                selectedValue={category ?? ""}
+                selectedValue={category || CAT_PLACEHOLDER}
                 onValueChange={(val) => setCategory(val)}
                 enabled={!busy}
                 mode="dropdown"
@@ -519,7 +556,7 @@ export default function EditItemScreen() {
               >
                 <Picker.Item
                   label="Select Category"
-                  value=""
+                  value={CAT_PLACEHOLDER}
                   color={withAlpha(t.colors.textSecondary, 0.75)}
                 />
                 {categories.map((cat) => (
@@ -544,7 +581,10 @@ export default function EditItemScreen() {
                 return (
                   <TouchableOpacity
                     key={col}
-                    onPress={() => setColor(col)}
+                    onPress={() => {
+                      setColor(col);
+                      if (bg) setHexInput(bg.toUpperCase());
+                    }}
                     activeOpacity={0.85}
                     style={{
                       paddingHorizontal: 12,
@@ -568,16 +608,83 @@ export default function EditItemScreen() {
               })}
             </View>
 
+            {/* Manual HEX entry (mirrors Add screen) */}
+            <View
+              style={{
+                marginTop: t.spacing(1),
+                backgroundColor: t.colors.cardBackground,
+                borderRadius: t.radius.md,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: withAlpha(t.colors.muted, 0.25),
+                padding: t.spacing(1.5),
+              }}
+            >
+              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
+                Or enter a HEX color
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 6,
+                    backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: withAlpha(t.colors.muted, 0.3),
+                    marginRight: 8,
+                  }}
+                />
+                <TextInput
+                  value={hexInput}
+                  onChangeText={setHexInput}
+                  placeholder="#RRGGBB"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={7}
+                  returnKeyType="done"
+                  onSubmitEditing={Keyboard.dismiss}
+                  style={{
+                    flex: 1,
+                    height: 44,
+                    borderRadius: 8,
+                    paddingHorizontal: 12,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: withAlpha(t.colors.muted, 0.3),
+                    backgroundColor: t.colors.white,
+                    color: t.colors.textPrimary,
+                  }}
+                />
+                <PrimaryButton
+                  title="Use HEX"
+                  onPress={() => {
+                    const norm = normalizeHex(hexInput);
+                    if (!norm) {
+                      Alert.alert("Invalid HEX", "Enter a color like #112233 or #ABC.");
+                      return;
+                    }
+                    setColor("Custom");
+                    setHexInput(norm);
+                  }}
+                  style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
+                />
+              </View>
+              {!hexIsValid && hexInput.length > 0 && (
+                <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                  Invalid HEX — try formats like #1A2B3C or #ABC
+                </Text>
+              )}
+            </View>
+
             {/* Save / Delete */}
             {busy ? (
               <ActivityIndicator size="large" color={t.colors.primary} style={{ marginTop: 20 }} />
             ) : (
               <>
                 <PrimaryButton
-                  title="Save Changes"
+                  title={canSave ? "Save Changes" : "Select category & color"}
                   onPress={handleSave}
                   disabled={!canSave}
-                  style={{ marginVertical: 6 }}
+                  style={{ marginVertical: 6, opacity: canSave ? 1 : 0.7 }}
                 />
                 <SecondaryButton
                   title="Delete Item"
@@ -616,3 +723,6 @@ export default function EditItemScreen() {
     </SafeAreaView>
   );
 }
+
+// Minimal extra styles
+const styles = StyleSheet.create({});

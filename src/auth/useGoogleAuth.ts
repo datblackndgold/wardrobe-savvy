@@ -3,6 +3,7 @@ import * as React from "react";
 import { Platform } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import * as Google from "expo-auth-session/providers/google";
+import { makeRedirectUri } from "expo-auth-session";
 import Constants from "expo-constants";
 import type { AuthRequest } from "expo-auth-session";
 import { onAuthStateChanged, signOut as fbSignOut, type User } from "firebase/auth";
@@ -29,6 +30,25 @@ type HookReturn = {
 };
 
 /**
+ * Helper: pick the right Google clientId for the current runtime.
+ * Env var names come from app.config extra → EXPO_PUBLIC_*.
+ */
+function resolveGoogleClientId(): { clientId: string | undefined; label: string } {
+  const expo = Constants.expoConfig?.extra?.GOOGLE_EXPO_CLIENT_ID as string | undefined;
+  const android = Constants.expoConfig?.extra?.GOOGLE_ANDROID_CLIENT_ID as string | undefined;
+  const ios = Constants.expoConfig?.extra?.GOOGLE_IOS_CLIENT_ID as string | undefined;
+  const web = Constants.expoConfig?.extra?.GOOGLE_WEB_CLIENT_ID as string | undefined;
+
+  const isExpoGo = Constants.appOwnership === "expo";
+
+  if (isExpoGo) return { clientId: expo, label: "expo" };
+  if (Platform.OS === "android") return { clientId: android, label: "android" };
+  if (Platform.OS === "ios") return { clientId: ios, label: "ios" };
+  if (Platform.OS === "web") return { clientId: web, label: "web" };
+  return { clientId: undefined, label: "unknown" };
+}
+
+/**
  * useGoogleAuth
  * - mode = "auto": if current user is anonymous, LINK to Google; otherwise SIGN IN.
  * - mode = "link": always link the current user (expects a logged-in anonymous user).
@@ -48,31 +68,27 @@ export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
     return () => unsub();
   }, []);
 
-  const isExpoGo = Constants.appOwnership === "expo";
+  const { clientId, label: clientLabel } = resolveGoogleClientId();
 
-  // Pick the correct clientId for the current runtime
-  const clientId =
-    isExpoGo
-      ? process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID // Expo Go (proxy)
-      : Platform.OS === "web"
-      ? process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID  // Browser
-      : Platform.OS === "ios"
-      ? process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID  // iOS dev/prod build
-      : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID; // Android dev/prod build
-
-  // Let the provider compute the right redirect (proxy in Expo Go, custom scheme in native builds, http in web)
+  // Create the Google auth request (older API typing → single clientId)
+  // Do NOT pass redirectUri or useProxy; let the provider compute it.
   const [request, response, promptAsync] = Google.useAuthRequest({
-    clientId: clientId!, // ensure the env var exists for the current platform
+    clientId,
     scopes: ["profile", "email"],
   });
 
-  // Expose / log the redirect used (useful for safelisting in GCP)
+  // Expose/log the redirect actually used (useful for safelisting in GCP)
   React.useEffect(() => {
     if (request?.redirectUri) {
       setRedirectUri(request.redirectUri);
-      console.log("[Google] redirectUri used:", request.redirectUri);
+      console.log("[Google] client:", clientLabel, "redirectUri:", request.redirectUri);
+    } else {
+      // Fallback: compute a best-effort URI just for logging (not passed to the request)
+      const guess = makeRedirectUri(); // types-compatible in your SDK
+      setRedirectUri(guess);
+      console.log("[Google] client:", clientLabel, "redirectUri (guessed):", guess);
     }
-  }, [request]);
+  }, [request, clientLabel]);
 
   // Finish sign-in/link when Google returns
   React.useEffect(() => {
@@ -108,7 +124,7 @@ export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
   const signIn = async () => {
     if (!clientId) {
       setError(
-        isExpoGo
+        Constants.appOwnership === "expo"
           ? "Missing EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID"
           : Platform.OS === "web"
           ? "Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID"
@@ -121,7 +137,7 @@ export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
     setError(null);
     setBusy(true);
     try {
-      // No options here — some versions don't type 'useProxy'; defaults are correct for each runtime.
+      // No options — some SDKs don’t type `useProxy` or custom prompt options.
       await promptAsync();
     } finally {
       setBusy(false);
