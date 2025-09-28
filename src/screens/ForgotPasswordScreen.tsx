@@ -1,5 +1,5 @@
 // src/screens/ForgotPasswordScreen.tsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -10,47 +10,63 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-} from 'react-native';
-import { sendPasswordResetEmail } from 'firebase/auth';
-import { auth } from '../firebase.ts';
-import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+} from "react-native";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "../firebase.ts";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import type { AuthStackParamList } from "../navigation/types.ts";
 
 function isValidEmail(email: string) {
   // lightweight validation — good enough for client-side checks
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+type RP = RouteProp<AuthStackParamList, "ForgotPassword">;
+
 export default function ForgotPasswordScreen() {
-  const [email, setEmail] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const navigation = useNavigation();
+  const route = useRoute<RP>();
+
+  const [email, setEmail] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Prefill from LoginScreen if provided
+  useEffect(() => {
+    if (route.params?.presetEmail) {
+      setEmail(route.params.presetEmail);
+    }
+  }, [route.params?.presetEmail]);
 
   const handleReset = async () => {
+    if (submitting) return; // prevent double tap
     const trimmed = email.trim();
 
     if (!trimmed) {
-      Alert.alert('Missing Email', 'Please enter your email address.');
+      Alert.alert("Missing Email", "Please enter your email address.");
       return;
     }
     if (!isValidEmail(trimmed)) {
-      Alert.alert('Invalid Email', 'Please enter a valid email address.');
+      Alert.alert("Invalid Email", "Please enter a valid email address.");
       return;
     }
 
     try {
       setSubmitting(true);
       await sendPasswordResetEmail(auth, trimmed.toLowerCase());
-      Alert.alert('Check your email', 'A password reset link has been sent.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
+      Alert.alert("Check your email", "A password reset link has been sent.", [
+        { text: "OK", onPress: () => navigation.goBack() },
       ]);
     } catch (err: any) {
-      const code = err?.code || '';
-      let message = err?.message || 'Failed to send reset email. Please try again.';
-      if (code === 'auth/invalid-email') message = 'That email address looks invalid.';
-      if (code === 'auth/user-not-found') message = 'No account found for that email.';
-      if (code === 'auth/too-many-requests') message = 'Too many attempts. Please try again later.';
-      Alert.alert('Error', message);
+      const code = err?.code || "";
+      let message =
+        err?.message || "Failed to send reset email. Please try again.";
+      if (code === "auth/invalid-email") message = "That email address looks invalid.";
+      if (code === "auth/user-not-found")
+        message = "No account found for that email.";
+      if (code === "auth/too-many-requests")
+        message = "Too many attempts. Please try again later.";
+      Alert.alert("Error", message);
     } finally {
       setSubmitting(false);
     }
@@ -58,7 +74,7 @@ export default function ForgotPasswordScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={{ flex: 1 }}
     >
       <View style={styles.container}>
@@ -69,6 +85,7 @@ export default function ForgotPasswordScreen() {
           hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
           accessibilityRole="button"
           accessibilityLabel="Go back"
+          testID="backButton"
         >
           <Ionicons name="arrow-back" size={28} color="#222" />
         </TouchableOpacity>
@@ -92,6 +109,8 @@ export default function ForgotPasswordScreen() {
             placeholderTextColor="#999"
             returnKeyType="send"
             onSubmitEditing={!submitting ? handleReset : undefined}
+            accessibilityLabel="Email address"
+            testID="emailInput"
           />
 
           <TouchableOpacity
@@ -100,14 +119,19 @@ export default function ForgotPasswordScreen() {
             disabled={submitting}
             accessibilityRole="button"
             accessibilityLabel="Send password reset link"
+            testID="sendResetButton"
           >
             <Text style={styles.buttonText}>
-              {submitting ? 'Sending...' : 'Send Reset Link'}
+              {submitting ? "Sending..." : "Send Reset Link"}
             </Text>
           </TouchableOpacity>
 
           {submitting && (
-            <ActivityIndicator size="small" color="#3887fd" style={{ marginTop: 14 }} />
+            <ActivityIndicator
+              size="small"
+              color="#3887fd"
+              style={{ marginTop: 14 }}
+            />
           )}
         </View>
       </View>
@@ -118,55 +142,55 @@ export default function ForgotPasswordScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: "#fff",
     paddingHorizontal: 24,
-    justifyContent: 'center',
+    justifyContent: "center",
   },
   backButton: {
-    position: 'absolute',
+    position: "absolute",
     top: 12,
     left: 5,
     zIndex: 20,
-    backgroundColor: 'rgba(255,255,255,0.9)',
+    backgroundColor: "rgba(255,255,255,0.9)",
     borderRadius: 24,
     padding: 4,
     elevation: 2,
   },
   title: {
     fontSize: 26,
-    fontWeight: 'bold',
+    fontWeight: "bold",
     marginBottom: 12,
-    textAlign: 'center',
-    color: '#222',
+    textAlign: "center",
+    color: "#222",
   },
   subtitle: {
     fontSize: 16,
-    color: '#555',
+    color: "#555",
     marginBottom: 24,
-    textAlign: 'center',
+    textAlign: "center",
   },
   input: {
     height: 52,
-    backgroundColor: '#f2f2f2',
+    backgroundColor: "#f2f2f2",
     borderRadius: 10,
     paddingHorizontal: 16,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: "#ddd",
     marginBottom: 16,
   },
   button: {
-    backgroundColor: '#3887fd',
+    backgroundColor: "#3887fd",
     paddingVertical: 14,
     borderRadius: 10,
-    alignItems: 'center',
+    alignItems: "center",
   },
   buttonDisabled: {
-    backgroundColor: '#9dc8fd',
+    backgroundColor: "#9dc8fd",
   },
   buttonText: {
-    color: '#fff',
+    color: "#fff",
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: "600",
   },
 });

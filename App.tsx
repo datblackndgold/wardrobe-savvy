@@ -45,7 +45,7 @@ import FavoritesScreen from "./src/screens/FavoritesScreen.tsx";
 import EditItemScreen from "./src/screens/EditItemScreen.tsx";
 import WardrobeInsightsScreen from "./src/screens/WardrobeInsightsScreen.tsx";
 import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
-import ForgotPasswordScreen from "./src/screens/ForgotPasswordScreen.tsx";
+// ❌ Removed: ForgotPasswordScreen — it belongs only in AuthStack
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
@@ -240,7 +240,7 @@ function AuthGate() {
       <Stack.Screen name="EditItem" component={EditItemScreen} />
       <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
       <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
-      <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+      {/* ❌ ForgotPassword removed from signed-in stack */}
       <Stack.Screen
         name="CalendarPlanner"
         component={CalendarOutfitPlannerScreen}

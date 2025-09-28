@@ -51,18 +51,26 @@ export type SavedOutfit = {
   occasion?: string;
 };
 
-// ---------- Navigation route param list ----------
+// ---------- Navigation route param lists ----------
 
 /**
- * Root stack routes and their params.
- * Keep names in sync with your actual navigator registrations.
+ * Auth stack (shown when user is NOT signed in)
+ */
+export type AuthStackParamList = {
+  Login: undefined;
+  Register: undefined;
+  ForgotPassword: { presetEmail?: string } | undefined;
+};
+
+/**
+ * Root stack (shown when user IS signed in)
+ * NOTE: Do NOT put Login/Register/ForgotPassword here.
  */
 export type RootStackParamList = {
-  Auth: undefined;
   Home: undefined;
 
   /** Settings screen (header cog) */
-  Settings: undefined; // ✅ added
+  Settings: undefined;
 
   AddItem: undefined;
   Wardrobe: undefined;
@@ -81,8 +89,6 @@ export type RootStackParamList = {
   WardrobeInsights: undefined;
   SavedOutfits: undefined;
   Onboarding: undefined;
-  ForgotPassword: undefined;
-  Register: undefined;
 
   /**
    * Subscription accepts an optional callback that screens can pass in.

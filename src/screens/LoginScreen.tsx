@@ -24,7 +24,7 @@ import {
 import { auth } from "../firebase.ts";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { RootStackParamList } from "../navigation/types.ts";
+import { AuthStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 
 // Google sign-in (Expo AuthSession)
@@ -34,7 +34,7 @@ import Constants from "expo-constants";
 
 WebBrowser.maybeCompleteAuthSession();
 
-type LoginScreenNav = NativeStackNavigationProp<RootStackParamList, "Auth">;
+type LoginScreenNav = NativeStackNavigationProp<AuthStackParamList, "Login">;
 
 export default function LoginScreen() {
   const navigation = useNavigation<LoginScreenNav>();
@@ -97,6 +97,7 @@ export default function LoginScreen() {
   }, [response]);
 
   const handleLogin = async () => {
+    if (submitting) return; // prevent double-tap
     const e = email.trim();
     if (!e || !password) {
       Alert.alert("Missing Info", "Please enter both email and password.");
@@ -122,6 +123,7 @@ export default function LoginScreen() {
   };
 
   const handleGuest = async () => {
+    if (guestSubmitting) return;
     setGuestSubmitting(true);
     try {
       await signInAnonymously(auth);
@@ -133,13 +135,13 @@ export default function LoginScreen() {
   };
 
   const handleGooglePress = async () => {
-    if (!request) {
+    if (!request || googleSubmitting) {
       Alert.alert("Google Sign-in Not Ready", "Please try again in a moment.");
       return;
     }
     try {
       setGoogleSubmitting(true);
-      // No { useProxy } here—your types don’t include it. Redirect is already forced via redirectUri.
+      // Redirect is already forced via redirectUri.
       await promptAsync();
     } finally {
       // spinner stops in the effect after response arrives
@@ -178,6 +180,7 @@ export default function LoginScreen() {
             placeholderTextColor="#aaa"
             textContentType="username"
             accessibilityLabel="Email"
+            returnKeyType="next"
           />
 
           <TextInput
@@ -190,6 +193,8 @@ export default function LoginScreen() {
             placeholderTextColor="#aaa"
             textContentType="password"
             accessibilityLabel="Password"
+            returnKeyType="go"
+            onSubmitEditing={!disabled ? handleLogin : undefined}
           />
 
           <TouchableOpacity
@@ -198,6 +203,7 @@ export default function LoginScreen() {
             disabled={disabled}
             accessibilityRole="button"
             accessibilityLabel="Login"
+            testID="loginButton"
           >
             <Text style={styles.buttonText}>
               {submitting ? "Signing In..." : "Login"}
@@ -214,6 +220,7 @@ export default function LoginScreen() {
             disabled={disabled || !request}
             accessibilityRole="button"
             accessibilityLabel="Continue with Google"
+            testID="googleButton"
           >
             <Text style={styles.googleButtonText}>
               {googleSubmitting ? "Connecting…" : "Continue with Google"}
@@ -221,8 +228,16 @@ export default function LoginScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => navigation.navigate("ForgotPassword")}
+            onPress={() =>
+              navigation.navigate("ForgotPassword", {
+                presetEmail: email.trim() || undefined,
+              })
+            }
             disabled={disabled}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Forgot password"
+            testID="forgotPasswordLink"
           >
             <Text style={styles.link}>Forgot password?</Text>
           </TouchableOpacity>
@@ -230,6 +245,9 @@ export default function LoginScreen() {
           <TouchableOpacity
             onPress={() => navigation.navigate("Register")}
             disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel="Register"
+            testID="registerLink"
           >
             <Text style={styles.linkAlt}>Don't have an account? Register</Text>
           </TouchableOpacity>
@@ -258,6 +276,7 @@ export default function LoginScreen() {
               disabled={disabled}
               accessibilityRole="button"
               accessibilityLabel="Continue as Guest"
+              testID="guestButton"
             >
               <Text style={styles.guestButtonText}>
                 {guestSubmitting ? "Starting..." : "Continue as Guest"}
