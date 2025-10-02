@@ -1,5 +1,5 @@
 // src/screens/LoginScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -18,21 +18,18 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import {
   signInWithEmailAndPassword,
   signInAnonymously,
-  signInWithCredential,
-  GoogleAuthProvider,
 } from "firebase/auth";
 import { auth } from "../firebase.ts";
-import { useNavigation } from "@react-navigation/native";
+import {
+  useNavigation,
+  useFocusEffect,
+} from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AuthStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 
-// Google sign-in (Expo AuthSession)
-import * as WebBrowser from "expo-web-browser";
-import * as Google from "expo-auth-session/providers/google";
-import Constants from "expo-constants";
-
-WebBrowser.maybeCompleteAuthSession();
+// ✅ Use our centralized Google auth hook
+import useGoogleAuth from "../auth/useGoogleAuth";
 
 type LoginScreenNav = NativeStackNavigationProp<AuthStackParamList, "Login">;
 
@@ -44,57 +41,44 @@ export default function LoginScreen() {
 
   const [submitting, setSubmitting] = useState(false);
   const [guestSubmitting, setGuestSubmitting] = useState(false);
-  const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
-  // Read OAuth client IDs from app.config.js -> extra
-  const extra: any = Constants?.expoConfig?.extra ?? {};
-
-  // ---- IMPORTANT ------------------------------------------------------------
-  // Force the Expo proxy redirect explicitly so Google never sees exp:// or http://
-  // Make sure this EXACT URL is in your Google Web Client’s Authorized redirect URIs.
-  const redirectUri = "https://auth.expo.io/@bresolus/wardrobe-savvy";
-  // ---------------------------------------------------------------------------
-
-  // Prefer platform-specific client IDs; fall back to a single client if provided
-  const [request, response, promptAsync] = Google.useAuthRequest({
-    clientId:
-      extra?.GOOGLE_EXPO_CLIENT_ID ||
-      extra?.GOOGLE_ANDROID_CLIENT_ID ||
-      extra?.GOOGLE_IOS_CLIENT_ID ||
-      extra?.GOOGLE_WEB_CLIENT_ID,
-    iosClientId: extra?.GOOGLE_IOS_CLIENT_ID,
-    androidClientId: extra?.GOOGLE_ANDROID_CLIENT_ID,
-    webClientId: extra?.GOOGLE_WEB_CLIENT_ID,
-    scopes: ["openid", "email", "profile"],
-    redirectUri, // <<< critical: ensures HTTPS proxy redirect
-  });
-
-  // Handle Google response -> sign into Firebase
+  // mounted ref to avoid setting state after unmount
+  const mounted = useRef(true);
   useEffect(() => {
-    (async () => {
-      if (response?.type !== "success") return;
-      try {
-        setGoogleSubmitting(true);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-        // Support both shapes the provider can return
-        const idToken =
-          response.authentication?.idToken || (response.params as any)?.id_token;
-        const accessToken =
-          response.authentication?.accessToken ||
-          (response.params as any)?.access_token;
+  // ✅ Google auth hook (mode "signIn" = sign in rather than link)
+  const {
+    request,           // AuthRequest | null (used to enable/disable the button)
+    busy: googleBusy,  // spinner state from the hook
+    error: googleError,
+    signIn: googleSignIn,
+  } = useGoogleAuth({ mode: "signIn" });
 
-        if (!idToken) throw new Error("No Google ID token returned.");
+  // Surface hook errors
+  useEffect(() => {
+    if (googleError) {
+      Alert.alert("Google Sign-in Failed", googleError);
+    }
+  }, [googleError]);
 
-        const credential = GoogleAuthProvider.credential(idToken, accessToken);
-        await signInWithCredential(auth, credential);
-      } catch (e: any) {
-        Alert.alert("Google Sign-in Failed", e?.message || "Please try again.");
-      } finally {
-        setGoogleSubmitting(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [response]);
+  // Always clear loading flags when the screen is focused/blurred.
+  useFocusEffect(
+    React.useCallback(() => {
+      // on focus
+      setSubmitting(false);
+      setGuestSubmitting(false);
+      return () => {
+        // on blur
+        setSubmitting(false);
+        setGuestSubmitting(false);
+      };
+    }, [])
+  );
 
   const handleLogin = async () => {
     if (submitting) return; // prevent double-tap
@@ -118,7 +102,7 @@ export default function LoginScreen() {
           : error?.message || "Login failed. Please try again.";
       Alert.alert("Login Failed", msg);
     } finally {
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 
@@ -130,25 +114,20 @@ export default function LoginScreen() {
     } catch (error: any) {
       Alert.alert("Guest Sign-in Failed", error?.message || "Please try again.");
     } finally {
-      setGuestSubmitting(false);
+      if (mounted.current) setGuestSubmitting(false);
     }
   };
 
   const handleGooglePress = async () => {
-    if (!request || googleSubmitting) {
+    if (!request || googleBusy) {
       Alert.alert("Google Sign-in Not Ready", "Please try again in a moment.");
       return;
     }
-    try {
-      setGoogleSubmitting(true);
-      // Redirect is already forced via redirectUri.
-      await promptAsync();
-    } finally {
-      // spinner stops in the effect after response arrives
-    }
+    // The hook handles opening the Google UI and finishing Firebase sign-in.
+    await googleSignIn();
   };
 
-  const disabled = submitting || guestSubmitting || googleSubmitting;
+  const disabled = submitting || guestSubmitting || googleBusy;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -223,7 +202,7 @@ export default function LoginScreen() {
             testID="googleButton"
           >
             <Text style={styles.googleButtonText}>
-              {googleSubmitting ? "Connecting…" : "Continue with Google"}
+              {googleBusy ? "Connecting…" : "Continue with Google"}
             </Text>
           </TouchableOpacity>
 
@@ -284,7 +263,7 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          {(submitting || guestSubmitting || googleSubmitting) && (
+          {(submitting || guestSubmitting || googleBusy) && (
             <ActivityIndicator style={{ marginTop: 16 }} color="#3887fd" />
           )}
         </ScrollView>
@@ -295,9 +274,26 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#fff" },
-  container: { flexGrow: 1, justifyContent: "center", padding: 24, backgroundColor: "#fff" },
-  logo: { width: 100, height: 100, resizeMode: "contain", alignSelf: "center", marginBottom: 16 },
-  header: { fontSize: 26, fontWeight: "bold", color: "#333", textAlign: "center", marginBottom: 8 },
+  container: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: 24,
+    backgroundColor: "#fff",
+  },
+  logo: {
+    width: 100,
+    height: 100,
+    resizeMode: "contain",
+    alignSelf: "center",
+    marginBottom: 16,
+  },
+  header: {
+    fontSize: 26,
+    fontWeight: "bold",
+    color: "#333",
+    textAlign: "center",
+    marginBottom: 8,
+  },
   subheader: { fontSize: 15, color: "#666", textAlign: "center", marginBottom: 24 },
   input: {
     width: "100%",
@@ -333,15 +329,33 @@ const styles = StyleSheet.create({
   },
   googleButtonDisabled: { opacity: 0.6 },
   googleButtonText: { color: "#1a73e8", fontSize: 16, fontWeight: "600" },
-  link: { fontSize: 15, color: "#3887fd", marginTop: 6, textAlign: "center", textDecorationLine: "underline" },
+  link: {
+    fontSize: 15,
+    color: "#3887fd",
+    marginTop: 6,
+    textAlign: "center",
+    textDecorationLine: "underline",
+  },
   linkAlt: { fontSize: 14, color: "#555", marginTop: 12, textAlign: "center" },
   dividerRow: { flexDirection: "row", alignItems: "center", marginTop: 28, marginBottom: 16 },
   divider: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: "#ddd" },
   dividerText: { marginHorizontal: 10, color: "#888", fontSize: 13 },
-  guestCard: { borderWidth: 1, borderColor: "#cfe0ff", backgroundColor: "#f5f9ff", borderRadius: 12, padding: 14 },
+  guestCard: {
+    borderWidth: 1,
+    borderColor: "#cfe0ff",
+    backgroundColor: "#f5f9ff",
+    borderRadius: 12,
+    padding: 14,
+  },
   guestTitle: { fontSize: 16, fontWeight: "700", color: "#1c3d99", marginBottom: 6 },
   guestBody: { fontSize: 13, color: "#4b5b82" },
-  guestButton: { marginTop: 12, paddingVertical: 12, borderRadius: 10, alignItems: "center", backgroundColor: "#2d6bff" },
+  guestButton: {
+    marginTop: 12,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    backgroundColor: "#2d6bff",
+  },
   guestButtonDisabled: { backgroundColor: "#99b7ff" },
   guestButtonText: { color: "#fff", fontWeight: "700", fontSize: 15 },
 });

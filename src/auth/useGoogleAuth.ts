@@ -3,16 +3,17 @@ import * as React from "react";
 import { Platform } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import * as Google from "expo-auth-session/providers/google";
-import { makeRedirectUri } from "expo-auth-session";
+import * as AuthSession from "expo-auth-session";
 import Constants from "expo-constants";
 import type { AuthRequest } from "expo-auth-session";
-import { onAuthStateChanged, signOut as fbSignOut, type User } from "firebase/auth";
+import { onAuthStateChanged, signOut as fbSignOut } from "firebase/auth";
+import type { User } from "firebase/auth";
 
 import {
   auth,
-  signInWithGoogleTokens, // direct sign-in
-  linkWithGoogle,          // link current (anonymous) user to Google
-} from "../firebase.ts";
+  signInWithGoogleTokens, // sign-in to Firebase using Google tokens
+  linkWithGoogle,         // link current (anonymous) Firebase user to Google
+} from "../firebase";
 
 // Required on iOS to complete the OAuth flow
 WebBrowser.maybeCompleteAuthSession();
@@ -24,36 +25,11 @@ type HookReturn = {
   busy: boolean;
   error: string | null;
   request: AuthRequest | null;
-  redirectUri?: string | null; // handy for debugging/safelisting
+  redirectUri?: string | null;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
 };
 
-/**
- * Helper: pick the right Google clientId for the current runtime.
- * Env var names come from app.config extra → EXPO_PUBLIC_*.
- */
-function resolveGoogleClientId(): { clientId: string | undefined; label: string } {
-  const expo = Constants.expoConfig?.extra?.GOOGLE_EXPO_CLIENT_ID as string | undefined;
-  const android = Constants.expoConfig?.extra?.GOOGLE_ANDROID_CLIENT_ID as string | undefined;
-  const ios = Constants.expoConfig?.extra?.GOOGLE_IOS_CLIENT_ID as string | undefined;
-  const web = Constants.expoConfig?.extra?.GOOGLE_WEB_CLIENT_ID as string | undefined;
-
-  const isExpoGo = Constants.appOwnership === "expo";
-
-  if (isExpoGo) return { clientId: expo, label: "expo" };
-  if (Platform.OS === "android") return { clientId: android, label: "android" };
-  if (Platform.OS === "ios") return { clientId: ios, label: "ios" };
-  if (Platform.OS === "web") return { clientId: web, label: "web" };
-  return { clientId: undefined, label: "unknown" };
-}
-
-/**
- * useGoogleAuth
- * - mode = "auto": if current user is anonymous, LINK to Google; otherwise SIGN IN.
- * - mode = "link": always link the current user (expects a logged-in anonymous user).
- * - mode = "signIn": always sign in (used for fresh sessions).
- */
 export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
   const mode: Mode = options?.mode ?? "auto";
 
@@ -68,46 +44,105 @@ export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
     return () => unsub();
   }, []);
 
-  const { clientId, label: clientLabel } = resolveGoogleClientId();
+  const isExpoGo = Constants.appOwnership === "expo";
 
-  // Create the Google auth request (older API typing → single clientId)
-  // Do NOT pass redirectUri or useProxy; let the provider compute it.
+  // Read client IDs from app.config.js -> expo.extra (EXPO_PUBLIC_* envs)
+  const extra = (Constants.expoConfig?.extra ?? {}) as Record<
+    string,
+    string | undefined
+  >;
+  const androidClientId = extra.GOOGLE_ANDROID_CLIENT_ID;
+  const iosClientId = extra.GOOGLE_IOS_CLIENT_ID;
+  const webClientId = extra.GOOGLE_WEB_CLIENT_ID;
+  const expoWebClientId = extra.GOOGLE_EXPO_CLIENT_ID; // Web client for Expo Go
+
+  // Compute the correct redirect:
+  // - Expo Go: proxy URL (https://auth.expo.io/@owner/slug)
+  // - Native/dev client: custom scheme (wardrobesavvy://)
+  const computedRedirect = React.useMemo(() => {
+    if (isExpoGo) {
+      return AuthSession.makeRedirectUri(); // proxy
+    }
+    return AuthSession.makeRedirectUri({ scheme: "wardrobesavvy" }); // native
+  }, [isExpoGo]);
+
+  React.useEffect(() => {
+    setRedirectUri(computedRedirect);
+  }, [computedRedirect]);
+
+  // Request: use a single provider regardless of platform
   const [request, response, promptAsync] = Google.useAuthRequest({
-    clientId,
-    scopes: ["profile", "email"],
+    // Expo Go uses a Web client; native uses platform-specific client IDs
+    clientId: isExpoGo ? (expoWebClientId ?? webClientId) : undefined,
+    androidClientId:
+      !isExpoGo && Platform.OS === "android" ? androidClientId : undefined,
+    iosClientId: !isExpoGo && Platform.OS === "ios" ? iosClientId : undefined,
+    webClientId: Platform.OS === "web" ? webClientId : undefined,
+    scopes: ["profile", "email", "openid"],
+    redirectUri: computedRedirect,
   });
 
-  // Expose/log the redirect actually used (useful for safelisting in GCP)
+  // Helpful runtime logs
   React.useEffect(() => {
-    if (request?.redirectUri) {
-      setRedirectUri(request.redirectUri);
-      console.log("[Google] client:", clientLabel, "redirectUri:", request.redirectUri);
-    } else {
-      // Fallback: compute a best-effort URI just for logging (not passed to the request)
-      const guess = makeRedirectUri(); // types-compatible in your SDK
-      setRedirectUri(guess);
-      console.log("[Google] client:", clientLabel, "redirectUri (guessed):", guess);
-    }
-  }, [request, clientLabel]);
+    console.log("[Google] appOwnership:", Constants.appOwnership);
+    console.log("[Google] platform:", Platform.OS);
+    console.log("[Google] redirectUri:", computedRedirect);
+    console.log("[Google] clientIds:", {
+      clientId: isExpoGo ? (expoWebClientId ?? webClientId) : undefined,
+      androidClientId:
+        !isExpoGo && Platform.OS === "android" ? androidClientId : undefined,
+      iosClientId:
+        !isExpoGo && Platform.OS === "ios" ? iosClientId : undefined,
+      webClientId: Platform.OS === "web" ? webClientId : undefined,
+    });
+  }, [
+    computedRedirect,
+    isExpoGo,
+    androidClientId,
+    iosClientId,
+    webClientId,
+    expoWebClientId,
+  ]);
 
-  // Finish sign-in/link when Google returns
+  // Handle Google callback → sign into Firebase (or link)
   React.useEffect(() => {
     (async () => {
-      if (!response || response.type !== "success") return;
+      if (!response) return;
+
+      if (response.type === "error") {
+        // Normalize any error into a string for setError
+        const anyResp: any = response;
+        const desc =
+          anyResp?.params?.error_description ??
+          anyResp?.error?.message ??
+          anyResp?.error ??
+          "unknown_error";
+        setError(String(desc));
+        console.warn(
+          "[Google] OAuth error:",
+          desc,
+          "full:",
+          JSON.stringify(response)
+        );
+        return;
+      }
+
+      if (response.type !== "success") return;
+
       try {
         setBusy(true);
         setError(null);
-        const { idToken, accessToken } = response.authentication ?? {};
 
+        const { idToken, accessToken } = response.authentication ?? {};
         if (!idToken && !accessToken) {
-          throw new Error("Google did not return tokens.");
+          throw new Error("Google did not return tokens");
         }
 
         const shouldLink =
           mode === "link" || (mode === "auto" && auth.currentUser?.isAnonymous);
 
         if (shouldLink) {
-          if (!auth.currentUser) throw new Error("No current user to link.");
+          if (!auth.currentUser) throw new Error("No current user to link");
           await linkWithGoogle(idToken ?? "", accessToken ?? undefined);
         } else {
           await signInWithGoogleTokens(idToken ?? null, accessToken ?? null);
@@ -120,24 +155,27 @@ export function useGoogleAuth(options?: { mode?: Mode }): HookReturn {
     })();
   }, [response, mode]);
 
-  // Launch Google
+  // Launch Google sign-in
   const signIn = async () => {
-    if (!clientId) {
+    const missing =
+      (Platform.OS === "android" && !isExpoGo && !androidClientId) ||
+      (Platform.OS === "ios" && !isExpoGo && !iosClientId) ||
+      (isExpoGo && !(expoWebClientId || webClientId));
+
+    if (missing) {
       setError(
-        Constants.appOwnership === "expo"
-          ? "Missing EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID"
-          : Platform.OS === "web"
-          ? "Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID"
-          : Platform.OS === "ios"
-          ? "Missing EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID"
-          : "Missing EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID"
+        isExpoGo
+          ? "Missing GOOGLE_EXPO_CLIENT_ID (or GOOGLE_WEB_CLIENT_ID) in expo.extra"
+          : Platform.OS === "android"
+          ? "Missing GOOGLE_ANDROID_CLIENT_ID in expo.extra"
+          : "Missing GOOGLE_IOS_CLIENT_ID in expo.extra"
       );
       return;
     }
+
     setError(null);
     setBusy(true);
     try {
-      // No options — some SDKs don’t type `useProxy` or custom prompt options.
       await promptAsync();
     } finally {
       setBusy(false);
