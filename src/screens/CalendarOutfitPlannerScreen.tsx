@@ -10,7 +10,13 @@ import {
   ActivityIndicator,
   Dimensions,
   StatusBar,
+  Modal,
+  Image,
+  TextInput,
+  SectionList,
+  Switch,
 } from "react-native";
+import type { ImageStyle, ViewStyle, TextStyle } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Calendar, DateData } from "react-native-calendars";
 import { Ionicons } from "@expo/vector-icons";
@@ -24,6 +30,9 @@ import {
   doc,
   getDoc,
   deleteDoc,
+  onSnapshot,
+  orderBy,
+  query,
 } from "firebase/firestore";
 
 import { FREE_LIMITS } from "../utils/proLimits.ts";
@@ -37,6 +46,9 @@ import {
   WardrobeItemWithScore,
   suggestOutfits,
 } from "../utils/matching.ts";
+
+// ✅ Import storage utils as a namespace (works for both named/default)
+import * as StorageUtil from "../utils/storage.ts";
 
 // RevenueCat thin wrappers
 import {
@@ -52,8 +64,17 @@ type RouteParams = {
   onProUpgrade?: () => void;
 };
 
-type PlannedOutfitDoc = { items: WardrobeItemWithScore[]; date: string };
+type PlannedOutfitDoc = {
+  items: WardrobeItemWithScore[];
+  date: string; // YYYY-MM-DD
+  photoUrl?: string | null;
+  notes?: string | null;
+};
 
+type ViewMode = "MONTH" | "WEEK" | "AGENDA";
+type FilterMode = "ALL" | "WORN" | "PLANNED";
+
+/* --------------------------- Color helper --------------------------- */
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -63,6 +84,67 @@ function withAlpha(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/* --------------------------- Date helpers --------------------------- */
+function toDateKey(d: Date) {
+  const y = d.getFullYear();
+  const m = `${d.getMonth() + 1}`.padStart(2, "0");
+  const day = `${d.getDate()}`.padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function fromKey(key: string) {
+  const [y, m, d] = key.split("-").map((x) => parseInt(x, 10));
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+}
+function startOfMonthLocal(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
+}
+function endExclusiveNextMonthLocal(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0);
+}
+function startOfWeekLocal(d: Date) {
+  // Sunday start
+  const w = d.getDay();
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - w);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+function addDays(d: Date, n: number) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 0, 0, 0, 0);
+}
+function isOnOrBefore(a: Date, b: Date) {
+  return a.getTime() <= b.getTime();
+}
+function isAfter(a: Date, b: Date) {
+  return a.getTime() > b.getTime();
+}
+function sameDay(a: Date, b: Date) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+/* -------------------- Robust upload wrapper -------------------- */
+// Works whether utils/storage.ts exports:
+//   export const uploadImageAsync = async (...) => ...
+// OR
+//   export default async function uploadImageAsync(...) { ... }
+async function uploadImage(localUri: string, storagePath: string): Promise<string> {
+  const candidate =
+    (StorageUtil as any).uploadImageAsync ||
+    (StorageUtil as any).default;
+
+  if (typeof candidate !== "function") {
+    throw new Error(
+      "utils/storage.ts must export a function `uploadImageAsync(localUri, storagePath)` or default export a function. Neither was found."
+    );
+  }
+  return await candidate(localUri, storagePath);
+}
+
+/* =================================================================== */
+
 export default function CalendarOutfitPlannerScreen() {
   const t = useTheme();
   const uid = auth.currentUser?.uid;
@@ -70,19 +152,32 @@ export default function CalendarOutfitPlannerScreen() {
   const route = useRoute<any>();
   const { onProUpgrade } = (route.params || {}) as RouteParams;
 
-  const [selectedDate, setSelectedDate] = useState<string>("");
-  const [plannedOutfits, setPlannedOutfits] = useState<
-    Record<string, PlannedOutfitDoc>
-  >({});
-  const [suggestion, setSuggestion] = useState<WardrobeItemWithScore[] | null>(
-    null
-  );
+  // View / Filters
+  const [viewMode, setViewMode] = useState<ViewMode>("MONTH");
+  const [filterMode, setFilterMode] = useState<FilterMode>("ALL");
+  const [hideEmptyDays, setHideEmptyDays] = useState<boolean>(false);
+
+  // Anchors
+  const [visibleMonth, setVisibleMonth] = useState<Date>(startOfMonthLocal(new Date()));
+  const [weekAnchor, setWeekAnchor] = useState<Date>(startOfWeekLocal(new Date()));
+
+  // Selection
+  const [selectedDate, setSelectedDate] = useState<string>(""); // YYYY-MM-DD
+
+  // Data
+  const [plannedOutfits, setPlannedOutfits] = useState<Record<string, PlannedOutfitDoc>>({});
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
+  const [suggestion, setSuggestion] = useState<WardrobeItemWithScore[] | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Pro
   const [isPro, setIsPro] = useState(false);
   const [initializing, setInitializing] = useState(true);
 
-  // --- RevenueCat / Pro status ---
+  // Modal
+  const [dayModalVisible, setDayModalVisible] = useState(false);
+
+  /* --------------------- RevenueCat / Pro status -------------------- */
   const fetchProStatus = useCallback(async () => {
     try {
       ensureConfigured();
@@ -101,59 +196,69 @@ export default function CalendarOutfitPlannerScreen() {
     }
   }, [onProUpgrade]);
 
-  // Listen for entitlement updates
   useEffect(() => {
     ensureConfigured();
-    const remove = addCustomerInfoUpdateListener((info) => {
-      const pro = !!info?.entitlements?.active?.["Pro"];
-      setIsPro(pro);
-      if (pro && typeof onProUpgrade === "function") {
+    let removeUnsub: undefined | (() => void);
+    try {
+      const maybe = addCustomerInfoUpdateListener((info) => {
+        const pro = !!info?.entitlements?.active?.["Pro"];
+        setIsPro(pro);
+        if (pro && typeof onProUpgrade === "function") {
+          try {
+            onProUpgrade();
+          } catch {}
+        }
+      });
+      if (typeof maybe === "function") removeUnsub = maybe;
+    } catch {}
+    return () => {
+      if (typeof removeUnsub === "function") {
         try {
-          onProUpgrade();
+          removeUnsub();
         } catch {}
       }
-    });
-    return () => {
-      try {
-        remove && remove();
-      } catch {}
     };
   }, [onProUpgrade]);
 
-  // Route callback pattern (if SubscriptionScreen returns)
-  useEffect(() => {
-    if (route.params && typeof (route.params as any).onProUpgrade === "function") {
-      fetchProStatus();
-      navigation.setParams({ onProUpgrade: undefined });
-    }
-  }, [route.params, fetchProStatus, navigation]);
-
-  // initial Pro check
   useEffect(() => {
     fetchProStatus();
   }, [fetchProStatus]);
 
-  // Load planned outfits
-  const loadPlans = useCallback(async () => {
-    if (!uid) return;
+  /* ------------------------- Firestore: plans ----------------------- */
+  const loadPlans = useCallback(() => {
+    if (!uid) return undefined;
     const plansRef = collection(db, "users", uid, "plannedOutfits");
-    const snapshot = await getDocs(plansRef);
-    const plans: Record<string, PlannedOutfitDoc> = {};
-    snapshot.forEach((docSnap) => {
-      const data = docSnap.data() as any;
-      plans[docSnap.id] = {
-        items: Array.isArray(data.items) ? data.items : [],
-        date: data.date || docSnap.id,
-      };
-    });
-    setPlannedOutfits(plans);
+    const qy = query(plansRef, orderBy("date", "asc"));
+    const unsub = onSnapshot(
+      qy,
+      (snap) => {
+        const plans: Record<string, PlannedOutfitDoc> = {};
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          plans[docSnap.id] = {
+            items: Array.isArray(data.items) ? data.items : [],
+            date: data.date || docSnap.id,
+            photoUrl: data.photoUrl ?? null,
+            notes: data.notes ?? null,
+          };
+        });
+        setPlannedOutfits(plans);
+      },
+      (err) => {
+        console.error("plannedOutfits snapshot error:", err);
+      }
+    );
+    return unsub;
   }, [uid]);
 
   useEffect(() => {
-    loadPlans();
+    const cleanup = loadPlans();
+    return () => {
+      if (typeof cleanup === "function") cleanup();
+    };
   }, [loadPlans, isPro]);
 
-  // Load wardrobe
+  /* -------------------------- Firestore: wardrobe ------------------- */
   useEffect(() => {
     if (!uid) return;
     (async () => {
@@ -162,23 +267,36 @@ export default function CalendarOutfitPlannerScreen() {
     })();
   }, [uid, isPro]);
 
-  // Cap logic
+  /* ------------------------------ Caps ------------------------------ */
   const plannedCount = Object.keys(plannedOutfits).length;
   const atFreeLimit = !isPro && plannedCount >= FREE_LIMITS.planner;
 
-  // Allow planning if:
-  //  - Pro, OR
-  //  - under cap, OR
-  //  - editing the currently selected date (can modify existing entry even at cap)
   const canPlanMore = useMemo(() => {
     return (
       isPro ||
       plannedCount < FREE_LIMITS.planner ||
-      (!!selectedDate && !!plannedOutfits[selectedDate])
+      (!!selectedDate && !!plannedOutfits[selectedDate]) // can modify existing at cap
     );
   }, [isPro, plannedCount, selectedDate, plannedOutfits]);
 
-  // Generate a suggestion
+  /* ---------------------------- Filters ----------------------------- */
+  const today = useMemo(() => {
+    const n = new Date();
+    n.setHours(0, 0, 0, 0);
+    return n;
+  }, []);
+
+  function passesFilter(dateKey: string) {
+    if (filterMode === "ALL") return true;
+    const d = fromKey(dateKey);
+    if (filterMode === "WORN") {
+      return isOnOrBefore(d, today);
+    }
+    // PLANNED
+    return isAfter(d, today);
+  }
+
+  /* ----------------------- Suggest / Save / Remove ------------------ */
   const handleSuggestOutfit = async () => {
     if (!uid) return;
     setLoading(true);
@@ -187,6 +305,7 @@ export default function CalendarOutfitPlannerScreen() {
       const userSnap = await getDoc(userRef);
       const skinTone = userSnap.exists() ? userSnap.data().skinTone || "Medium" : "Medium";
       const bodyType = userSnap.exists() ? userSnap.data().bodyType || "Athletic" : "Athletic";
+
       if (wardrobe.length === 0) {
         Alert.alert("No items", "Add wardrobe items first to get suggestions.");
         setLoading(false);
@@ -205,7 +324,6 @@ export default function CalendarOutfitPlannerScreen() {
     }
   };
 
-  // Save (or update) a planned outfit for the selected date
   const handleSaveOutfit = async () => {
     if (!uid || !suggestion || !selectedDate) return;
 
@@ -229,11 +347,12 @@ export default function CalendarOutfitPlannerScreen() {
 
     try {
       const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
-      await setDoc(ref, { items: suggestion, date: selectedDate });
-      setPlannedOutfits((prev) => ({
-        ...prev,
-        [selectedDate]: { items: suggestion, date: selectedDate },
-      }));
+      await setDoc(ref, {
+        items: suggestion,
+        date: selectedDate,
+        photoUrl: plannedOutfits[selectedDate]?.photoUrl ?? null,
+        notes: plannedOutfits[selectedDate]?.notes ?? null,
+      });
       Alert.alert("Saved!", `Outfit saved for ${selectedDate}`);
       setSuggestion(null);
     } catch (err) {
@@ -241,26 +360,88 @@ export default function CalendarOutfitPlannerScreen() {
     }
   };
 
-  // Remove a planned outfit for the selected date
   const handleRemovePlanned = async () => {
     if (!uid || !selectedDate || !plannedOutfits[selectedDate]) return;
     try {
       await deleteDoc(doc(db, "users", uid, "plannedOutfits", selectedDate));
-      setPlannedOutfits((prev) => {
-        const { [selectedDate]: _, ...rest } = prev;
-        return rest;
-      });
       Alert.alert("Removed", `Removed planned outfit for ${selectedDate}`);
+      if (suggestion) setSuggestion(null);
     } catch (e: any) {
       Alert.alert("Error", e?.message || "Failed to remove planned outfit.");
     }
   };
 
-  // Marked dates for the calendar
+  /* --------------------------- Photo / Notes ------------------------ */
+  const attachPhotoForSelected = async () => {
+    if (!uid || !selectedDate) return;
+    const ImagePicker = await import("expo-image-picker");
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (perm.status !== "granted") {
+      Alert.alert("Permission needed", "Allow photo library access to continue.");
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.85,
+      allowsEditing: true,
+    });
+    if (res.canceled) return;
+    const uri = res.assets?.[0]?.uri;
+    if (!uri) return;
+
+    try {
+      const storagePath = `users/${uid}/plannedOutfitsPhotos/${selectedDate}.jpg`;
+      const downloadUrl = await uploadImage(uri, storagePath); // ✅ wrapper
+      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
+      const existing = plannedOutfits[selectedDate];
+      await setDoc(
+        ref,
+        {
+          items: existing?.items ?? suggestion ?? [],
+          date: selectedDate,
+          photoUrl: downloadUrl,
+          notes: existing?.notes ?? null,
+        },
+        { merge: true }
+      );
+      Alert.alert("Uploaded", "Photo attached to this day.");
+    } catch (e) {
+      console.error("attachPhotoForSelected error", e);
+      Alert.alert("Error", "Could not upload photo.");
+    }
+  };
+
+  const saveNotesForSelected = async (text: string) => {
+    if (!uid || !selectedDate) return;
+    try {
+      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
+      const existing = plannedOutfits[selectedDate];
+      await setDoc(
+        ref,
+        {
+          items: existing?.items ?? suggestion ?? [],
+          date: selectedDate,
+          photoUrl: existing?.photoUrl ?? null,
+          notes: text ?? null,
+        },
+        { merge: true }
+      );
+    } catch (e) {
+      console.error("saveNotesForSelected error", e);
+      Alert.alert("Error", "Could not save notes.");
+    }
+  };
+
+  /* ------------------------- Marked Dates --------------------------- */
   const markedDates: Record<string, any> = useMemo(() => {
     const marks: Record<string, any> = {};
     Object.keys(plannedOutfits).forEach((date) => {
-      marks[date] = { marked: true, dotColor: t.colors.primary };
+      if (!passesFilter(date)) return;
+      marks[date] = {
+        ...(marks[date] || {}),
+        marked: true,
+        dotColor: t.colors.primary,
+      };
     });
     if (selectedDate) {
       marks[selectedDate] = {
@@ -270,9 +451,9 @@ export default function CalendarOutfitPlannerScreen() {
       };
     }
     return marks;
-  }, [plannedOutfits, selectedDate, t.colors.primary]);
+  }, [plannedOutfits, selectedDate, t.colors.primary, filterMode]);
 
-  // Back button
+  /* ----------------------------- UI Bits --------------------------- */
   const BackButton = () => (
     <TouchableOpacity
       style={[
@@ -310,6 +491,356 @@ export default function CalendarOutfitPlannerScreen() {
     </View>
   );
 
+  /* --------------------------- View headers ------------------------- */
+  const monthLabel = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+    return formatter.format(visibleMonth);
+  }, [visibleMonth]);
+
+  const handlePrev = () => {
+    if (viewMode === "MONTH") {
+      const prev = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1);
+      setVisibleMonth(prev);
+    } else if (viewMode === "WEEK") {
+      const prevWeek = addDays(weekAnchor, -7);
+      setWeekAnchor(prevWeek);
+      setVisibleMonth(startOfMonthLocal(prevWeek));
+    }
+  };
+
+  const handleNext = () => {
+    if (viewMode === "MONTH") {
+      const next = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 1);
+      setVisibleMonth(next);
+    } else if (viewMode === "WEEK") {
+      const nextWeek = addDays(weekAnchor, 7);
+      setWeekAnchor(nextWeek);
+      setVisibleMonth(startOfMonthLocal(nextWeek));
+    }
+  };
+
+  const ViewTabs = () => (
+    <View style={styles.tabsRow}>
+      {(["MONTH", "WEEK", "AGENDA"] as ViewMode[]).map((m) => (
+        <TouchableOpacity
+          key={m}
+          style={[styles.tabBtn, viewMode === m && styles.tabBtnActive]}
+          onPress={() => setViewMode(m)}
+        >
+          <Text style={[styles.tabText, viewMode === m && styles.tabTextActive]}>
+            {m === "MONTH" ? "Month" : m === "WEEK" ? "Week" : "Agenda"}
+          </Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+
+  const FilterBar = () => (
+    <View style={styles.filterRow}>
+      {(["ALL", "WORN", "PLANNED"] as FilterMode[]).map((f) => (
+        <TouchableOpacity
+          key={f}
+          style={[styles.filterBtn, filterMode === f && styles.filterBtnActive]}
+          onPress={() => setFilterMode(f)}
+        >
+          <Text style={[styles.filterText, filterMode === f && styles.filterTextActive]}>
+            {f === "ALL" ? "All" : f === "WORN" ? "Worn" : "Planned"}
+          </Text>
+        </TouchableOpacity>
+      ))}
+      <View style={styles.hideEmptyRow}>
+        <Text style={styles.hideEmptyLabel}>Hide empty days</Text>
+        <Switch value={hideEmptyDays} onValueChange={setHideEmptyDays} />
+      </View>
+    </View>
+  );
+
+  /* ----------------------------- Agenda ---------------------------- */
+  const agendaSections = useMemo(() => {
+    const start = startOfMonthLocal(visibleMonth);
+    const end = endExclusiveNextMonthLocal(visibleMonth);
+
+    const sections: { title: string; data: PlannedOutfitDoc[] }[] = [];
+    let cursor = new Date(start);
+    while (cursor < end) {
+      const key = toDateKey(cursor);
+      const docForDay = plannedOutfits[key];
+      const pass = passesFilter(key);
+      if (docForDay && pass) {
+        const title = new Intl.DateTimeFormat(undefined, {
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+        }).format(cursor);
+        sections.push({ title, data: [docForDay] });
+      }
+      cursor = addDays(cursor, 1);
+    }
+    return sections;
+  }, [plannedOutfits, visibleMonth, filterMode]);
+
+  const AgendaList = () => (
+    <SectionList
+      sections={agendaSections}
+      keyExtractor={(item) => item.date}
+      contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }}
+      renderSectionHeader={({ section }) => (
+        <Text style={styles.agendaHeader}>{section.title}</Text>
+      )}
+      renderItem={({ item }) => (
+        <View style={styles.agendaRow}>
+          <Image
+            source={{
+              uri: item.photoUrl
+                ? item.photoUrl
+                : (item.items?.[0] as any)?.imageUrl || undefined,
+            }}
+            style={styles.agendaImage as ImageStyle}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.agendaTitle} numberOfLines={2}>
+              {item.items?.map((w) => w.category).join(", ") || "Planned outfit"}
+            </Text>
+            {!!item.notes && <Text style={styles.agendaNotes}>Notes: {item.notes}</Text>}
+            <View style={styles.agendaActions}>
+              <TouchableOpacity
+                style={styles.actionBtn}
+                onPress={() => {
+                  setSelectedDate(item.date);
+                  setDayModalVisible(true);
+                }}
+              >
+                <Text style={styles.actionText}>Open Day</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.removeBtn]}
+                onPress={async () => {
+                  setSelectedDate(item.date);
+                  await handleRemovePlanned();
+                }}
+              >
+                <Text style={[styles.actionText, styles.removeText]}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+      ListEmptyComponent={
+        <View style={{ paddingTop: 24 }}>
+          <Text style={[styles.emptyText, { textAlign: "center" }]}>
+            No outfits match this filter for this month.
+          </Text>
+        </View>
+      }
+    />
+  );
+
+  /* ----------------------------- Week ------------------------------ */
+  const WeekStrip = () => {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(weekAnchor, i));
+    return (
+      <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+        <View style={styles.weekHeader}>
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+            <Text key={d} style={styles.weekHeaderText}>
+              {d}
+            </Text>
+          ))}
+        </View>
+        <View style={[styles.weekRow, { gap: 8 }]}>
+          {days.map((d) => {
+            const key = toDateKey(d);
+            const pass = passesFilter(key);
+            const hasPlan = !!plannedOutfits[key];
+            if (hideEmptyDays && (!hasPlan || !pass)) {
+              return <View key={key} style={{ flex: 1 }} />;
+            }
+            const isToday = sameDay(d, new Date());
+            const isCurrentMonth = d.getMonth() === visibleMonth.getMonth();
+            const thumb =
+              pass && hasPlan
+                ? plannedOutfits[key]?.photoUrl ||
+                  (plannedOutfits[key]?.items?.[0] as any)?.imageUrl ||
+                  undefined
+                : undefined;
+
+            return (
+              <TouchableOpacity
+                key={key}
+                style={{ flex: 1 }}
+                activeOpacity={0.9}
+                onPress={() => {
+                  setSelectedDate(key);
+                  setDayModalVisible(true);
+                }}
+              >
+                <View
+                  style={[
+                    styles.weekTile,
+                    { backgroundColor: t.colors.white, borderColor: "#E3E3E3" },
+                    !isCurrentMonth && { opacity: 0.7 },
+                    isToday && { borderColor: t.colors.textPrimary, borderWidth: 1 },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "700",
+                      color: t.colors.textPrimary,
+                      marginBottom: 6,
+                    }}
+                  >
+                    {d.getDate()}
+                  </Text>
+                  {thumb ? (
+                    <Image
+                      source={{ uri: thumb }}
+                      style={{ width: "100%", height: 52, borderRadius: 6 } as ImageStyle}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: "100%",
+                        height: 52,
+                        borderRadius: 6,
+                        backgroundColor: "#F0F0F0",
+                      }}
+                    />
+                  )}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+    );
+  };
+
+  /* ----------------------------- Day Modal -------------------------- */
+  const DayModal = () => {
+    if (!selectedDate) return null;
+    const existing = plannedOutfits[selectedDate] || null;
+    return (
+      <Modal
+        visible={dayModalVisible}
+        animationType="slide"
+        onRequestClose={() => setDayModalVisible(false)}
+        transparent
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {new Intl.DateTimeFormat(undefined, {
+                  weekday: "long",
+                  month: "long",
+                  day: "numeric",
+                }).format(fromKey(selectedDate))}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setDayModalVisible(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Text style={styles.modalCloseText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Planned outfit</Text>
+              {existing ? (
+                <>
+                  <View style={styles.outfitHeaderRow}>
+                    <Image
+                      source={{
+                        uri:
+                          existing.photoUrl ||
+                          (existing.items?.[0] as any)?.imageUrl ||
+                          undefined,
+                      }}
+                      style={styles.modalImage as ImageStyle}
+                    />
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={{ fontWeight: "700", color: t.colors.textPrimary }}>
+                        {existing.items?.map((w) => w.category).join(", ") || "Outfit"}
+                      </Text>
+                      {!!existing.items?.[0]?.score && (
+                        <Text style={{ color: t.colors.textSecondary, marginTop: 2 }}>
+                          Top score: {((existing.items[0] as any).score * 100).toFixed(1)}%
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+
+                  <FlatList
+                    data={existing.items}
+                    keyExtractor={(i) => i.id}
+                    renderItem={renderOutfitItem}
+                    contentContainerStyle={{ paddingTop: 8 }}
+                    showsVerticalScrollIndicator={false}
+                  />
+
+                  <View style={{ marginTop: 8 }}>
+                    <Text style={[styles.sectionTitle, { marginBottom: 6 }]}>Notes</Text>
+                    <TextInput
+                      placeholder="Add notes..."
+                      defaultValue={existing.notes ?? ""}
+                      multiline
+                      style={styles.notesInput}
+                      onEndEditing={(e) => saveNotesForSelected(e.nativeEvent.text)}
+                    />
+                  </View>
+
+                  <View style={styles.outfitActions}>
+                    <SecondaryButton title="Add/Replace Photo" onPress={attachPhotoForSelected} />
+                    <SecondaryButton
+                      title="Remove"
+                      onPress={handleRemovePlanned}
+                      style={{
+                        backgroundColor: withAlpha(t.colors.danger, 0.12),
+                        borderColor: withAlpha(t.colors.danger, 0.4),
+                      }}
+                      textStyle={{ color: t.colors.danger, fontWeight: "700" }}
+                    />
+                  </View>
+                </>
+              ) : suggestion ? (
+                <>
+                  <FlatList
+                    data={suggestion}
+                    keyExtractor={(i) => i.id}
+                    renderItem={renderOutfitItem}
+                    contentContainerStyle={{ paddingTop: 8 }}
+                    showsVerticalScrollIndicator={false}
+                  />
+                  <PrimaryButton
+                    title={canPlanMore ? "Save Outfit" : "Go Pro for More"}
+                    onPress={handleSaveOutfit}
+                    disabled={loading || !canPlanMore}
+                    style={{ marginTop: 8 }}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.emptyText}>No outfit planned for this day.</Text>
+                  <PrimaryButton
+                    title={loading ? "Suggesting…" : "Suggest Outfit"}
+                    onPress={handleSuggestOutfit}
+                    disabled={loading}
+                    style={{ marginTop: 8 }}
+                  />
+                </>
+              )}
+              {loading && (
+                <ActivityIndicator style={{ marginTop: 8 }} color={t.colors.primary} />
+              )}
+            </View>
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
+  /* ------------------------------ Early UI -------------------------- */
   if (initializing) {
     return (
       <SafeAreaView
@@ -322,8 +853,9 @@ export default function CalendarOutfitPlannerScreen() {
     );
   }
 
-  const planned = selectedDate ? plannedOutfits[selectedDate]?.items : null;
+  const plannedForSelected = selectedDate ? plannedOutfits[selectedDate] : null;
 
+  /* ------------------------------ Render ---------------------------- */
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
@@ -345,36 +877,35 @@ export default function CalendarOutfitPlannerScreen() {
           Outfit Calendar
         </Text>
 
-        <View
-          style={{
-            marginHorizontal: isTablet ? t.spacing(2) : t.spacing(0),
-            marginBottom: isTablet ? t.spacing(2) : t.spacing(2),
-          }}
-        >
-          <Calendar
-            onDayPress={(day: DateData) => {
-              setSuggestion(null);
-              setSelectedDate(day.dateString);
-            }}
-            markedDates={markedDates}
-            style={{
-              borderRadius: t.radius.lg,
-              backgroundColor: t.colors.white,
-              overflow: "hidden",
-            }}
-            theme={{
-              calendarBackground: t.colors.white,
-              textSectionTitleColor: t.colors.textSecondary,
-              monthTextColor: t.colors.textPrimary,
-              dayTextColor: t.colors.textPrimary,
-              selectedDayBackgroundColor: t.colors.primary,
-              todayTextColor: t.colors.primary,
-              arrowColor: t.colors.primary,
-            }}
-          />
+        {/* Top nav + tabs */}
+        <View style={styles.headerBar}>
+          <TouchableOpacity style={styles.navBtn} onPress={handlePrev}>
+            <Text style={styles.navBtnText}>‹</Text>
+          </TouchableOpacity>
+
+          <View style={{ alignItems: "center" }}>
+            <Text style={styles.monthLabel}>{monthLabel}</Text>
+            <Text style={styles.subLabel}>
+              {viewMode === "MONTH"
+                ? "Month view"
+                : viewMode === "WEEK"
+                ? `Week of ${new Intl.DateTimeFormat(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  }).format(weekAnchor)}`
+                : "Agenda"}
+            </Text>
+          </View>
+
+          <TouchableOpacity style={styles.navBtn} onPress={handleNext}>
+            <Text style={styles.navBtnText}>›</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Cap status and Pro upsell */}
+        <ViewTabs />
+        <FilterBar />
+
+        {/* Pro status / cap */}
         <View style={{ alignItems: "center", marginBottom: isTablet ? 10 : 8 }}>
           <Text style={[t.textStyles.small, { color: t.colors.textSecondary }]}>
             {isPro
@@ -397,8 +928,51 @@ export default function CalendarOutfitPlannerScreen() {
           )}
         </View>
 
-        {selectedDate ? (
-          <View style={{ paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(3), flex: 1 }}>
+        {/* Main body */}
+        {viewMode === "MONTH" ? (
+          <View
+            style={{
+              marginHorizontal: isTablet ? t.spacing(2) : t.spacing(0),
+              marginBottom: isTablet ? t.spacing(2) : t.spacing(2),
+            }}
+          >
+            <Calendar
+              onDayPress={(day: DateData) => {
+                setSuggestion(null);
+                setSelectedDate(day.dateString);
+                setDayModalVisible(true);
+              }}
+              markedDates={markedDates}
+              current={toDateKey(visibleMonth)}
+              onMonthChange={(m) => {
+                const next = new Date(m.year, m.month - 1, 1);
+                setVisibleMonth(next);
+              }}
+              style={{
+                borderRadius: t.radius.lg,
+                backgroundColor: t.colors.white,
+                overflow: "hidden",
+              }}
+              theme={{
+                calendarBackground: t.colors.white,
+                textSectionTitleColor: t.colors.textSecondary,
+                monthTextColor: t.colors.textPrimary,
+                dayTextColor: t.colors.textPrimary,
+                selectedDayBackgroundColor: t.colors.primary,
+                todayTextColor: t.colors.primary,
+                arrowColor: t.colors.primary,
+              }}
+            />
+          </View>
+        ) : viewMode === "WEEK" ? (
+          <WeekStrip />
+        ) : (
+          <AgendaList />
+        )}
+
+        {/* Inline day summary (optional quick glance under calendar) */}
+        {selectedDate && !dayModalVisible && viewMode !== "AGENDA" && (
+          <View style={{ paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(3) }}>
             <Text
               style={[
                 t.textStyles.body,
@@ -412,33 +986,25 @@ export default function CalendarOutfitPlannerScreen() {
               Date: {selectedDate}
             </Text>
 
-            {planned ? (
+            {plannedForSelected ? (
               <>
                 <Text
                   style={[
                     t.textStyles.body,
-                    {
-                      color: t.colors.textSecondary,
-                      marginBottom: t.spacing(1),
-                      fontWeight: "600",
-                    },
+                    { color: t.colors.textSecondary, marginBottom: t.spacing(1), fontWeight: "600" },
                   ]}
                 >
                   Planned Outfit:
                 </Text>
                 <FlatList
-                  data={planned}
+                  data={plannedForSelected.items}
                   keyExtractor={(item) => item.id}
                   renderItem={renderOutfitItem}
                   contentContainerStyle={{ paddingBottom: t.spacing(1) }}
                   showsVerticalScrollIndicator={false}
                 />
                 <View style={{ flexDirection: "row", gap: t.spacing(1), marginTop: t.spacing(1) }}>
-                  <SecondaryButton
-                    title="Suggest New"
-                    onPress={handleSuggestOutfit}
-                    style={{ flex: 1 }}
-                  />
+                  <SecondaryButton title="Suggest New" onPress={handleSuggestOutfit} style={{ flex: 1 }} />
                   <SecondaryButton
                     title="Remove Plan"
                     onPress={handleRemovePlanned}
@@ -456,11 +1022,7 @@ export default function CalendarOutfitPlannerScreen() {
                 <Text
                   style={[
                     t.textStyles.body,
-                    {
-                      color: t.colors.textSecondary,
-                      marginBottom: t.spacing(1),
-                      fontWeight: "600",
-                    },
+                    { color: t.colors.textSecondary, marginBottom: t.spacing(1), fontWeight: "600" },
                   ]}
                 >
                   Suggested Outfit:
@@ -491,27 +1053,78 @@ export default function CalendarOutfitPlannerScreen() {
               <ActivityIndicator style={{ marginTop: t.spacing(1) }} color={t.colors.primary} />
             )}
           </View>
-        ) : (
-          <Text
-            style={[
-              t.textStyles.body,
-              {
-                marginTop: t.spacing(2),
-                textAlign: "center",
-                color: t.colors.textSecondary,
-                paddingHorizontal: t.spacing(3),
-              },
-            ]}
-          >
-            Tap a date to view or plan an outfit.
-          </Text>
         )}
       </View>
+
+      {/* Full Day Modal (pictures, notes, actions) */}
+      <DayModal />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+/* -------------------------------- Styles ------------------------------- */
+
+const styles = StyleSheet.create<{
+  backButtonBase: ViewStyle;
+  backButtonTablet: ViewStyle;
+
+  headerBar: ViewStyle;
+  navBtn: ViewStyle;
+  navBtnText: TextStyle;
+  monthLabel: TextStyle;
+  subLabel: TextStyle;
+
+  tabsRow: ViewStyle;
+  tabBtn: ViewStyle;
+  tabBtnActive: ViewStyle;
+  tabText: TextStyle;
+  tabTextActive: TextStyle;
+
+  filterRow: ViewStyle;
+  filterBtn: ViewStyle;
+  filterBtnActive: ViewStyle;
+  filterText: TextStyle;
+  filterTextActive: TextStyle;
+  hideEmptyRow: ViewStyle;
+  hideEmptyLabel: TextStyle;
+
+  outfitItem: ViewStyle;
+
+  weekHeader: ViewStyle;
+  weekHeaderText: TextStyle;
+  weekRow: ViewStyle;
+  weekTile: ViewStyle;
+
+  modalBackdrop: ViewStyle;
+  modalSheet: ViewStyle;
+  modalHeader: ViewStyle;
+  modalTitle: TextStyle;
+  modalCloseBtn: ViewStyle;
+  modalCloseText: TextStyle;
+
+  section: ViewStyle;
+  sectionTitle: TextStyle;
+  emptyText: TextStyle;
+
+  outfitHeaderRow: ViewStyle;
+  modalImage: ImageStyle;
+
+  notesInput: TextStyle | ViewStyle;
+
+  outfitActions: ViewStyle;
+
+  agendaHeader: TextStyle;
+  agendaRow: ViewStyle;
+  agendaImage: ImageStyle;
+  agendaTitle: TextStyle;
+  agendaNotes: TextStyle;
+  agendaActions: ViewStyle;
+
+  actionBtn: ViewStyle;
+  actionText: TextStyle;
+  removeBtn: ViewStyle;
+  removeText: TextStyle;
+}>({
   backButtonBase: {
     position: "absolute",
     top: 12,
@@ -526,6 +1139,81 @@ const styles = StyleSheet.create({
     left: 28,
     padding: 12,
   },
+
+  headerBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 0,
+  },
+  navBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "#E2E2E2",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FAFAFA",
+  },
+  navBtnText: { fontSize: 18, fontWeight: "600" },
+  monthLabel: { fontSize: 18, fontWeight: "700" },
+  subLabel: { fontSize: 12, color: "#666" },
+
+  tabsRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  tabBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E5E5E5",
+    backgroundColor: "#FFF",
+  },
+  tabBtnActive: {
+    backgroundColor: "#111",
+    borderColor: "#111",
+  },
+  tabText: { fontWeight: "600", color: "#333" },
+  tabTextActive: { color: "#FFF" },
+
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+    paddingTop: 6,
+  },
+  filterBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#E5E5E5",
+    backgroundColor: "#FFF",
+  },
+  filterBtnActive: {
+    backgroundColor: "#111",
+    borderColor: "#111",
+  },
+  filterText: { fontSize: 12, fontWeight: "700", color: "#333" },
+  filterTextActive: { color: "#FFF" },
+
+  hideEmptyRow: {
+    marginLeft: "auto",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  hideEmptyLabel: { fontSize: 12, color: "#555", fontWeight: "600" },
+
   outfitItem: {
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -533,4 +1221,121 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 8,
   },
+
+  // Week
+  weekHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  weekHeaderText: {
+    flex: 1,
+    textAlign: "center",
+    fontSize: 12,
+    color: "#666",
+    fontWeight: "600",
+  },
+  weekRow: {
+    flexDirection: "row",
+    paddingHorizontal: 12,
+  },
+  weekTile: {
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 6,
+    height: 84,
+    borderRadius: 8,
+    overflow: "hidden",
+  },
+
+  // Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.3)",
+    justifyContent: "flex-end",
+  },
+  modalSheet: {
+    backgroundColor: "#FFF",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingBottom: 20,
+    maxHeight: "85%",
+  },
+  modalHeader: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomColor: "#EEE",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  modalTitle: { fontSize: 18, fontWeight: "700" },
+  modalCloseBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: "#F4F4F4",
+    borderRadius: 8,
+  },
+  modalCloseText: { fontWeight: "600" },
+
+  section: { paddingHorizontal: 16, paddingTop: 14 },
+  sectionTitle: { fontWeight: "700", fontSize: 14, marginBottom: 8 },
+  emptyText: { color: "#777" },
+
+  outfitHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  modalImage: {
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    backgroundColor: "#F0F0F0",
+  },
+
+  notesInput: {
+    minHeight: 44,
+    padding: 10,
+    backgroundColor: "#FAFAFA",
+    borderColor: "#E5E5E5",
+    borderWidth: 1,
+    borderRadius: 8,
+    textAlignVertical: "top",
+  },
+
+  outfitActions: { flexDirection: "row", gap: 10, marginTop: 10 },
+
+  // Agenda
+  agendaHeader: {
+    paddingTop: 12,
+    paddingBottom: 6,
+    fontWeight: "800",
+    color: "#333",
+  },
+  agendaRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 12,
+    alignItems: "flex-start",
+  },
+  agendaImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: "#F0F0F0",
+  },
+  agendaTitle: { fontWeight: "700", color: "#333" },
+  agendaNotes: { color: "#555", marginTop: 2 },
+  agendaActions: { flexDirection: "row", gap: 10 },
+
+  // Buttons used in Agenda rows
+  actionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#F4F4F4",
+  },
+  actionText: { fontWeight: "600", fontSize: 12 },
+  removeBtn: { backgroundColor: "#FFF0F0", borderWidth: 1, borderColor: "#FFD6D6" },
+  removeText: { color: "#B00020" },
 });
