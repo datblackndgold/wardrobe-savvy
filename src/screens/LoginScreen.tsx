@@ -28,9 +28,6 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AuthStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 
-// ✅ Use our centralized Google auth hook
-import useGoogleAuth from "../auth/useGoogleAuth";
-
 type LoginScreenNav = NativeStackNavigationProp<AuthStackParamList, "Login">;
 
 export default function LoginScreen() {
@@ -50,21 +47,6 @@ export default function LoginScreen() {
       mounted.current = false;
     };
   }, []);
-
-  // ✅ Google auth hook (mode "signIn" = sign in rather than link)
-  const {
-    request,           // AuthRequest | null (used to enable/disable the button)
-    busy: googleBusy,  // spinner state from the hook
-    error: googleError,
-    signIn: googleSignIn,
-  } = useGoogleAuth({ mode: "signIn" });
-
-  // Surface hook errors
-  useEffect(() => {
-    if (googleError) {
-      Alert.alert("Google Sign-in Failed", googleError);
-    }
-  }, [googleError]);
 
   // Always clear loading flags when the screen is focused/blurred.
   useFocusEffect(
@@ -118,16 +100,8 @@ export default function LoginScreen() {
     }
   };
 
-  const handleGooglePress = async () => {
-    if (!request || googleBusy) {
-      Alert.alert("Google Sign-in Not Ready", "Please try again in a moment.");
-      return;
-    }
-    // The hook handles opening the Google UI and finishing Firebase sign-in.
-    await googleSignIn();
-  };
-
-  const disabled = submitting || guestSubmitting || googleBusy;
+  // Only reflect local loading flags now (no googleBusy)
+  const disabled = submitting || guestSubmitting;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -189,23 +163,7 @@ export default function LoginScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Google Sign-in */}
-          <TouchableOpacity
-            style={[
-              styles.googleButton,
-              (disabled || !request) && styles.googleButtonDisabled,
-            ]}
-            onPress={handleGooglePress}
-            disabled={disabled || !request}
-            accessibilityRole="button"
-            accessibilityLabel="Continue with Google"
-            testID="googleButton"
-          >
-            <Text style={styles.googleButtonText}>
-              {googleBusy ? "Connecting…" : "Continue with Google"}
-            </Text>
-          </TouchableOpacity>
-
+          {/* Forgot / Register */}
           <TouchableOpacity
             onPress={() =>
               navigation.navigate("ForgotPassword", {
@@ -263,7 +221,7 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          {(submitting || guestSubmitting || googleBusy) && (
+          {(submitting || guestSubmitting) && (
             <ActivityIndicator style={{ marginTop: 16 }} color="#3887fd" />
           )}
         </ScrollView>
@@ -317,18 +275,6 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: { backgroundColor: "#9dc8fd" },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-  googleButton: {
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#dadce0",
-    paddingVertical: 12,
-    borderRadius: 10,
-    width: "100%",
-    alignItems: "center",
-    marginBottom: 18,
-  },
-  googleButtonDisabled: { opacity: 0.6 },
-  googleButtonText: { color: "#1a73e8", fontSize: 16, fontWeight: "600" },
   link: {
     fontSize: 15,
     color: "#3887fd",
