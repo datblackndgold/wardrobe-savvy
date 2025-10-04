@@ -130,9 +130,14 @@ function normalizeCategory(raw: string): string {
 }
 
 export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
-  const base64 = await FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
+  // Some Expo SDK 53 type bundles don't expose readAsStringAsync at the type level.
+  // Use a narrow cast so TS is happy while still calling the real runtime API.
+  const FS = FileSystem as unknown as {
+    readAsStringAsync: (uri: string, opts?: { encoding?: string }) => Promise<string>;
+  };
+
+  // ✅ Use 'base64' string literal to avoid depending on an enum export
+  const base64 = await FS.readAsStringAsync(uri, { encoding: 'base64' });
 
   const constantsAny = Constants as any;
   const expoCfg = constantsAny.expoConfig ?? constantsAny.manifest;

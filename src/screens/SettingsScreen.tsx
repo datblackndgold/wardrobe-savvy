@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 
-// ✅ use your singletons from src/firebase.ts
+// ✅ Singletons
 import { auth, db, storage } from "../firebase";
 
 // UI
@@ -24,6 +24,9 @@ import {
 } from "firebase/firestore";
 import { ref as storageRef, deleteObject } from "firebase/storage";
 
+// ✅ Remember Me (local-only)
+import { getRememberMe, setRememberMe } from "../utils/rememberMe";
+
 // Types
 export type UserSettings = {
   appearance?: "system" | "light" | "dark";
@@ -36,11 +39,17 @@ export default function SettingsScreen() {
   const uid = auth.currentUser?.uid ?? null;
 
   const [loading, setLoading] = useState(true);
+
+  // ---- Cloud-backed settings ----
   const [appearance, setAppearance] = useState<UserSettings["appearance"]>("system");
   const [pushOptIn, setPushOptIn] = useState<boolean>(false);
   const [emailOptIn, setEmailOptIn] = useState<boolean>(false);
 
-  // Load persisted settings
+  // ---- Local-only setting (Remember Me) ----
+  const [rememberMe, setRememberMeState] = useState<boolean>(true);
+  const [rememberLoading, setRememberLoading] = useState<boolean>(true);
+
+  // Load cloud settings
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -64,6 +73,24 @@ export default function SettingsScreen() {
       mounted = false;
     };
   }, [uid]);
+
+  // Load local Remember Me preference
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const pref = await getRememberMe();
+        if (mounted) setRememberMeState(pref);
+      } catch {
+        if (mounted) setRememberMeState(true);
+      } finally {
+        if (mounted) setRememberLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const userDocRef = useMemo(() => (uid ? doc(db, "users", uid) : null), [uid]);
 
@@ -107,10 +134,22 @@ export default function SettingsScreen() {
     [savePatch, show]
   );
 
+  // ✅ Local-only Remember Me toggle
+  const onToggleRemember = useCallback(
+    async (next: boolean) => {
+      setRememberMeState(next);
+      try {
+        await setRememberMe(next);
+        show(next ? "You'll stay signed in on this device" : "You'll be signed out when the app closes");
+      } catch {
+        show("Couldn't update preference locally. Please try again.");
+      }
+    },
+    [show]
+  );
+
   // Export data (profile, favorites, savedOutfits, wardrobe items)
   const handleExport = useCallback(async () => {
-    // implemented elsewhere in your flow (FileSystem + Sharing).
-    // If you want it in-file, ping me and I’ll paste the exact code using expo-file-system & expo-sharing.
     show("Preparing your data export…");
     try {
       if (!uid) {
@@ -138,7 +177,6 @@ export default function SettingsScreen() {
         ...wardrobeByUserId.docs.map((d) => ({ id: d.id, ...d.data() })),
       ];
 
-      // You already wired FileSystem+Sharing earlier. If not, tell me and I’ll drop it back in.
       console.log("Export payload preview:", {
         profile,
         favoritesCount: favorites.length,
@@ -203,12 +241,18 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 48 }}>
+      {/* ---------- Preferences ---------- */}
       <Text style={styles.sectionTitle}>Preferences</Text>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Appearance</Text>
         <Text style={styles.cardSubtitle}>Choose your app theme override</Text>
         <View style={styles.pickerWrap}>
-          <Picker selectedValue={appearance} onValueChange={(v) => onChangeAppearance(v as any)} enabled={!loading}>
+          <Picker
+            selectedValue={appearance}
+            onValueChange={(v) => onChangeAppearance(v as any)}
+            enabled={!loading}
+            testID="setting-appearance"
+          >
             <Picker.Item label="System" value="system" />
             <Picker.Item label="Light" value="light" />
             <Picker.Item label="Dark" value="dark" />
@@ -216,6 +260,24 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      {/* ---------- Sign-in & Security ---------- */}
+      <Text style={styles.sectionTitle}>Sign-in & Security</Text>
+      <View style={styles.card}>
+        <SettingRow
+          label="Keep me signed in"
+          description={
+            rememberMe
+              ? "We'll restore your session next time you open the app."
+              : "We'll sign you out when the app closes."
+          }
+          value={rememberMe}
+          onValueChange={onToggleRemember}
+          disabled={rememberLoading}
+          testID="setting-remember-me"
+        />
+      </View>
+
+      {/* ---------- Notifications & Email ---------- */}
       <Text style={styles.sectionTitle}>Notifications & Email</Text>
       <View style={styles.card}>
         <SettingRow
@@ -236,6 +298,7 @@ export default function SettingsScreen() {
         />
       </View>
 
+      {/* ---------- Your Data ---------- */}
       <Text style={styles.sectionTitle}>Your Data</Text>
       <View style={styles.card}>
         <SettingRow
@@ -243,12 +306,14 @@ export default function SettingsScreen() {
           description="Download profile, favorites, saved outfits, and wardrobe items"
           rightAccessory={<Text style={styles.link}>Export</Text>}
           onPress={handleExport}
+          testID="setting-export"
         />
         <SettingRow
           label="Delete my account"
           description="Permanently remove all data and account access"
           rightAccessory={<Text style={[styles.link, { color: "#b00020" }]}>Delete</Text>}
           onPress={handleDeleteAccount}
+          testID="setting-delete-account"
         />
       </View>
     </ScrollView>

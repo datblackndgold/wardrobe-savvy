@@ -15,6 +15,9 @@ import {
   TextInput,
   SectionList,
   Switch,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
 } from "react-native";
 import type { ImageStyle, ViewStyle, TextStyle } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -125,11 +128,36 @@ function sameDay(a: Date, b: Date) {
   );
 }
 
+/* -------------------- Image helpers (multi-photo) ------------------- */
+function getItemImageUrl(item: any): string | undefined {
+  if (!item) return undefined;
+  return (
+    item.imageUrl ||
+    item.photoUrl ||
+    item.thumbnailUrl ||
+    item.uri ||
+    item.url ||
+    (Array.isArray(item.images) ? item.images[0] : undefined) ||
+    undefined
+  );
+}
+
+/** All image urls for a planned day: [photoUrl, ...items] (deduped) */
+function getAllDocImages(
+  doc: { photoUrl?: string | null; items?: any[] } | null | undefined
+): string[] {
+  if (!doc) return [];
+  const urls: string[] = [];
+  if (doc.photoUrl) urls.push(doc.photoUrl);
+  (doc.items || []).forEach((it) => {
+    const u = getItemImageUrl(it);
+    if (u) urls.push(u);
+  });
+  // de-dupe while preserving order
+  return Array.from(new Set(urls));
+}
+
 /* -------------------- Robust upload wrapper -------------------- */
-// Works whether utils/storage.ts exports:
-//   export const uploadImageAsync = async (...) => ...
-// OR
-//   export default async function uploadImageAsync(...) { ... }
 async function uploadImage(localUri: string, storagePath: string): Promise<string> {
   const candidate =
     (StorageUtil as any).uploadImageAsync ||
@@ -211,13 +239,6 @@ export default function CalendarOutfitPlannerScreen() {
       });
       if (typeof maybe === "function") removeUnsub = maybe;
     } catch {}
-    return () => {
-      if (typeof removeUnsub === "function") {
-        try {
-          removeUnsub();
-        } catch {}
-      }
-    };
   }, [onProUpgrade]);
 
   useEffect(() => {
@@ -391,7 +412,7 @@ export default function CalendarOutfitPlannerScreen() {
 
     try {
       const storagePath = `users/${uid}/plannedOutfitsPhotos/${selectedDate}.jpg`;
-      const downloadUrl = await uploadImage(uri, storagePath); // ✅ wrapper
+      const downloadUrl = await uploadImage(uri, storagePath);
       const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
       const existing = plannedOutfits[selectedDate];
       await setDoc(
@@ -587,44 +608,63 @@ export default function CalendarOutfitPlannerScreen() {
       renderSectionHeader={({ section }) => (
         <Text style={styles.agendaHeader}>{section.title}</Text>
       )}
-      renderItem={({ item }) => (
-        <View style={styles.agendaRow}>
-          <Image
-            source={{
-              uri: item.photoUrl
-                ? item.photoUrl
-                : (item.items?.[0] as any)?.imageUrl || undefined,
-            }}
-            style={styles.agendaImage as ImageStyle}
-          />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.agendaTitle} numberOfLines={2}>
-              {item.items?.map((w) => w.category).join(", ") || "Planned outfit"}
-            </Text>
-            {!!item.notes && <Text style={styles.agendaNotes}>Notes: {item.notes}</Text>}
-            <View style={styles.agendaActions}>
-              <TouchableOpacity
-                style={styles.actionBtn}
-                onPress={() => {
-                  setSelectedDate(item.date);
-                  setDayModalVisible(true);
-                }}
+      renderItem={({ item }) => {
+        const imgs = getAllDocImages(item);
+        const four = imgs.slice(0, 4);
+        return (
+          <View style={styles.agendaRow}>
+            {imgs.length <= 1 ? (
+              <Image
+                source={{ uri: imgs[0] }}
+                style={styles.agendaImage as ImageStyle}
+                resizeMode="cover"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.agendaImage as ImageStyle,
+                  { overflow: "hidden", flexDirection: "row", flexWrap: "wrap" },
+                ]}
               >
-                <Text style={styles.actionText}>Open Day</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.actionBtn, styles.removeBtn]}
-                onPress={async () => {
-                  setSelectedDate(item.date);
-                  await handleRemovePlanned();
-                }}
-              >
-                <Text style={[styles.actionText, styles.removeText]}>Remove</Text>
-              </TouchableOpacity>
+                {four.map((u, i) => (
+                  <Image
+                    key={u + i}
+                    source={{ uri: u }}
+                    style={{ width: "50%", height: "50%" } as ImageStyle}
+                    resizeMode="cover"
+                  />
+                ))}
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.agendaTitle} numberOfLines={2}>
+                {item.items?.map((w) => w.category).join(", ") || "Planned outfit"}
+              </Text>
+              {!!item.notes && <Text style={styles.agendaNotes}>Notes: {item.notes}</Text>}
+              <View style={styles.agendaActions}>
+                <TouchableOpacity
+                  style={styles.actionBtn}
+                  onPress={() => {
+                    setSelectedDate(item.date);
+                    setDayModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.actionText}>Open Day</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.removeBtn]}
+                  onPress={async () => {
+                    setSelectedDate(item.date);
+                    await handleRemovePlanned();
+                  }}
+                >
+                  <Text style={[styles.actionText, styles.removeText]}>Remove</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </View>
-      )}
+        );
+      }}
       ListEmptyComponent={
         <View style={{ paddingTop: 24 }}>
           <Text style={[styles.emptyText, { textAlign: "center" }]}>
@@ -657,12 +697,8 @@ export default function CalendarOutfitPlannerScreen() {
             }
             const isToday = sameDay(d, new Date());
             const isCurrentMonth = d.getMonth() === visibleMonth.getMonth();
-            const thumb =
-              pass && hasPlan
-                ? plannedOutfits[key]?.photoUrl ||
-                  (plannedOutfits[key]?.items?.[0] as any)?.imageUrl ||
-                  undefined
-                : undefined;
+            const imgs = pass && hasPlan ? getAllDocImages(plannedOutfits[key]) : [];
+            const four = imgs.slice(0, 4);
 
             return (
               <TouchableOpacity
@@ -692,12 +728,8 @@ export default function CalendarOutfitPlannerScreen() {
                   >
                     {d.getDate()}
                   </Text>
-                  {thumb ? (
-                    <Image
-                      source={{ uri: thumb }}
-                      style={{ width: "100%", height: 52, borderRadius: 6 } as ImageStyle}
-                    />
-                  ) : (
+
+                  {imgs.length === 0 ? (
                     <View
                       style={{
                         width: "100%",
@@ -706,6 +738,32 @@ export default function CalendarOutfitPlannerScreen() {
                         backgroundColor: "#F0F0F0",
                       }}
                     />
+                  ) : imgs.length === 1 ? (
+                    <Image
+                      source={{ uri: imgs[0] }}
+                      style={{ width: "100%", height: 52, borderRadius: 6 } as ImageStyle}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: "100%",
+                        height: 52,
+                        borderRadius: 6,
+                        overflow: "hidden",
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      {four.map((u, i) => (
+                        <Image
+                          key={u + i}
+                          source={{ uri: u }}
+                          style={{ width: "50%", height: "50%" } as ImageStyle}
+                          resizeMode="cover"
+                        />
+                      ))}
+                    </View>
                   )}
                 </View>
               </TouchableOpacity>
@@ -716,10 +774,81 @@ export default function CalendarOutfitPlannerScreen() {
     );
   };
 
+  /* --------------------------- Month: custom day -------------------- */
+  type RNDayProps = {
+    date: { dateString: string; day: number; month: number; year: number };
+    state: "disabled" | "today" | "current";
+    marking?: any;
+    onPress?: () => void;
+  };
+
+  const MonthDay = ({ date, state, marking }: RNDayProps) => {
+    const key = date.dateString;
+    const hasPlan = !!plannedOutfits[key];
+    const pass = passesFilter(key);
+    const imgs = pass && hasPlan ? getAllDocImages(plannedOutfits[key]) : [];
+    const four = imgs.slice(0, 4);
+    const isDisabled = state === "disabled";
+    const isSelected = !!marking?.selected;
+    const isToday = sameDay(fromKey(key), new Date());
+
+    return (
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={() => {
+          setSuggestion(null);
+          setSelectedDate(key);
+          setDayModalVisible(true);
+        }}
+        style={[
+          styles.monthCell,
+          isSelected && { backgroundColor: withAlpha("#111111", 0.08) },
+          isDisabled && { opacity: 0.45 },
+        ]}
+      >
+        <Text
+          style={[
+            styles.monthDayText,
+            isToday && { color: t.colors.primary },
+          ]}
+        >
+          {date.day}
+        </Text>
+
+        {imgs.length === 0 ? (
+          <View style={styles.monthThumb} />
+        ) : imgs.length === 1 ? (
+          <Image
+            source={{ uri: imgs[0] }}
+            style={styles.monthThumb as ImageStyle}
+            resizeMode="cover"
+          />
+        ) : (
+          <View
+            style={[
+              styles.monthThumb as ImageStyle,
+              styles.monthThumbGrid,
+            ]}
+          >
+            {four.map((u, i) => (
+              <Image
+                key={u + i}
+                source={{ uri: u }}
+                style={{ width: "50%", height: "50%" } as ImageStyle}
+                resizeMode="cover"
+              />
+            ))}
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  };
+
   /* ----------------------------- Day Modal -------------------------- */
   const DayModal = () => {
     if (!selectedDate) return null;
     const existing = plannedOutfits[selectedDate] || null;
+    const allImages = getAllDocImages(existing);
     return (
       <Modal
         visible={dayModalVisible}
@@ -729,111 +858,147 @@ export default function CalendarOutfitPlannerScreen() {
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {new Intl.DateTimeFormat(undefined, {
-                  weekday: "long",
-                  month: "long",
-                  day: "numeric",
-                }).format(fromKey(selectedDate))}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setDayModalVisible(false)}
-                style={styles.modalCloseBtn}
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
+              keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
+              style={{ flex: 1 }}
+            >
+              <ScrollView
+                contentContainerStyle={{ paddingBottom: 32 }}
+                keyboardShouldPersistTaps="handled"
+                automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+                showsVerticalScrollIndicator={false}
               >
-                <Text style={styles.modalCloseText}>Close</Text>
-              </TouchableOpacity>
-            </View>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>
+                    {new Intl.DateTimeFormat(undefined, {
+                      weekday: "long",
+                      month: "long",
+                      day: "numeric",
+                    }).format(fromKey(selectedDate))}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setDayModalVisible(false)}
+                    style={styles.modalCloseBtn}
+                  >
+                    <Text style={styles.modalCloseText}>Close</Text>
+                  </TouchableOpacity>
+                </View>
 
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Planned outfit</Text>
-              {existing ? (
-                <>
-                  <View style={styles.outfitHeaderRow}>
-                    <Image
-                      source={{
-                        uri:
-                          existing.photoUrl ||
-                          (existing.items?.[0] as any)?.imageUrl ||
-                          undefined,
-                      }}
-                      style={styles.modalImage as ImageStyle}
-                    />
-                    <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={{ fontWeight: "700", color: t.colors.textPrimary }}>
-                        {existing.items?.map((w) => w.category).join(", ") || "Outfit"}
-                      </Text>
-                      {!!existing.items?.[0]?.score && (
-                        <Text style={{ color: t.colors.textSecondary, marginTop: 2 }}>
-                          Top score: {((existing.items[0] as any).score * 100).toFixed(1)}%
-                        </Text>
-                      )}
-                    </View>
-                  </View>
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>Planned outfit</Text>
+                  {existing ? (
+                    <>
+                      {/* Horizontal gallery of ALL images for the day */}
+                      <View style={{ marginBottom: 10 }}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={{ gap: 8 }}
+                        >
+                          {allImages.length > 0 ? (
+                            allImages.map((u, idx) => (
+                              <Image
+                                key={u + idx}
+                                source={{ uri: u }}
+                                style={{ width: 96, height: 96, borderRadius: 10 } as ImageStyle}
+                                resizeMode="cover"
+                              />
+                            ))
+                          ) : (
+                            <View
+                              style={[
+                                styles.modalImage as ImageStyle,
+                                { width: 96, height: 96, backgroundColor: "#F0F0F0" },
+                              ]}
+                            />
+                          )}
+                        </ScrollView>
 
-                  <FlatList
-                    data={existing.items}
-                    keyExtractor={(i) => i.id}
-                    renderItem={renderOutfitItem}
-                    contentContainerStyle={{ paddingTop: 8 }}
-                    showsVerticalScrollIndicator={false}
-                  />
+                        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>
+                          <Text style={{ fontWeight: "700", color: t.colors.textPrimary, flex: 1 }}>
+                            {existing.items?.map((w) => w.category).join(", ") || "Outfit"}
+                          </Text>
+                          {!!existing.items?.[0]?.score && (
+                            <Text style={{ color: t.colors.textSecondary, marginLeft: 8 }}>
+                              Top score: {((existing.items[0] as any).score * 100).toFixed(1)}%
+                            </Text>
+                          )}
+                        </View>
+                      </View>
 
-                  <View style={{ marginTop: 8 }}>
-                    <Text style={[styles.sectionTitle, { marginBottom: 6 }]}>Notes</Text>
-                    <TextInput
-                      placeholder="Add notes..."
-                      defaultValue={existing.notes ?? ""}
-                      multiline
-                      style={styles.notesInput}
-                      onEndEditing={(e) => saveNotesForSelected(e.nativeEvent.text)}
-                    />
-                  </View>
+                      <FlatList
+                        data={existing.items}
+                        keyExtractor={(i) => i.id}
+                        renderItem={renderOutfitItem}
+                        contentContainerStyle={{ paddingTop: 8 }}
+                        showsVerticalScrollIndicator={false}
+                      />
 
-                  <View style={styles.outfitActions}>
-                    <SecondaryButton title="Add/Replace Photo" onPress={attachPhotoForSelected} />
-                    <SecondaryButton
-                      title="Remove"
-                      onPress={handleRemovePlanned}
-                      style={{
-                        backgroundColor: withAlpha(t.colors.danger, 0.12),
-                        borderColor: withAlpha(t.colors.danger, 0.4),
-                      }}
-                      textStyle={{ color: t.colors.danger, fontWeight: "700" }}
-                    />
-                  </View>
-                </>
-              ) : suggestion ? (
-                <>
-                  <FlatList
-                    data={suggestion}
-                    keyExtractor={(i) => i.id}
-                    renderItem={renderOutfitItem}
-                    contentContainerStyle={{ paddingTop: 8 }}
-                    showsVerticalScrollIndicator={false}
-                  />
-                  <PrimaryButton
-                    title={canPlanMore ? "Save Outfit" : "Go Pro for More"}
-                    onPress={handleSaveOutfit}
-                    disabled={loading || !canPlanMore}
-                    style={{ marginTop: 8 }}
-                  />
-                </>
-              ) : (
-                <>
-                  <Text style={styles.emptyText}>No outfit planned for this day.</Text>
-                  <PrimaryButton
-                    title={loading ? "Suggesting…" : "Suggest Outfit"}
-                    onPress={handleSuggestOutfit}
-                    disabled={loading}
-                    style={{ marginTop: 8 }}
-                  />
-                </>
-              )}
-              {loading && (
-                <ActivityIndicator style={{ marginTop: 8 }} color={t.colors.primary} />
-              )}
-            </View>
+                      <View style={{ marginTop: 8 }}>
+                        <Text style={[styles.sectionTitle, { marginBottom: 6 }]}>Notes</Text>
+                        <TextInput
+                          placeholder="Add notes..."
+                          placeholderTextColor={"#667085"}
+                          defaultValue={existing.notes ?? ""}
+                          multiline
+                          style={styles.notesInput}
+                          returnKeyType="done"
+                          blurOnSubmit
+                          onSubmitEditing={(e) => saveNotesForSelected(e.nativeEvent.text)}
+                          onEndEditing={(e) => saveNotesForSelected(e.nativeEvent.text)}
+                        />
+                      </View>
+
+                      <View style={styles.outfitActions}>
+                        <SecondaryButton
+                          title="Add/Replace Photo"
+                          onPress={attachPhotoForSelected}
+                        />
+                        <SecondaryButton
+                          title="Remove"
+                          onPress={handleRemovePlanned}
+                          style={{
+                            backgroundColor: withAlpha(t.colors.danger, 0.12),
+                            borderColor: withAlpha(t.colors.danger, 0.4),
+                          }}
+                          textStyle={{ color: t.colors.danger, fontWeight: "700" }}
+                        />
+                      </View>
+                    </>
+                  ) : suggestion ? (
+                    <>
+                      <FlatList
+                        data={suggestion}
+                        keyExtractor={(i) => i.id}
+                        renderItem={renderOutfitItem}
+                        contentContainerStyle={{ paddingTop: 8 }}
+                        showsVerticalScrollIndicator={false}
+                      />
+                      <PrimaryButton
+                        title={canPlanMore ? "Save Outfit" : "Go Pro for More"}
+                        onPress={handleSaveOutfit}
+                        disabled={loading || !canPlanMore}
+                        style={{ marginTop: 8 }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.emptyText}>No outfit planned for this day.</Text>
+                      <PrimaryButton
+                        title={loading ? "Suggesting…" : "Suggest Outfit"}
+                        onPress={handleSuggestOutfit}
+                        disabled={loading}
+                        style={{ marginTop: 8 }}
+                      />
+                    </>
+                  )}
+                  {loading && (
+                    <ActivityIndicator style={{ marginTop: 8 }} color={t.colors.primary} />
+                  )}
+                </View>
+              </ScrollView>
+            </KeyboardAvoidingView>
           </View>
         </View>
       </Modal>
@@ -937,19 +1102,20 @@ export default function CalendarOutfitPlannerScreen() {
             }}
           >
             <Calendar
+              // 👍 Keep markedDates for selection state; we render thumbnails via dayComponent
+              markedDates={markedDates}
+              current={toDateKey(visibleMonth)}
               onDayPress={(day: DateData) => {
                 setSuggestion(null);
                 setSelectedDate(day.dateString);
                 setDayModalVisible(true);
               }}
-              markedDates={markedDates}
-              current={toDateKey(visibleMonth)}
               onMonthChange={(m) => {
                 const next = new Date(m.year, m.month - 1, 1);
                 setVisibleMonth(next);
               }}
               style={{
-                borderRadius: t.radius.lg,
+                borderRadius: 12,
                 backgroundColor: t.colors.white,
                 overflow: "hidden",
               }}
@@ -962,6 +1128,10 @@ export default function CalendarOutfitPlannerScreen() {
                 todayTextColor: t.colors.primary,
                 arrowColor: t.colors.primary,
               }}
+              // 🎯 Custom month day cell with collage thumbnails
+              dayComponent={({ date, state, marking }) => (
+                <MonthDay date={date as any} state={state as any} marking={marking} />
+              )}
             />
           </View>
         ) : viewMode === "WEEK" ? (
@@ -1094,6 +1264,12 @@ const styles = StyleSheet.create<{
   weekHeaderText: TextStyle;
   weekRow: ViewStyle;
   weekTile: ViewStyle;
+
+  // Month custom day
+  monthCell: ViewStyle;
+  monthDayText: TextStyle;
+  monthThumb: ImageStyle;
+  monthThumbGrid: ViewStyle;
 
   modalBackdrop: ViewStyle;
   modalSheet: ViewStyle;
@@ -1248,6 +1424,29 @@ const styles = StyleSheet.create<{
     overflow: "hidden",
   },
 
+  // Month custom day
+  monthCell: {
+    alignItems: "center",
+    paddingVertical: 4,
+  },
+  monthDayText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#111",
+    marginBottom: 4,
+  },
+  monthThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 6,
+    backgroundColor: "#F0F0F0",
+    overflow: "hidden",
+  },
+  monthThumbGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+
   // Modal
   modalBackdrop: {
     flex: 1,
@@ -1260,6 +1459,7 @@ const styles = StyleSheet.create<{
     borderTopRightRadius: 16,
     paddingBottom: 20,
     maxHeight: "85%",
+    flexShrink: 1, // allow room for keyboard
   },
   modalHeader: {
     paddingHorizontal: 16,
@@ -1293,14 +1493,17 @@ const styles = StyleSheet.create<{
     backgroundColor: "#F0F0F0",
   },
 
+  // ✅ Notes now readable + good contrast
   notesInput: {
     minHeight: 44,
     padding: 10,
-    backgroundColor: "#FAFAFA",
+    backgroundColor: "#FFFFFF",
     borderColor: "#E5E5E5",
     borderWidth: 1,
     borderRadius: 8,
     textAlignVertical: "top",
+    color: "#111111",
+    fontSize: 14,
   },
 
   outfitActions: { flexDirection: "row", gap: 10, marginTop: 10 },

@@ -2,7 +2,7 @@
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState, useContext, useMemo } from "react";
+import React, { useEffect, useState, useContext, useMemo, useRef } from "react";
 import {
   Platform,
   View,
@@ -11,6 +11,8 @@ import {
   useColorScheme,
   Text,
   TouchableOpacity,
+  AppState,
+  AppStateStatus,
 } from "react-native";
 import {
   NavigationContainer,
@@ -45,7 +47,7 @@ import FavoritesScreen from "./src/screens/FavoritesScreen.tsx";
 import EditItemScreen from "./src/screens/EditItemScreen.tsx";
 import WardrobeInsightsScreen from "./src/screens/WardrobeInsightsScreen.tsx";
 import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
-// ❌ Removed: ForgotPasswordScreen — it belongs only in AuthStack
+// ❌ ForgotPasswordScreen belongs only in AuthStack
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
@@ -55,6 +57,9 @@ import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx"; // ✅
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
+
+// ✅ Remember-Me helpers
+import { getRememberMe } from "./src/utils/rememberMe.ts";
 
 let Purchases: any = null;
 try {
@@ -159,6 +164,56 @@ function SavedOutfitsGuardedScreen({ currentUser }: { currentUser: User | null }
   );
 }
 
+/**
+ * ✅ EphemeralSessionGuard
+ * - On COLD START: if Remember Me is OFF and a user exists, sign out immediately.
+ * - On APPSTATE CHANGE: when app goes background and Remember Me is OFF, sign out.
+ * Mount once anywhere inside the app tree.
+ */
+function EphemeralSessionGuard() {
+  const appState = useRef<AppStateStatus>(AppState.currentState);
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        const pref = await getRememberMe();
+        if (!pref && auth.currentUser) {
+          await auth.signOut();
+        }
+      } catch {
+        // no-op
+      }
+    })();
+
+    const sub = AppState.addEventListener("change", async (next) => {
+      if (!mounted) return;
+
+      // When transitioning from active/foreground -> inactive/background
+      if (appState.current.match(/active|foreground/) && next.match(/inactive|background/)) {
+        try {
+          const pref = await getRememberMe();
+          if (!pref && auth.currentUser) {
+            await auth.signOut();
+          }
+        } catch {
+          // no-op
+        }
+      }
+      appState.current = next;
+    });
+
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
+
+  return null;
+}
+
+/** AuthGate waits for Firebase rehydrate and wires RevenueCat user binding */
 function AuthGate() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -207,6 +262,7 @@ function AuthGate() {
   }
 
   if (!user) {
+    // Not signed in: show auth flow
     return <AuthStack />;
   }
 
@@ -219,39 +275,43 @@ function AuthGate() {
   );
 
   return (
-    <Stack.Navigator
-      screenOptions={{
-        headerShown: true,
-        animation: "fade",
-        statusBarStyle: scheme === "dark" ? "light" : "dark",
-        statusBarTranslucent: false,
-        headerStyle: { backgroundColor: "#FFFFFF" },
-        headerTintColor: "#111111",
-        contentStyle: { backgroundColor: "#FFFFFF" },
-      }}
-    >
-      <Stack.Screen name="Home" component={HomeScreen} />
-      <Stack.Screen name="Settings" component={SettingsScreen} />
-      <Stack.Screen name="AddItem" component={AddItemScreen} />
-      <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
-      <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
-      <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
-      <Stack.Screen name="Favorites" component={FavoritesScreen} />
-      <Stack.Screen name="EditItem" component={EditItemScreen} />
-      <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
-      <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
-      {/* ❌ ForgotPassword removed from signed-in stack */}
-      <Stack.Screen
-        name="CalendarPlanner"
-        component={CalendarOutfitPlannerScreen}
-        options={{ headerShown: false }}
-      />
-      <Stack.Screen
-        name="Subscription"
-        component={SubscriptionWrapper}
-        options={{ headerShown: false, presentation: "modal" }}
-      />
-    </Stack.Navigator>
+    <>
+      {/* ✅ Mounted here so it runs only when signed in is possible */}
+      <EphemeralSessionGuard />
+      <Stack.Navigator
+        screenOptions={{
+          headerShown: true,
+          animation: "fade",
+          statusBarStyle: scheme === "dark" ? "light" : "dark",
+          statusBarTranslucent: false,
+          headerStyle: { backgroundColor: "#FFFFFF" },
+          headerTintColor: "#111111",
+          contentStyle: { backgroundColor: "#FFFFFF" },
+        }}
+      >
+        <Stack.Screen name="Home" component={HomeScreen} />
+        <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen name="AddItem" component={AddItemScreen} />
+        <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
+        <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+        <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
+        <Stack.Screen name="Favorites" component={FavoritesScreen} />
+        <Stack.Screen name="EditItem" component={EditItemScreen} />
+        <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
+        <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
+        {/* ❌ ForgotPassword removed from signed-in stack */}
+        <Stack.Screen
+          name="CalendarPlanner"
+          component={CalendarOutfitPlannerScreen}
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="Subscription"
+          component={SubscriptionWrapper}
+          options={{ headerShown: false, presentation: "modal" }}
+        />
+      </Stack.Navigator>
+    </>
   );
 }
 

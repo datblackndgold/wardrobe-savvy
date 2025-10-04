@@ -28,6 +28,9 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AuthStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 
+// ✅ Remember Me helpers
+import { getRememberMe, setRememberMe } from "../utils/rememberMe.ts";
+
 type LoginScreenNav = NativeStackNavigationProp<AuthStackParamList, "Login">;
 
 export default function LoginScreen() {
@@ -39,6 +42,9 @@ export default function LoginScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [guestSubmitting, setGuestSubmitting] = useState(false);
 
+  // ✅ Remember Me state (default true; we hydrate it on mount)
+  const [rememberMe, setRememberMeState] = useState<boolean>(true);
+
   // mounted ref to avoid setting state after unmount
   const mounted = useRef(true);
   useEffect(() => {
@@ -46,6 +52,18 @@ export default function LoginScreen() {
     return () => {
       mounted.current = false;
     };
+  }, []);
+
+  // Hydrate the Remember Me toggle on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const pref = await getRememberMe();
+        if (mounted.current) setRememberMeState(pref);
+      } catch {
+        if (mounted.current) setRememberMeState(true);
+      }
+    })();
   }, []);
 
   // Always clear loading flags when the screen is focused/blurred.
@@ -72,6 +90,8 @@ export default function LoginScreen() {
     setSubmitting(true);
     try {
       await signInWithEmailAndPassword(auth, e, password);
+      // ✅ Persist the user's preference for Remember Me
+      await setRememberMe(rememberMe);
     } catch (error: any) {
       const code = error?.code || "";
       const msg =
@@ -93,6 +113,8 @@ export default function LoginScreen() {
     setGuestSubmitting(true);
     try {
       await signInAnonymously(auth);
+      // ✅ Persist the user's preference for Remember Me for guest sessions too
+      await setRememberMe(rememberMe);
     } catch (error: any) {
       Alert.alert("Guest Sign-in Failed", error?.message || "Please try again.");
     } finally {
@@ -149,6 +171,23 @@ export default function LoginScreen() {
             returnKeyType="go"
             onSubmitEditing={!disabled ? handleLogin : undefined}
           />
+
+          {/* ✅ Remember Me Row */}
+          <TouchableOpacity
+            style={styles.rememberRow}
+            onPress={() => setRememberMeState((v) => !v)}
+            disabled={disabled}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: rememberMe }}
+            accessibilityLabel="Keep me signed in"
+            testID="rememberMeToggle"
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          >
+            <View style={[styles.checkbox, rememberMe && styles.checkboxChecked]}>
+              {rememberMe ? <View style={styles.checkboxInner} /> : null}
+            </View>
+            <Text style={styles.rememberText}>Keep me signed in</Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.button, disabled && styles.buttonDisabled]}
@@ -230,6 +269,8 @@ export default function LoginScreen() {
   );
 }
 
+const CHECKBOX_SIZE = 22;
+
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#fff" },
   container: {
@@ -265,6 +306,36 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: "#000",
   },
+
+  // ✅ Remember Me styles
+  rememberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  checkbox: {
+    width: CHECKBOX_SIZE,
+    height: CHECKBOX_SIZE,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: "#999",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 10,
+    backgroundColor: "#fff",
+  },
+  checkboxChecked: {
+    borderColor: "#3887fd",
+    backgroundColor: "#e7f0ff",
+  },
+  checkboxInner: {
+    width: CHECKBOX_SIZE - 10,
+    height: CHECKBOX_SIZE - 10,
+    borderRadius: 4,
+    backgroundColor: "#3887fd",
+  },
+  rememberText: { fontSize: 15, color: "#222" },
+
   button: {
     backgroundColor: "#3887fd",
     paddingVertical: 14,
