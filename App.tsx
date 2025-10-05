@@ -32,8 +32,8 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
-import * as Font from "expo-font"; // ✅ ensure expo-font is initialized
-WebBrowser.maybeCompleteAuthSession(); // ✅ Needed for Google OAuth redirect handling
+import * as Font from "expo-font";
+WebBrowser.maybeCompleteAuthSession();
 
 import app, { auth } from "./src/firebase.ts";
 import { onAuthStateChanged, type User } from "firebase/auth";
@@ -52,18 +52,15 @@ import FavoritesScreen from "./src/screens/FavoritesScreen.tsx";
 import EditItemScreen from "./src/screens/EditItemScreen.tsx";
 import WardrobeInsightsScreen from "./src/screens/WardrobeInsightsScreen.tsx";
 import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
-// ❌ ForgotPasswordScreen belongs only in AuthStack
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
 
 import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
-import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx"; // ✅ global safety net
+import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
 
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
-
-// ✅ Remember-Me helpers
 import { getRememberMe } from "./src/utils/rememberMe.ts";
 
 let Purchases: any = null;
@@ -81,19 +78,13 @@ const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-/** Optional: deep-linking config (helps OAuth + future links) */
 const linking = {
-  // Your scheme should be set in app config (e.g., app.config.js -> expo.scheme = "wardrobesavvy")
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
-  // You can add explicit screen mappings here if needed.
 };
 
 function getNavTheme(scheme: ColorSchemeName): Theme {
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
-  return {
-    ...base,
-    colors: { ...base.colors, background: "#FFFFFF" },
-  };
+  return { ...base, colors: { ...base.colors, background: "#FFFFFF" } };
 }
 
 function useIsGuest(user: User | null) {
@@ -107,11 +98,9 @@ function RequireFullAccount({
   user: User | null;
   children: React.ReactNode;
 }) {
-  // ✅ Hook at the top (never conditional)
   const isGuest = useIsGuest(user);
 
   if (!user) {
-    // Render a small loader instead of returning null to keep trees predictable
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
         <ActivityIndicator />
@@ -181,7 +170,6 @@ function SavedOutfitsGuardedScreen({ currentUser }: { currentUser: User | null }
  * ✅ EphemeralSessionGuard
  * - On COLD START: if Remember Me is OFF and a user exists, sign out immediately.
  * - On APPSTATE CHANGE: when app goes background and Remember Me is OFF, sign out.
- * Mount once anywhere inside the app tree.
  */
 function EphemeralSessionGuard() {
   const appState = useRef<AppStateStatus>(AppState.currentState);
@@ -195,24 +183,18 @@ function EphemeralSessionGuard() {
         if (!pref && auth.currentUser) {
           await auth.signOut();
         }
-      } catch {
-        // no-op
-      }
+      } catch {}
     })();
 
     const sub = AppState.addEventListener("change", async (next) => {
       if (!mounted) return;
-
-      // When transitioning from active/foreground -> inactive/background
       if (appState.current.match(/active|foreground/) && next.match(/inactive|background/)) {
         try {
           const pref = await getRememberMe();
           if (!pref && auth.currentUser) {
             await auth.signOut();
           }
-        } catch {
-          // no-op
-        }
+        } catch {}
       }
       appState.current = next;
     });
@@ -228,11 +210,21 @@ function EphemeralSessionGuard() {
 
 /** AuthGate waits for Firebase rehydrate and wires RevenueCat user binding */
 function AuthGate() {
-  // ✅ Hooks declared at top level
+  // ✅ Hooks declared at top level, before any return
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const { rcReady } = useContext(RCContext);
   const scheme = useColorScheme();
+
+  // These used to be below a conditional return; keep them here to preserve hook order.
+  const SavedOutfitsWrapper = useCallback(
+    () => <SavedOutfitsGuardedScreen currentUser={user} />,
+    [user]
+  );
+  const SubscriptionWrapper = useCallback(
+    () => <SubscriptionGuardedScreen currentUser={user} />,
+    [user]
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -259,7 +251,7 @@ function AuthGate() {
     })();
   }, [user, rcReady]);
 
-  // ✅ Conditional rendering AFTER hooks
+  // ✅ Conditional rendering AFTER all hooks and wrappers are declared
   if (!ready) {
     return (
       <View
@@ -277,17 +269,11 @@ function AuthGate() {
   }
 
   if (!user) {
-    // Not signed in: show auth flow
     return <AuthStack />;
   }
 
-  // Wrappers as stable callbacks (no hooks inside)
-  const SavedOutfitsWrapper = useCallback(() => <SavedOutfitsGuardedScreen currentUser={user} />, [user]);
-  const SubscriptionWrapper = useCallback(() => <SubscriptionGuardedScreen currentUser={user} />, [user]);
-
   return (
     <>
-      {/* ✅ Mounted here so it runs only when signed in is possible */}
       <EphemeralSessionGuard />
       <Stack.Navigator
         screenOptions={{
@@ -310,7 +296,6 @@ function AuthGate() {
         <Stack.Screen name="EditItem" component={EditItemScreen} />
         <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
         <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
-        {/* ❌ ForgotPassword removed from signed-in stack */}
         <Stack.Screen
           name="CalendarPlanner"
           component={CalendarOutfitPlannerScreen}
@@ -327,13 +312,11 @@ function AuthGate() {
 }
 
 export default function App() {
-  // ✅ Hooks at top
   const [rcReady, setRcReady] = useState(false);
   const colorScheme = useColorScheme();
 
-  // ✅ Light-weight font initialization (satisfies expo-font + vector-icons expectation)
+  // Light-weight font init
   useEffect(() => {
-    // No custom families needed here; this simply ensures the font module is initialized.
     Font.loadAsync({});
   }, []);
 
@@ -347,40 +330,56 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!Purchases || Platform.OS === "web") return;
+    if (!Purchases) return;
 
+    const appOwnership = (Constants as any)?.appOwnership as "expo" | "standalone" | "guest" | undefined;
+    const extra: any = (Constants as any)?.expoConfig?.extra ?? {};
+
+    // Keys from env or extra
     const ANDROID_ENV = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
     const IOS_ENV = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+    const WEB_ENV = process.env.EXPO_PUBLIC_REVENUECAT_WEB_API_KEY;
 
-    const extra: any = (Constants as any)?.expoConfig?.extra ?? {};
     const ANDROID_EXTRA = extra?.REVENUECAT_ANDROID_API_KEY;
     const IOS_EXTRA = extra?.REVENUECAT_IOS_API_KEY;
+    const WEB_EXTRA = extra?.REVENUECAT_WEB_API_KEY;
 
     const androidKey = ANDROID_ENV || ANDROID_EXTRA || "";
     const iosKey = IOS_ENV || IOS_EXTRA || "";
+    const webKey = WEB_ENV || WEB_EXTRA || "";
 
     (async () => {
       try {
         Purchases.setDebugLogsEnabled(true);
 
+        if (appOwnership === "expo") {
+          // Expo Go — use WEB/BROWSER key (starts with rcb_)
+          if (!webKey) {
+            console.warn("[RevenueCat] Expo Go detected but no WEB API key found (EXPO_PUBLIC_REVENUECAT_WEB_API_KEY). Skipping RC.");
+            setRcReady(false);
+            return;
+          }
+          console.log("[RevenueCat] Expo Go mode: configuring with WEB key");
+          Purchases.configure({ apiKey: webKey as string });
+          setRcReady(true);
+          return;
+        }
+
+        // Dev client / standalone
         if (Platform.OS === "android") {
           console.log("[RC] Android key:", androidKey);
           if (!androidKey) throw new Error("Missing Android RC key");
-          if (!androidKey.startsWith("goog_")) {
-            console.warn("[RC] Android key does not start with goog_. Check .env/EAS.");
-          }
           Purchases.configure({ apiKey: androidKey });
           console.log("[RevenueCat] Configured on Android");
         } else if (Platform.OS === "ios") {
           console.log("[RC] iOS key:", iosKey);
           if (!iosKey) throw new Error("Missing iOS RC key");
-          if (!iosKey.startsWith("appl_")) {
-            console.warn("[RC] iOS key does not start with appl_. Check .env/EAS.");
-          }
           Purchases.configure({ apiKey: iosKey });
           console.log("[RevenueCat] Configured on iOS");
         } else {
-          console.warn("[RevenueCat] Skipped (unsupported platform)");
+          console.warn("[RevenueCat] Unsupported platform for native RC; skipping.");
+          setRcReady(false);
+          return;
         }
 
         await Purchases.getOfferings();
@@ -405,12 +404,11 @@ export default function App() {
             <GamificationProvider>
               <UserProvider>
                 <SnackbarProvider>
-                  {/* ✅ Global safety net so unexpected errors don't blank the app */}
                   <AppErrorBoundary>
                     <NavigationContainer
                       ref={navigationRef}
                       theme={getNavTheme(colorScheme)}
-                      linking={linking} // ✅ helps OAuth redirect + future deep links
+                      linking={linking}
                     >
                       <AuthGate />
                     </NavigationContainer>

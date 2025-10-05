@@ -1,5 +1,5 @@
 // src/screens/FavoritesScreen.tsx
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -212,6 +212,13 @@ export default function FavoritesScreen() {
     [removeWardrobeItem, removeOutfit]
   );
 
+  // ✅ Key extractors as plain functions (no hooks). This avoids hook-order issues.
+  const keyFavItem = (it: WardrobeItem, index: number) =>
+    it._docId ?? it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`;
+
+  const keyOutfitItem = (it: WardrobeItem, index: number) =>
+    it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`;
+
   const overItemLimit = !isPro && wardrobeFavorites.length >= FREE_LIMITS.favorites;
   const overOutfitLimit = !isPro && outfitFavorites.length >= FREE_LIMITS.favoritesOutfits;
 
@@ -310,19 +317,6 @@ export default function FavoritesScreen() {
       </SafeAreaView>
     );
   }
-
-  // ✅ Robust key extractors (guarantee a string key even if an id is missing)
-  const keyFavItem = useCallback(
-    (it: WardrobeItem, index: number) =>
-      it._docId ?? it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`,
-    []
-  );
-
-  const keyOutfitItem = useCallback(
-    (it: WardrobeItem, index: number) =>
-      it.id ?? `${it.category ?? "item"}-${it.color ?? "color"}-${index}`,
-    []
-  );
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>

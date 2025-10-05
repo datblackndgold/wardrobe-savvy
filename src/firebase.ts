@@ -54,16 +54,16 @@ const firebaseConfig = {
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 /** ============================================================================
- *  React Native Auth persistence loader
- *  - Uses dynamic require to avoid Metro subpath resolution issues
- *  - Falls back gracefully (in-memory) if helper is unavailable
+ *  Load RN auth persistence helper without breaking Metro
+ *  - Avoids static import of "firebase/auth/react-native"
  * ============================================================================ */
 function loadReactNativePersistence():
   | ((storage: typeof AsyncStorage) => import("firebase/auth").Persistence)
   | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require("firebase/auth/react-native");
+    // Use eval to keep Metro from trying to statically resolve the subpath.
+    const req = eval("require") as NodeRequire;
+    const mod = req("firebase/auth/react-native");
     return typeof mod?.getReactNativePersistence === "function"
       ? mod.getReactNativePersistence
       : null;
@@ -75,17 +75,16 @@ function loadReactNativePersistence():
 /** ============================================================================
  *  Auth initialization
  *  - Web: default getAuth
- *  - Native: initializeAuth with AsyncStorage persistence (Remember Me)
+ *  - Native: initializeAuth with AsyncStorage persistence when available
+ *    Guarded so Fast Refresh reuses existing instance.
  * ============================================================================ */
 let authInstance: Auth;
 
 try {
   if (Platform.OS === "web") {
-    // Web builds: Firebase handles persistence based on browser defaults
     authInstance = getAuth(app);
     console.log("[Auth] Web environment detected; using default web auth");
   } else {
-    // React Native/Expo: durable persistence via AsyncStorage (Remember Me)
     const getRNPersistence = loadReactNativePersistence();
     if (getRNPersistence) {
       authInstance = initializeAuth(app, {
@@ -93,11 +92,10 @@ try {
       });
       console.log("[Auth] Initialized with React-Native persistence (AsyncStorage)");
     } else {
-      // Fallback keeps app running if Metro can't resolve RN persistence helper
       authInstance = initializeAuth(app);
       console.warn(
         "[Auth] RN persistence helper not found. Using in-memory persistence. " +
-          "Run cleanup steps to enable AsyncStorage persistence."
+          "Install/verify '@react-native-async-storage/async-storage' and Firebase RN helper."
       );
     }
   }
@@ -128,6 +126,7 @@ export const storage = getStorage(app, "gs://wardrobe-savvy.firebasestorage.app"
 
 /** ============================================================================
  *  Emulators (development only). Call AFTER Auth is initialized.
+ *  Guard connects so Fast Refresh doesn't throw.
  * ============================================================================ */
 if (USE_EMULATOR) {
   const HOST =
@@ -139,19 +138,31 @@ if (USE_EMULATOR) {
   const AU_PORT = Number(process.env.EXPO_PUBLIC_AUTH_EMULATOR_PORT || 9099);
 
   try {
-    connectFirestoreEmulator(db, HOST, FS_PORT);
+    const anyDb = db as any;
+    if (!anyDb.__emu_connected__) {
+      connectFirestoreEmulator(db, HOST, FS_PORT);
+      anyDb.__emu_connected__ = true;
+    }
   } catch (e) {
     console.warn("[Firebase] Firestore emulator connect skipped/failed:", e);
   }
 
   try {
-    connectStorageEmulator(storage, HOST, ST_PORT);
+    const anyStorage = storage as any;
+    if (!anyStorage.__emu_connected__) {
+      connectStorageEmulator(storage, HOST, ST_PORT);
+      anyStorage.__emu_connected__ = true;
+    }
   } catch (e) {
     console.warn("[Firebase] Storage emulator connect skipped/failed:", e);
   }
 
   try {
-    connectAuthEmulator(auth, `http://${HOST}:${AU_PORT}`, { disableWarnings: true });
+    const anyAuth = auth as any;
+    if (!anyAuth.__emu_connected__) {
+      connectAuthEmulator(auth, `http://${HOST}:${AU_PORT}`, { disableWarnings: true });
+      anyAuth.__emu_connected__ = true;
+    }
   } catch (e) {
     console.warn("[Firebase] Auth emulator connect skipped/failed:", e);
   }
