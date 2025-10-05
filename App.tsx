@@ -1,4 +1,8 @@
 // App.tsx
+
+// ⚠️ Side-effect imports MUST be first (SDK 54 / RN 0.81 / Reanimated v4)
+import "react-native-gesture-handler";
+import "react-native-reanimated";
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
@@ -28,6 +32,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
+import * as Font from "expo-font"; // ✅ ensure expo-font is initialized
 WebBrowser.maybeCompleteAuthSession(); // ✅ Needed for Google OAuth redirect handling
 
 import app, { auth } from "./src/firebase.ts";
@@ -78,7 +83,7 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 /** Optional: deep-linking config (helps OAuth + future links) */
 const linking = {
-  // Your scheme should be set in app config (e.g., app.config.ts -> expo.scheme = "wardrobesavvy")
+  // Your scheme should be set in app config (e.g., app.config.js -> expo.scheme = "wardrobesavvy")
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
   // You can add explicit screen mappings here if needed.
 };
@@ -319,6 +324,12 @@ export default function App() {
   const [rcReady, setRcReady] = useState(false);
   const colorScheme = useColorScheme();
 
+  // ✅ Light-weight font initialization (satisfies expo-font + vector-icons expectation)
+  useEffect(() => {
+    // No custom families needed here; this simply ensures the font module is initialized.
+    Font.loadAsync({});
+  }, []);
+
   useEffect(() => {
     const env = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
     // @ts-ignore
@@ -334,7 +345,7 @@ export default function App() {
     const ANDROID_ENV = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
     const IOS_ENV = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
 
-    const extra: any = Constants?.expoConfig?.extra ?? {};
+    const extra: any = (Constants as any)?.expoConfig?.extra ?? {};
     const ANDROID_EXTRA = extra?.REVENUECAT_ANDROID_API_KEY;
     const IOS_EXTRA = extra?.REVENUECAT_IOS_API_KEY;
 
