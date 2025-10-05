@@ -6,7 +6,7 @@ import "react-native-reanimated";
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState, useContext, useMemo, useRef } from "react";
+import React, { useEffect, useState, useContext, useMemo, useRef, useCallback } from "react";
 import {
   Platform,
   View,
@@ -107,9 +107,17 @@ function RequireFullAccount({
   user: User | null;
   children: React.ReactNode;
 }) {
+  // ✅ Hook at the top (never conditional)
   const isGuest = useIsGuest(user);
 
-  if (!user) return null;
+  if (!user) {
+    // Render a small loader instead of returning null to keep trees predictable
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
   if (!isGuest) return <>{children}</>;
 
   return (
@@ -220,6 +228,7 @@ function EphemeralSessionGuard() {
 
 /** AuthGate waits for Firebase rehydrate and wires RevenueCat user binding */
 function AuthGate() {
+  // ✅ Hooks declared at top level
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const { rcReady } = useContext(RCContext);
@@ -250,6 +259,7 @@ function AuthGate() {
     })();
   }, [user, rcReady]);
 
+  // ✅ Conditional rendering AFTER hooks
   if (!ready) {
     return (
       <View
@@ -271,13 +281,9 @@ function AuthGate() {
     return <AuthStack />;
   }
 
-  // Wrappers to avoid inline children in <Stack.Screen>
-  const SavedOutfitsWrapper = () => (
-    <SavedOutfitsGuardedScreen currentUser={user} />
-  );
-  const SubscriptionWrapper = () => (
-    <SubscriptionGuardedScreen currentUser={user} />
-  );
+  // Wrappers as stable callbacks (no hooks inside)
+  const SavedOutfitsWrapper = useCallback(() => <SavedOutfitsGuardedScreen currentUser={user} />, [user]);
+  const SubscriptionWrapper = useCallback(() => <SubscriptionGuardedScreen currentUser={user} />, [user]);
 
   return (
     <>
@@ -321,6 +327,7 @@ function AuthGate() {
 }
 
 export default function App() {
+  // ✅ Hooks at top
   const [rcReady, setRcReady] = useState(false);
   const colorScheme = useColorScheme();
 
