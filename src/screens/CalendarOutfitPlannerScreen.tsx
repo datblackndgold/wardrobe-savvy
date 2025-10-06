@@ -20,7 +20,7 @@ import {
   Platform,
 } from "react-native";
 import type { ImageStyle, ViewStyle, TextStyle } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Calendar, DateData } from "react-native-calendars";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -153,7 +153,6 @@ function getAllDocImages(
     const u = getItemImageUrl(it);
     if (u) urls.push(u);
   });
-  // de-dupe while preserving order
   return Array.from(new Set(urls));
 }
 
@@ -175,6 +174,7 @@ async function uploadImage(localUri: string, storagePath: string): Promise<strin
 
 export default function CalendarOutfitPlannerScreen() {
   const t = useTheme();
+  const insets = useSafeAreaInsets(); // ← bottom inset
   const uid = auth.currentUser?.uid;
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
@@ -604,7 +604,7 @@ export default function CalendarOutfitPlannerScreen() {
     <SectionList
       sections={agendaSections}
       keyExtractor={(item) => item.date}
-      contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }}
+      contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 + insets.bottom }}
       renderSectionHeader={({ section }) => (
         <Text style={styles.agendaHeader}>{section.title}</Text>
       )}
@@ -770,6 +770,8 @@ export default function CalendarOutfitPlannerScreen() {
             );
           })}
         </View>
+        {/* Spacer so bottom items don't hide behind navbar */}
+        <View style={{ height: insets.bottom }} />
       </View>
     );
   };
@@ -857,7 +859,7 @@ export default function CalendarOutfitPlannerScreen() {
         transparent
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
+          <View style={[styles.modalSheet, { paddingBottom: 20 + insets.bottom }]}>
             <KeyboardAvoidingView
               behavior={Platform.OS === "ios" ? "padding" : undefined}
               keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
@@ -1010,7 +1012,7 @@ export default function CalendarOutfitPlannerScreen() {
     return (
       <SafeAreaView
         style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
-        edges={["top", "left", "right"]}
+        edges={["top", "left", "right", "bottom"]}
       >
         <StatusBar barStyle="dark-content" />
         <ActivityIndicator size="large" color={t.colors.primary} />
@@ -1022,9 +1024,9 @@ export default function CalendarOutfitPlannerScreen() {
 
   /* ------------------------------ Render ---------------------------- */
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
       <StatusBar barStyle="dark-content" />
-      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: t.colors.background, paddingBottom: insets.bottom }}>
         <BackButton />
 
         <Text
@@ -1102,7 +1104,7 @@ export default function CalendarOutfitPlannerScreen() {
             }}
           >
             <Calendar
-              // 👍 Keep markedDates for selection state; we render thumbnails via dayComponent
+              // Keep markedDates for selection state; we render thumbnails via dayComponent
               markedDates={markedDates}
               current={toDateKey(visibleMonth)}
               onDayPress={(day: DateData) => {
@@ -1140,9 +1142,9 @@ export default function CalendarOutfitPlannerScreen() {
           <AgendaList />
         )}
 
-        {/* Inline day summary (optional quick glance under calendar) */}
+        {/* Inline day summary */}
         {selectedDate && !dayModalVisible && viewMode !== "AGENDA" && (
-          <View style={{ paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(3) }}>
+          <View style={{ paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(3) + insets.bottom }}>
             <Text
               style={[
                 t.textStyles.body,
@@ -1174,7 +1176,7 @@ export default function CalendarOutfitPlannerScreen() {
                   showsVerticalScrollIndicator={false}
                 />
                 <View style={{ flexDirection: "row", gap: t.spacing(1), marginTop: t.spacing(1) }}>
-                  <SecondaryButton title="Suggest New" onPress={handleSuggestOutfit} style={{ flex: 1 }} />
+                  <SecondaryButton title="Suggest New" onPress={() => { setDayModalVisible(true); handleSuggestOutfit(); }} style={{ flex: 1 }} />
                   <SecondaryButton
                     title="Remove Plan"
                     onPress={handleRemovePlanned}
@@ -1214,7 +1216,7 @@ export default function CalendarOutfitPlannerScreen() {
             ) : (
               <PrimaryButton
                 title={loading ? "Suggesting…" : "Suggest Outfit"}
-                onPress={handleSuggestOutfit}
+                onPress={() => { setDayModalVisible(true); handleSuggestOutfit(); }}
                 disabled={loading}
               />
             )}
@@ -1457,9 +1459,9 @@ const styles = StyleSheet.create<{
     backgroundColor: "#FFF",
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    paddingBottom: 20,
+    paddingBottom: 20, // final padding adjusted with insets in render
     maxHeight: "85%",
-    flexShrink: 1, // allow room for keyboard
+    flexShrink: 1,
   },
   modalHeader: {
     paddingHorizontal: 16,
@@ -1493,7 +1495,7 @@ const styles = StyleSheet.create<{
     backgroundColor: "#F0F0F0",
   },
 
-  // ✅ Notes now readable + good contrast
+  // Notes input
   notesInput: {
     minHeight: 44,
     padding: 10,
