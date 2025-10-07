@@ -1544,3 +1544,4 @@ const styles = StyleSheet.create<{
   removeBtn: { backgroundColor: "#FFF0F0", borderWidth: 1, borderColor: "#FFD6D6" },
   removeText: { color: "#B00020" },
 });
+0
