@@ -153,6 +153,7 @@ function getAllDocImages(
     const u = getItemImageUrl(it);
     if (u) urls.push(u);
   });
+  // de-dupe while preserving order
   return Array.from(new Set(urls));
 }
 
@@ -174,7 +175,7 @@ async function uploadImage(localUri: string, storagePath: string): Promise<strin
 
 export default function CalendarOutfitPlannerScreen() {
   const t = useTheme();
-  const insets = useSafeAreaInsets(); // ← bottom inset
+  const insets = useSafeAreaInsets();
   const uid = auth.currentUser?.uid;
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
@@ -284,7 +285,12 @@ export default function CalendarOutfitPlannerScreen() {
     if (!uid) return;
     (async () => {
       const wardSnap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
-      setWardrobe(wardSnap.docs.map((d) => d.data() as WardrobeItem));
+      // ✅ always have a stable id; prefer stored id, else Firestore doc id
+      const items: WardrobeItem[] = wardSnap.docs.map((d) => {
+        const data = d.data() as any;
+        return { ...data, id: data?.id ?? d.id } as WardrobeItem;
+      });
+      setWardrobe(items);
     })();
   }, [uid, isPro]);
 
@@ -322,17 +328,37 @@ export default function CalendarOutfitPlannerScreen() {
     if (!uid) return;
     setLoading(true);
     try {
+      // If no date is selected, default to today and open the modal
+      if (!selectedDate) {
+        const todayKey = toDateKey(new Date());
+        setSelectedDate(todayKey);
+        setDayModalVisible(true);
+      } else if (!dayModalVisible) {
+        setDayModalVisible(true);
+      }
+
       const userRef = doc(db, "users", uid);
       const userSnap = await getDoc(userRef);
       const skinTone = userSnap.exists() ? userSnap.data().skinTone || "Medium" : "Medium";
       const bodyType = userSnap.exists() ? userSnap.data().bodyType || "Athletic" : "Athletic";
 
-      if (wardrobe.length === 0) {
+      if (!wardrobe.length) {
         Alert.alert("No items", "Add wardrobe items first to get suggestions.");
-        setLoading(false);
         return;
       }
-      const results = await suggestOutfits(wardrobe, skinTone, bodyType);
+
+      // ✅ Normalize IDs to be safe
+      const normalized = wardrobe.map((w, idx) => ({
+        ...w,
+        id:
+          (w as any).id ??
+          (w as any).uuid ??
+          (w as any)._id ??
+          (w as any).key ??
+          `${w.category ?? "item"}-${w.color ?? "unknown"}-${idx}`,
+      })) as WardrobeItem[];
+
+      const results = await suggestOutfits(normalized, skinTone, bodyType);
       if (results?.[0]) {
         setSuggestion(results[0]);
       } else {
@@ -511,6 +537,10 @@ export default function CalendarOutfitPlannerScreen() {
       )}
     </View>
   );
+
+  // Safe key extractor everywhere
+  const keyOf = (i: any, idx: number) =>
+    i?.id ?? i?.itemId ?? i?.uuid ?? i?._id ?? `${i?.category ?? "item"}-${i?.color ?? "x"}-${idx}`;
 
   /* --------------------------- View headers ------------------------- */
   const monthLabel = useMemo(() => {
@@ -931,7 +961,7 @@ export default function CalendarOutfitPlannerScreen() {
 
                       <FlatList
                         data={existing.items}
-                        keyExtractor={(i) => i.id}
+                        keyExtractor={(i, idx) => keyOf(i, idx)}
                         renderItem={renderOutfitItem}
                         contentContainerStyle={{ paddingTop: 8 }}
                         showsVerticalScrollIndicator={false}
@@ -972,7 +1002,7 @@ export default function CalendarOutfitPlannerScreen() {
                     <>
                       <FlatList
                         data={suggestion}
-                        keyExtractor={(i) => i.id}
+                        keyExtractor={(i, idx) => keyOf(i, idx)}
                         renderItem={renderOutfitItem}
                         contentContainerStyle={{ paddingTop: 8 }}
                         showsVerticalScrollIndicator={false}
@@ -1170,13 +1200,20 @@ export default function CalendarOutfitPlannerScreen() {
                 </Text>
                 <FlatList
                   data={plannedForSelected.items}
-                  keyExtractor={(item) => item.id}
+                  keyExtractor={(item, idx) => keyOf(item, idx)}
                   renderItem={renderOutfitItem}
                   contentContainerStyle={{ paddingBottom: t.spacing(1) }}
                   showsVerticalScrollIndicator={false}
                 />
                 <View style={{ flexDirection: "row", gap: t.spacing(1), marginTop: t.spacing(1) }}>
-                  <SecondaryButton title="Suggest New" onPress={() => { setDayModalVisible(true); handleSuggestOutfit(); }} style={{ flex: 1 }} />
+                  <SecondaryButton
+                    title="Suggest New"
+                    onPress={() => {
+                      setDayModalVisible(true);
+                      handleSuggestOutfit();
+                    }}
+                    style={{ flex: 1 }}
+                  />
                   <SecondaryButton
                     title="Remove Plan"
                     onPress={handleRemovePlanned}
@@ -1201,7 +1238,7 @@ export default function CalendarOutfitPlannerScreen() {
                 </Text>
                 <FlatList
                   data={suggestion}
-                  keyExtractor={(item) => item.id}
+                  keyExtractor={(item, idx) => keyOf(item, idx)}
                   renderItem={renderOutfitItem}
                   contentContainerStyle={{ paddingBottom: t.spacing(1) }}
                   showsVerticalScrollIndicator={false}
@@ -1216,7 +1253,10 @@ export default function CalendarOutfitPlannerScreen() {
             ) : (
               <PrimaryButton
                 title={loading ? "Suggesting…" : "Suggest Outfit"}
-                onPress={() => { setDayModalVisible(true); handleSuggestOutfit(); }}
+                onPress={() => {
+                  setDayModalVisible(true);
+                  handleSuggestOutfit();
+                }}
                 disabled={loading}
               />
             )}
@@ -1544,4 +1584,3 @@ const styles = StyleSheet.create<{
   removeBtn: { backgroundColor: "#FFF0F0", borderWidth: 1, borderColor: "#FFD6D6" },
   removeText: { color: "#B00020" },
 });
-0
