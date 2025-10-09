@@ -893,7 +893,6 @@ export default function CalendarOutfitPlannerScreen() {
             <KeyboardAvoidingView
               behavior={Platform.OS === "ios" ? "padding" : undefined}
               keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}
-              style={{ flex: 1 }}
             >
               <ScrollView
                 contentContainerStyle={{ paddingBottom: 32 }}
@@ -1502,6 +1501,9 @@ const styles = StyleSheet.create<{
     paddingBottom: 20, // final padding adjusted with insets in render
     maxHeight: "85%",
     flexShrink: 1,
+    width: "100%",
+    alignSelf: "stretch",
+    overflow: "hidden",
   },
   modalHeader: {
     paddingHorizontal: 16,

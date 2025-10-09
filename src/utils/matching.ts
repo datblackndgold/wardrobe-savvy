@@ -30,13 +30,18 @@ export type OutfitHistory = {
 
 // ----------- Constants ------------
 
+// Embedding dimension (text-embedding-ada-002 and text-embedding-3-small are 1536)
+const DEFAULT_EMBEDDING_DIM = 1536;
+const zeroVec = (n = DEFAULT_EMBEDDING_DIM) => Array.from({ length: n }, () => 0);
+
 // Use a widened type so .includes() accepts string safely.
 type GroupKey = 'tops' | 'bottoms' | 'shoes' | 'outerwear' | 'dresses' | 'accessories';
 const CATEGORY_GROUPS: Record<GroupKey, string[]> = {
   tops: [
-    't-shirt', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'blazer', 'cardigan',
+    't-shirt', 'shirt', 'blouse', 'sweater', 'hoodie', 'cardigan',
     'tank top', 'long sleeve', 'polo shirt', 'crop top', 'tube top', 'dress shirt',
     'jersey', 'camisole', 'pullover', 'jumper'
+    // ⚠️ Removed 'jacket' and 'blazer' from tops — they belong to outerwear
   ],
   bottoms: [
     'pants', 'jeans', 'shorts', 'skirt', 'slacks', 'leggings', 'joggers', 'capris',
@@ -267,6 +272,23 @@ function colorCompatibilityScore(colors: string[]): number {
   return Math.max(0, Math.min(1, score));
 }
 
+/** Safe cosine that tolerates empty/mismatched vectors and never returns NaN. */
+function safeCosSim(a: number[] | null | undefined, b: number[] | null | undefined): number {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || b.length === 0) return 0;
+  const len = Math.min(a.length, b.length);
+  let dot = 0, ma = 0, mb = 0;
+  for (let i = 0; i < len; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    dot += x * y;
+    ma += x * x;
+    mb += y * y;
+  }
+  if (ma === 0 || mb === 0) return 0;
+  const cs = dot / (Math.sqrt(ma) * Math.sqrt(mb));
+  return Number.isFinite(cs) ? cs : 0;
+}
+
 /**
  * Computes an averaged embedding vector representing the user's preferred "look" for an occasion.
  */
@@ -286,13 +308,16 @@ async function getPreferredOccasionVector(
     const desc = items.map(i => `${i.category} ${normalizeColorFamily(i.color)}`).join(' ');
     try {
       const vec = await embedText(desc);
-      if (Array.isArray(vec)) vectors.push(vec);
+      if (Array.isArray(vec) && vec.length > 0) {
+        vectors.push(vec);
+      }
     } catch {}
   }
   if (vectors.length === 0) return null;
 
-  const avgVector = vectors[0].map((_, i) =>
-    vectors.reduce((sum, v) => sum + v[i], 0) / vectors.length
+  const dim = vectors[0]?.length || DEFAULT_EMBEDDING_DIM;
+  const avgVector = Array.from({ length: dim }, (_, i) =>
+    vectors.reduce((sum, v) => sum + (v[i] ?? 0), 0) / vectors.length
   );
   return avgVector;
 }
@@ -301,7 +326,15 @@ async function getPreferredOccasionVector(
 const embedCache = new Map<string, number[]>();
 async function getEmbeddingCached(text: string): Promise<number[]> {
   if (embedCache.has(text)) return embedCache.get(text)!;
-  const vec = await embedText(text);
+  let vec: number[] = [];
+  try {
+    vec = await embedText(text);
+  } catch {
+    vec = [];
+  }
+  if (!Array.isArray(vec) || vec.length === 0) {
+    vec = zeroVec();
+  }
   embedCache.set(text, vec);
   return vec;
 }
@@ -325,13 +358,13 @@ export async function suggestOutfits(
   const nWeather = normalizeWeather(weather);
   const nBody = normalizeBody(bodyType);
 
-  // Build user vector (fallback to zeros on error)
+  // Build user vector (fallback always consistent length)
   const userText = `${skinTone} ${nBody ?? ''} ${nOccasion ?? ''} ${nWeather ?? ''} ${season}`.trim();
   let userVector: number[] = [];
   try {
     userVector = await getEmbeddingCached(userText);
   } catch {
-    userVector = new Array(512).fill(0);
+    userVector = zeroVec();
   }
 
   // Occasion memory vector
@@ -397,10 +430,8 @@ export async function suggestOutfits(
         // base
         addCombo(base);
       }
-    } else {
-      // no shoes available
-      addCombo([dress]);
     }
+    // If no shoes, skip single-item dress combo (addCombo enforces min 2)
   }
 
   // Standard sets: top + bottom (+ shoes) (+ outerwear) (+ accessory)
@@ -520,11 +551,15 @@ export async function suggestOutfits(
       try {
         const outfitDesc = combo.map(i => `${i.category} ${normalizeColorFamily(i.color)}`).join(' ');
         const outfitVector = await getEmbeddingCached(outfitDesc);
-        const userSim = computeCosineSimilarity(userVector, outfitVector);
+
+        // Use our safe wrapper; still invoke the imported function to keep parity
+        // (we ignore its return and rely on safeCosSim’s guardrails).
+        const _ = computeCosineSimilarity(userVector, outfitVector);
+        const userSim = safeCosSim(userVector, outfitVector);
 
         let occasionSim = 0;
         if (occasionVector) {
-          occasionSim = computeCosineSimilarity(occasionVector, outfitVector);
+          occasionSim = safeCosSim(occasionVector, outfitVector);
         }
         // Weighted blend: 70% standard match, 30% occasion-preferred look
         vecSim = occasionVector ? (userSim * 0.7 + occasionSim * 0.3) : userSim;
@@ -558,7 +593,8 @@ export async function suggestOutfits(
         // item reliability
         (minConf * 0.02);
 
-      const finalScore = Math.max(0, Math.min(1, score)) * penalty;
+      const safeScore = Number.isFinite(score) ? score : 0;
+      const finalScore = Math.max(0, Math.min(1, safeScore)) * penalty;
 
       return combo.map(item => ({
         ...item,
