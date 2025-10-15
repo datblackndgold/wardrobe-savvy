@@ -6,7 +6,14 @@ import "react-native-reanimated";
 import "react-native-get-random-values";
 
 /// <reference types="react-native-toast-message" />
-import React, { useEffect, useState, useContext, useMemo, useRef, useCallback } from "react";
+import React, {
+  useEffect,
+  useState,
+  useContext,
+  useMemo,
+  useRef,
+  useCallback,
+} from "react";
 import {
   Platform,
   View,
@@ -32,6 +39,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
+import * as Notifications from "expo-notifications"; // ✅ Push tap handling
 import * as Font from "expo-font";
 WebBrowser.maybeCompleteAuthSession();
 
@@ -55,6 +63,7 @@ import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
+import BudgetTrackerScreen from "./src/screens/BudgetTrackerScreen.tsx"; // ✅ NEW
 
 import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
@@ -62,6 +71,7 @@ import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
 import { getRememberMe } from "./src/utils/rememberMe.ts";
+import { initPushFlow } from "./src/utils/push.ts"; // ✅ register token + schedule if enabled
 
 let Purchases: any = null;
 try {
@@ -78,8 +88,26 @@ const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
+// ✅ Deep linking config — added BudgetTracker at "budget"
 const linking = {
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
+  config: {
+    screens: {
+      Home: "home",
+      Settings: "settings",
+      AddItem: "add-item",
+      Wardrobe: "wardrobe",
+      ProfileSetup: "profile",
+      OutfitSuggestions: "suggestions",
+      Favorites: "favorites",
+      EditItem: "edit-item",
+      WardrobeInsights: "insights",
+      SavedOutfits: "saved-outfits",
+      CalendarPlanner: "calendar",
+      Subscription: "subscribe",
+      BudgetTracker: "budget", // ✅ NEW
+    },
+  },
 };
 
 function getNavTheme(scheme: ColorSchemeName): Theme {
@@ -102,7 +130,14 @@ function RequireFullAccount({
 
   if (!user) {
     return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFF",
+        }}
+      >
         <ActivityIndicator />
       </View>
     );
@@ -188,7 +223,10 @@ function EphemeralSessionGuard() {
 
     const sub = AppState.addEventListener("change", async (next) => {
       if (!mounted) return;
-      if (appState.current.match(/active|foreground/) && next.match(/inactive|background/)) {
+      if (
+        appState.current.match(/active|foreground/) &&
+        next.match(/inactive|background/)
+      ) {
         try {
           const pref = await getRememberMe();
           if (!pref && auth.currentUser) {
@@ -233,6 +271,18 @@ function AuthGate() {
     });
     return unsub;
   }, []);
+
+  // ✅ Register token + (re)schedule daily 8am if enabled, when a real user is present
+  useEffect(() => {
+    if (!user || user.isAnonymous) return;
+    (async () => {
+      try {
+        await initPushFlow();
+      } catch (e) {
+        console.warn("[Push] initPushFlow error:", e);
+      }
+    })();
+  }, [user]);
 
   useEffect(() => {
     if (!Purchases || !rcReady) return;
@@ -306,6 +356,11 @@ function AuthGate() {
           component={SubscriptionWrapper}
           options={{ headerShown: false, presentation: "modal" }}
         />
+        <Stack.Screen
+          name="BudgetTracker" // ✅ NEW
+          component={BudgetTrackerScreen}
+          options={{ title: "Budget Tracker" }}
+        />
       </Stack.Navigator>
     </>
   );
@@ -332,7 +387,11 @@ export default function App() {
   useEffect(() => {
     if (!Purchases) return;
 
-    const appOwnership = (Constants as any)?.appOwnership as "expo" | "standalone" | "guest" | undefined;
+    const appOwnership = (Constants as any)?.appOwnership as
+      | "expo"
+      | "standalone"
+      | "guest"
+      | undefined;
     const extra: any = (Constants as any)?.expoConfig?.extra ?? {};
 
     // Keys from env or extra
@@ -353,9 +412,11 @@ export default function App() {
         Purchases.setDebugLogsEnabled(true);
 
         if (appOwnership === "expo") {
-          // Expo Go — use WEB/BROWSER key (starts with rcb_)
+          // Expo Go — use WEB/BROWSER key (starts with rcb_).
           if (!webKey) {
-            console.warn("[RevenueCat] Expo Go detected but no WEB API key found (EXPO_PUBLIC_REVENUECAT_WEB_API_KEY). Skipping RC.");
+            console.warn(
+              "[RevenueCat] Expo Go detected but no WEB API key found (EXPO_PUBLIC_REVENUECAT_WEB_API_KEY). Skipping RC."
+            );
             setRcReady(false);
             return;
           }
@@ -377,7 +438,9 @@ export default function App() {
           Purchases.configure({ apiKey: iosKey });
           console.log("[RevenueCat] Configured on iOS");
         } else {
-          console.warn("[RevenueCat] Unsupported platform for native RC; skipping.");
+          console.warn(
+            "[RevenueCat] Unsupported platform for native RC; skipping."
+          );
           setRcReady(false);
           return;
         }
@@ -389,6 +452,23 @@ export default function App() {
         setRcReady(false);
       }
     })();
+  }, []);
+
+  // ✅ Global listener: when a user taps a push notification, open its deep link
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const deepLink = response.notification.request.content.data?.deepLink as
+          | string
+          | undefined;
+        if (deepLink) {
+          Linking.openURL(deepLink).catch((e) =>
+            console.warn("[Push] Linking.openURL failed:", e)
+          );
+        }
+      }
+    );
+    return () => sub.remove();
   }, []);
 
   return (

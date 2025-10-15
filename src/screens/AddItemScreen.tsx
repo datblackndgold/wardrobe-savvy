@@ -23,7 +23,14 @@ import * as ImageManipulator from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system";
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
-import { collection, addDoc, setDoc, getDocs } from "firebase/firestore";
+import {
+  collection,
+  addDoc,
+  setDoc,
+  getDocs,
+  Timestamp,
+  serverTimestamp,
+} from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
 import { categoryMap } from "../utils/categoryMap.ts";
@@ -35,6 +42,11 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
+
+// ▼▼▼ NEW: Budget Tracker fields UI
+import PurchaseFields, {
+  PurchaseFieldsValue,
+} from "../components/PurchaseFields.tsx";
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
@@ -240,6 +252,15 @@ export default function AddItemScreen() {
 
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
 
+  // ▼▼▼ NEW: purchase capture state
+  const [purchase, setPurchase] = useState<PurchaseFieldsValue>({
+    price: "",
+    currency: "USD",
+    store: "",
+    dateISO: new Date().toISOString().slice(0, 10),
+    notes: "",
+  });
+
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -318,6 +339,14 @@ export default function AddItemScreen() {
     setAddSuccess(false);
     setShowGrid(false);
     setHexInput("");
+    // reset purchase fields too
+    setPurchase({
+      price: "",
+      currency: "USD",
+      store: "",
+      dateISO: new Date().toISOString().slice(0, 10),
+      notes: "",
+    });
     fadeAnim.setValue(0);
   }, [fadeAnim]);
 
@@ -509,6 +538,34 @@ export default function AddItemScreen() {
     return isValid && !atCap && !uploading && !analyzing;
   }, [isValid, atCap, uploading, analyzing]);
 
+  // ▼▼▼ NEW: helper to save initial purchase if user entered a valid price
+  const maybeSaveInitialPurchase = useCallback(
+    async (uid: string, itemId: string, itemCategory: string) => {
+      const priceNum = parseFloat(purchase.price);
+      const hasPrice = isFinite(priceNum) && priceNum > 0;
+      if (!hasPrice) return;
+
+      const priceCents = Math.round(priceNum * 100);
+      const isoOK = /^\d{4}-\d{2}-\d{2}$/.test(purchase.dateISO);
+      const dateISO = isoOK ? purchase.dateISO : new Date().toISOString().slice(0, 10);
+      const when = Timestamp.fromDate(new Date(`${dateISO}T00:00:00`));
+
+      await addDoc(collection(db, "users", uid, "purchases"), {
+        itemId,
+        itemRefPath: `users/${uid}/wardrobeItems/${itemId}`,
+        priceCents,
+        currency: purchase.currency || "USD",
+        store: purchase.store || "",
+        notes: purchase.notes || "",
+        purchaseDate: when,
+        category: itemCategory || "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    },
+    [purchase]
+  );
+
   // ---------- Save ----------
   const handleSave = async () => {
     if (savingRef.current) return;
@@ -616,6 +673,9 @@ export default function AddItemScreen() {
       });
 
       await setDoc(docRef, { id: docRef.id }, { merge: true });
+
+      // ▼▼▼ NEW: create initial purchase if price entered
+      await maybeSaveInitialPurchase(uid, docRef.id, ready.finalCategory);
 
       if (!mountedRef.current) return;
       setAddSuccess(true);
@@ -1030,6 +1090,9 @@ export default function AddItemScreen() {
                 </Text>
               )}
             </View>
+
+            {/* ▼▼▼ NEW: Purchase fields (Budget Tracker) */}
+            <PurchaseFields value={purchase} onChange={setPurchase} showErrors />
 
             {/* Save */}
             <PrimaryButton

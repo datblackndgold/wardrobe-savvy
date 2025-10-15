@@ -98,4 +98,7 @@ export type RootStackParamList = {
   Subscription: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
   CalendarPlanner: undefined;
+
+  /** ✅ Budget tracker route (needed by App.tsx) */
+  BudgetTracker: undefined;
 };

@@ -1,6 +1,6 @@
 // src/screens/SettingsScreen.tsx
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View, TextInput } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 
 // ✅ Singletons
@@ -27,12 +27,27 @@ import { ref as storageRef, deleteObject } from "firebase/storage";
 // ✅ Remember Me (local-only)
 import { getRememberMe, setRememberMe } from "../utils/rememberMe";
 
+// ✅ Push helpers
+import {
+  getPermissionStatus,
+  registerAndStorePushToken,
+  scheduleDailyOutfitNotification,
+  cancelDailyOutfitNotification,
+} from "../utils/push.ts";
+
 // Types
 export type UserSettings = {
   appearance?: "system" | "light" | "dark";
-  pushOptIn?: boolean;
+  pushOptIn?: boolean;        // legacy/global opt-in (preserved)
   emailOptIn?: boolean;
+  notifyDailyOutfit?: boolean; // new
+  notifyLaundry?: boolean;     // new
+  quietHours?: { start: string; end: string }; // new
 };
+
+function isValidHHmm(v: string) {
+  return /^\d{2}:\d{2}$/.test(v) && Number(v.slice(0, 2)) < 24 && Number(v.slice(3)) < 60;
+}
 
 export default function SettingsScreen() {
   const { show } = useSnackbar();
@@ -42,8 +57,15 @@ export default function SettingsScreen() {
 
   // ---- Cloud-backed settings ----
   const [appearance, setAppearance] = useState<UserSettings["appearance"]>("system");
-  const [pushOptIn, setPushOptIn] = useState<boolean>(false);
+  const [pushOptIn, setPushOptIn] = useState<boolean>(false); // legacy/global
   const [emailOptIn, setEmailOptIn] = useState<boolean>(false);
+
+  // ---- New Push settings ----
+  const [notifyDailyOutfit, setNotifyDailyOutfit] = useState<boolean>(false);
+  const [notifyLaundry, setNotifyLaundry] = useState<boolean>(false);
+  const [quietStart, setQuietStart] = useState<string>("22:00");
+  const [quietEnd, setQuietEnd] = useState<string>("06:00");
+  const [permStatus, setPermStatus] = useState<"granted" | "denied" | "undetermined">("undetermined");
 
   // ---- Local-only setting (Remember Me) ----
   const [rememberMe, setRememberMeState] = useState<boolean>(true);
@@ -62,6 +84,14 @@ export default function SettingsScreen() {
           setAppearance((data.appearance as any) || "system");
           setPushOptIn(Boolean(data.pushOptIn));
           setEmailOptIn(Boolean(data.emailOptIn));
+
+          // New push settings
+          setNotifyDailyOutfit(Boolean(data.notifyDailyOutfit));
+          setNotifyLaundry(Boolean(data.notifyLaundry));
+          const qs = (data.quietHours as any)?.start ?? "22:00";
+          const qe = (data.quietHours as any)?.end ?? "06:00";
+          setQuietStart(isValidHHmm(qs) ? qs : "22:00");
+          setQuietEnd(isValidHHmm(qe) ? qe : "06:00");
         }
       } catch (e) {
         console.warn("Failed to load settings", e);
@@ -92,6 +122,16 @@ export default function SettingsScreen() {
     };
   }, []);
 
+  // Load current push permission status (for in-app banner)
+  useEffect(() => {
+    (async () => {
+      try {
+        const s = await getPermissionStatus();
+        setPermStatus(s);
+      } catch {}
+    })();
+  }, []);
+
   const userDocRef = useMemo(() => (uid ? doc(db, "users", uid) : null), [uid]);
 
   const savePatch = useCallback(
@@ -107,6 +147,7 @@ export default function SettingsScreen() {
     [userDocRef, show]
   );
 
+  // ---- Legacy/global push + email toggles (preserved) ----
   const onTogglePush = useCallback(
     async (next: boolean) => {
       setPushOptIn(next);
@@ -146,6 +187,66 @@ export default function SettingsScreen() {
       }
     },
     [show]
+  );
+
+  // ✅ Daily outfit reminder toggle (register token + schedule/cancel)
+  const onToggleDailyOutfit = useCallback(
+    async (next: boolean) => {
+      setNotifyDailyOutfit(next);
+      if (!uid) return;
+
+      await savePatch({ notifyDailyOutfit: next });
+
+      if (next) {
+        const token = await registerAndStorePushToken();
+        if (!token) {
+          show("Notifications are disabled. Enable them in device settings.");
+          // revert the toggle & saved value
+          setNotifyDailyOutfit(false);
+          await savePatch({ notifyDailyOutfit: false });
+          return;
+        }
+        await scheduleDailyOutfitNotification(8, 0);
+        show("Daily 8am outfit reminder scheduled");
+        const s = await getPermissionStatus();
+        setPermStatus(s);
+      } else {
+        await cancelDailyOutfitNotification();
+        show("Daily outfit reminder turned off");
+      }
+    },
+    [savePatch, show, uid]
+  );
+
+  // ✅ Laundry reminder toggle (persist only; scheduling to be added later)
+  const onToggleLaundry = useCallback(
+    async (next: boolean) => {
+      setNotifyLaundry(next);
+      await savePatch({ notifyLaundry: next });
+      show(next ? "Laundry reminders enabled" : "Laundry reminders disabled");
+    },
+    [savePatch, show]
+  );
+
+  // ✅ Quiet hours edits (validate HH:mm and persist)
+  const onChangeQuietStart = useCallback(
+    async (v: string) => {
+      setQuietStart(v);
+      if (!isValidHHmm(v)) return;
+      await savePatch({ quietHours: { start: v, end: quietEnd } });
+      show(`Quiet hours start set to ${v}`);
+    },
+    [quietEnd, savePatch, show]
+  );
+
+  const onChangeQuietEnd = useCallback(
+    async (v: string) => {
+      setQuietEnd(v);
+      if (!isValidHHmm(v)) return;
+      await savePatch({ quietHours: { start: quietStart, end: v } });
+      show(`Quiet hours end set to ${v}`);
+    },
+    [quietStart, savePatch, show]
   );
 
   // Export data (profile, favorites, savedOutfits, wardrobe items)
@@ -280,9 +381,19 @@ export default function SettingsScreen() {
       {/* ---------- Notifications & Email ---------- */}
       <Text style={styles.sectionTitle}>Notifications & Email</Text>
       <View style={styles.card}>
+        {/* In-app banner if notifications are denied at OS level */}
+        {permStatus === "denied" && (
+          <View style={styles.banner}>
+            <Text style={styles.bannerText}>
+              Notifications are turned off for Wardrobe Savvy. Enable them in your device settings to get reminders.
+            </Text>
+          </View>
+        )}
+
+        {/* Legacy/global toggles (preserved) */}
         <SettingRow
           label="Push notifications"
-          description="Get reminders and smart suggestions"
+          description="Global opt-in for app notifications"
           value={pushOptIn}
           onValueChange={onTogglePush}
           disabled={loading}
@@ -296,6 +407,57 @@ export default function SettingsScreen() {
           disabled={loading}
           testID="setting-email"
         />
+
+        {/* New: Daily outfit + Laundry toggles */}
+        <View style={styles.divider} />
+        <Text style={styles.cardTitle}>Reminders</Text>
+        <Text style={styles.cardSubtitle}>Daily outfit and laundry reminders</Text>
+
+        <SettingRow
+          label="Daily 8am outfit reminder"
+          description="Get a smart outfit pick every morning"
+          value={notifyDailyOutfit}
+          onValueChange={onToggleDailyOutfit}
+          disabled={loading}
+          testID="setting-daily-outfit"
+        />
+
+        <SettingRow
+          label="Laundry reminders"
+          description="Get gentle nudges to keep your wardrobe ready"
+          value={notifyLaundry}
+          onValueChange={onToggleLaundry}
+          disabled={loading}
+          testID="setting-laundry"
+        />
+
+        {/* Quiet Hours */}
+        <View style={[styles.divider, { marginTop: 12 }]} />
+        <Text style={styles.cardTitle}>Quiet Hours</Text>
+        <Text style={styles.cardSubtitle}>We’ll avoid sending non-urgent pushes during these times (local time)</Text>
+
+        <View style={styles.row}>
+          <Text style={styles.smallLabel}>Start (HH:mm)</Text>
+          <TextInput
+            style={styles.input}
+            value={quietStart}
+            onChangeText={onChangeQuietStart}
+            placeholder="22:00"
+            keyboardType="numbers-and-punctuation"
+            autoCapitalize="none"
+          />
+        </View>
+        <View style={styles.row}>
+          <Text style={styles.smallLabel}>End (HH:mm)</Text>
+          <TextInput
+            style={styles.input}
+            value={quietEnd}
+            onChangeText={onChangeQuietEnd}
+            placeholder="06:00"
+            keyboardType="numbers-and-punctuation"
+            autoCapitalize="none"
+          />
+        </View>
       </View>
 
       {/* ---------- Your Data ---------- */}
@@ -341,7 +503,7 @@ async function cascadeDeleteUser(uid: string) {
   const deleteImageIfPossible = async (imageUrl?: string) => {
     if (!imageUrl) return;
     try {
-      const ref = storageRef(storage, imageUrl); // works for gs:// or https download URLs
+      const ref = storageRef(storage, imageUrl); // works for gs://; https URLs may throw and be ignored below
       await deleteObject(ref);
     } catch {
       // ignore if not a Firebase Storage URL/path
@@ -381,11 +543,56 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "#e7e7e7",
+    paddingBottom: 8,
   },
-  cardTitle: { fontSize: 16, fontWeight: "700", color: "#111", paddingHorizontal: 16, paddingTop: 14 },
-  cardSubtitle: { fontSize: 13, color: "#666", paddingHorizontal: 16, paddingBottom: 8 },
-  pickerWrap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#eee" },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#111",
+    paddingHorizontal: 16,
+    paddingTop: 14,
+  },
+  cardSubtitle: {
+    fontSize: 13,
+    color: "#666",
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  pickerWrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#eee",
+  },
   link: { fontSize: 15, fontWeight: "700", color: "#1e88e5" },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  centerText: { fontSize: 16, color: "#333" },
+  centerText: { color: "#666", fontSize: 16 },
+
+  // New push styles
+  banner: { backgroundColor: "#442222", padding: 10, borderRadius: 8, marginHorizontal: 12, marginTop: 12 },
+  bannerText: { color: "#ffdddd", fontSize: 13 },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#eee",
+    marginHorizontal: 12,
+    marginTop: 8,
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    marginTop: 8,
+    paddingHorizontal: 16,
+  },
+  smallLabel: { color: "#444", fontSize: 14, width: 150 },
+  input: {
+    backgroundColor: "#f3f3f3",
+    color: "#111",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    minWidth: 110,
+    textAlign: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "#ddd",
+  },
 });

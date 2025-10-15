@@ -140,6 +140,12 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("WardrobeInsights")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
+        {/* ✅ NEW: Budget Tracker entry point */}
+        <SecondaryButton
+          title="💸 Budget Tracker"
+          onPress={() => navigation.navigate("BudgetTracker")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
         <SecondaryButton
           title="❤️ Favorites"
           onPress={() => navigation.navigate("Favorites")}

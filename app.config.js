@@ -6,21 +6,20 @@ import "dotenv/config";
  * - Adds explicit `owner` so Expo proxy redirect = https://auth.expo.io/@<owner>/<slug>
  * - Keeps custom scheme `wardrobesavvy` for native deep links (Android/iOS builds)
  * - Reads Google OAuth client IDs from EXPO_PUBLIC_* env vars
- * - Leaves Firebase Analytics path selectable via plugins (commented)
  */
 
 export default {
   expo: {
     name: "wardrobe-savvy",
     slug: "wardrobe-savvy",
-    owner: "bresolus", // ✅ ensures stable Expo redirect URI
+    owner: "bresolus", // ensures stable Expo redirect URI
     version: "1.1.17",
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
     newArchEnabled: true,
 
-    // ✅ Deep links like wardrobesavvy://auth
+    // Deep links like wardrobesavvy://suggestions
     scheme: "wardrobesavvy",
 
     // Smaller/faster installs
@@ -32,8 +31,6 @@ export default {
     // EAS Update channel
     updates: {
       url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539",
-      // checkAutomatically: "ON_LOAD",
-      // fallbackToCacheTimeout: 0,
     },
 
     splash: {
@@ -59,12 +56,8 @@ export default {
         },
       ],
 
-      // ----- Analytics OPTIONS (choose ONE; keep commented if unused) -----
-      // Option A) Native Firebase Analytics (requires prebuild)
-      // ["@react-native-firebase/app"],
-      // ["@react-native-firebase/analytics"],
-      // ["expo-build-properties", { ios: { useFrameworks: "static", deploymentTarget: "13.0" } }],
-      // Option B) Firebase JS SDK Analytics (no plugin; works in Expo Go)
+      // Notifications plugin (required for native push)
+      "expo-notifications",
     ],
 
     ios: {
@@ -72,7 +65,7 @@ export default {
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       usesAppleSignIn: true,
 
-      // ✅ EAS will inject path through env; local fallback included
+      // EAS injects path via env; local fallback included
       googleServicesFile:
         process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
 
@@ -86,7 +79,6 @@ export default {
         NSLocationWhenInUseUsageDescription:
           "Wardrobe Savvy uses your location to fetch weather and suggest appropriate outfits.",
         ITSAppUsesNonExemptEncryption: false,
-        // LSApplicationQueriesSchemes: ["google", "comgooglechrome"], // optional
       },
     },
 
@@ -98,21 +90,20 @@ export default {
       },
       edgeToEdgeEnabled: true,
 
-      // ✅ EAS will inject path through env; local fallback included
+      // EAS injects path via env; local fallback included
       googleServicesFile:
         process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
 
       permissions: [
         "INTERNET",
         "CAMERA",
-        // Android 13+ media permission
         "android.permission.READ_MEDIA_IMAGES",
-        // Location
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS", // Android 13+ permission prompt
       ],
 
-      // ✅ Deep-link intent for OAuth return (native builds)
+      // Deep-link intent for OAuth return + app routes (native builds)
       intentFilters: [
         {
           action: "VIEW",
@@ -121,6 +112,12 @@ export default {
         },
       ],
     },
+
+    // (Optional) Android notification styling
+    // notification: {
+    //   icon: "./assets/notification-icon.png",
+    //   color: "#111827"
+    // },
 
     web: {
       favicon: "./assets/favicon.png",
@@ -140,27 +137,25 @@ export default {
       // RevenueCat
       REVENUECAT_ANDROID_API_KEY:
         process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY,
-      REVENUECAT_IOS_API_KEY: process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
+      REVENUECAT_IOS_API_KEY:
+        process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
 
       // Weather
       EXPO_PUBLIC_OPENWEATHER_API_KEY:
         process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
-      OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY, // legacy alias
+      OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
 
-      // ---------- Google OAuth Client IDs ----------
-      // Expo Go / proxy (Web OAuth client with redirect https://auth.expo.io/@datblackndgold/wardrobe-savvy)
+      // Google OAuth Client IDs
       GOOGLE_EXPO_CLIENT_ID:
         process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID || "",
-      // Native builds
       GOOGLE_ANDROID_CLIENT_ID:
         process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "",
       GOOGLE_IOS_CLIENT_ID:
         process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "",
-      // Optional: if you also target web
       GOOGLE_WEB_CLIENT_ID:
         process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "",
 
-      // EAS project id
+      // EAS project id (used by getExpoPushTokenAsync)
       eas: { projectId: "344b8eee-6f5e-428b-b32e-ccf851778539" },
     },
   },

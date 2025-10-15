@@ -344,4 +344,41 @@ export const savedOutfitsCollectionRef = (uid: string) =>
 export const savedOutfitDocRef = (uid: string, outfitId: string) =>
   doc(db, "users", uid, "savedOutfits", outfitId);
 
+/** ============================================================================
+ *  Wardrobe Items — convenience refs/types (used by Budget Tracker CPW)
+ * ============================================================================ */
+export type WardrobeItemDoc = {
+  id?: string;
+  name?: string;
+  category?: string;
+  color?: string;
+  imageUrl?: string;
+  wearCount?: number; // used for CPW
+};
+
+export const wardrobeItemDocRef = (itemId: string) => doc(db, "wardrobeItems", itemId);
+
+/** ============================================================================
+ *  Budget Tracker — types & convenience refs
+ *  users/{uid}/purchases/{purchaseId}
+ * ============================================================================ */
+export type PurchaseDoc = {
+  itemId: string;               // wardrobeItems doc id
+  itemRefPath: string;          // e.g. "wardrobeItems/<id>"
+  priceCents: number;           // store as integer cents
+  currency: string;             // e.g. "USD"
+  store?: string;
+  purchaseDate: Timestamp;
+  notes?: string;
+  category?: string;            // denormalized from item when saved
+  createdAt?: FieldValue | Timestamp;
+  updatedAt?: FieldValue | Timestamp;
+};
+
+export const purchasesCollectionRef = (uid: string) =>
+  collection(db, "users", uid, "purchases");
+
+export const purchaseDocRef = (uid: string, purchaseId: string) =>
+  doc(db, "users", uid, "purchases", purchaseId);
+
 export default app;
