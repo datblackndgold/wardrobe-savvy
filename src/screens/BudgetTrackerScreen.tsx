@@ -14,6 +14,10 @@ import {
   Modal,
   ActionSheetIOS,
   Vibration,
+  KeyboardAvoidingView,
+  Keyboard,
+  TouchableWithoutFeedback,
+  ScrollView,
 } from "react-native";
 import {
   doc,
@@ -33,6 +37,7 @@ import {
 import { auth, db } from "../firebase";
 import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type PurchaseDoc = {
   id?: string;
@@ -105,6 +110,8 @@ function notify(msg: string) {
 
 export default function BudgetTrackerScreen() {
   const uid = auth.currentUser?.uid;
+  const insets = useSafeAreaInsets();
+
   const [monthAnchor, setMonthAnchor] = useState<Date>(startOfMonth(new Date()));
   const [loading, setLoading] = useState(true);
   const [purchases, setPurchases] = useState<PurchaseDoc[]>([]);
@@ -667,196 +674,247 @@ export default function BudgetTrackerScreen() {
       </View>
 
       {/* Quick Add Modal */}
-      <Modal visible={addingQuick} transparent animationType="slide" onRequestClose={() => setAddingQuick(false)}>
-        <View style={styles.modalWrap}>
-          <View style={styles.modalCard}>
-            <Text style={styles.h2}>Add Purchase</Text>
+      <Modal
+        visible={addingQuick}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAddingQuick(false)}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View style={styles.modalWrap}>
+              <View style={[styles.modalCard, { maxHeight: "90%", paddingBottom: 12 + insets.bottom }]}>
+                <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+                  <Text style={styles.h2}>Add Purchase</Text>
 
-            <Text style={styles.label}>Item ID</Text>
-            <TextInput
-              placeholder="wardrobe item id"
-              value={quick.itemId}
-              onChangeText={(t) => setQuick((s) => ({ ...s, itemId: t }))}
-              style={styles.input}
-              autoCapitalize="none"
-            />
+                  <Text style={styles.label}>Item ID</Text>
+                  <TextInput
+                    placeholder="wardrobe item id"
+                    value={quick.itemId}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, itemId: t }))}
+                    style={styles.input}
+                    autoCapitalize="none"
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Price</Text>
-            <TextInput
-              placeholder="e.g., 24.99"
-              keyboardType="decimal-pad"
-              value={quick.price}
-              onChangeText={(t) => setQuick((s) => ({ ...s, price: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Price</Text>
+                  <TextInput
+                    placeholder="e.g., 24.99"
+                    keyboardType="decimal-pad"
+                    value={quick.price}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, price: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Currency</Text>
-            <TextInput
-              placeholder="USD"
-              autoCapitalize="characters"
-              value={quick.currency}
-              onChangeText={(t) => setQuick((s) => ({ ...s, currency: t.toUpperCase() }))}
-              style={styles.input}
-              maxLength={4}
-            />
+                  <Text style={styles.label}>Currency</Text>
+                  <TextInput
+                    placeholder="USD"
+                    autoCapitalize="characters"
+                    value={quick.currency}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, currency: t.toUpperCase() }))}
+                    style={styles.input}
+                    maxLength={4}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Store</Text>
-            <TextInput
-              placeholder="e.g., Zara"
-              value={quick.store}
-              onChangeText={(t) => setQuick((s) => ({ ...s, store: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Store</Text>
+                  <TextInput
+                    placeholder="e.g., Zara"
+                    value={quick.store}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, store: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Date</Text>
-            <TextInput
-              placeholder="YYYY-MM-DD"
-              value={quick.dateISO}
-              onChangeText={(t) => setQuick((s) => ({ ...s, dateISO: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Date</Text>
+                  <TextInput
+                    placeholder="YYYY-MM-DD"
+                    value={quick.dateISO}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, dateISO: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              placeholder="optional"
-              value={quick.notes}
-              onChangeText={(t) => setQuick((s) => ({ ...s, notes: t }))}
-              style={[styles.input, { height: 70 }]}
-              multiline
-            />
+                  <Text style={styles.label}>Notes</Text>
+                  <TextInput
+                    placeholder="optional"
+                    value={quick.notes}
+                    onChangeText={(t) => setQuick((s) => ({ ...s, notes: t }))}
+                    style={[styles.input, { height: 70, textAlignVertical: "top" }]}
+                    multiline
+                    returnKeyType="done"
+                    onSubmitEditing={addQuickPurchase}
+                  />
 
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 8 }}>
-              <TouchableOpacity onPress={() => setAddingQuick(false)} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
-                <Text style={styles.actionTxt}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={addQuickPurchase} style={[styles.actionBtn, { marginLeft: 8 }]}>
-                <Text style={styles.actionTxt}>Save</Text>
-              </TouchableOpacity>
+                  <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 12 }}>
+                    <TouchableOpacity onPress={() => setAddingQuick(false)} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
+                      <Text style={styles.actionTxt}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={addQuickPurchase} style={[styles.actionBtn, { marginLeft: 8 }]}>
+                      <Text style={styles.actionTxt}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </ScrollView>
+              </View>
             </View>
-          </View>
-        </View>
+          </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Edit Modal */}
-      <Modal visible={editing.open} transparent animationType="slide" onRequestClose={() => setEditing((s) => ({ ...s, open: false }))}>
-        <View style={styles.modalWrap}>
-          <View style={styles.modalCard}>
-            <Text style={styles.h2}>Edit Purchase</Text>
+      <Modal
+        visible={editing.open}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditing((s) => ({ ...s, open: false }))}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View style={styles.modalWrap}>
+              <View style={[styles.modalCard, { maxHeight: "90%", paddingBottom: 12 + insets.bottom }]}>
+                <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+                  <Text style={styles.h2}>Edit Purchase</Text>
 
-            <Text style={styles.label}>Item ID</Text>
-            <TextInput value={editing.itemId} editable={false} style={[styles.input, { backgroundColor: "#f1f1f1" }]} />
+                  <Text style={styles.label}>Item ID</Text>
+                  <TextInput value={editing.itemId} editable={false} style={[styles.input, { backgroundColor: "#f1f1f1" }]} />
 
-            <Text style={styles.label}>Price</Text>
-            <TextInput
-              placeholder="e.g., 24.99"
-              keyboardType="decimal-pad"
-              value={editing.price}
-              onChangeText={(t) => setEditing((s) => ({ ...s, price: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Price</Text>
+                  <TextInput
+                    placeholder="e.g., 24.99"
+                    keyboardType="decimal-pad"
+                    value={editing.price}
+                    onChangeText={(t) => setEditing((s) => ({ ...s, price: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Currency</Text>
-            <TextInput
-              placeholder="USD"
-              autoCapitalize="characters"
-              value={editing.currency}
-              onChangeText={(t) => setEditing((s) => ({ ...s, currency: t.toUpperCase() }))}
-              style={styles.input}
-              maxLength={4}
-            />
+                  <Text style={styles.label}>Currency</Text>
+                  <TextInput
+                    placeholder="USD"
+                    autoCapitalize="characters"
+                    value={editing.currency}
+                    onChangeText={(t) => setEditing((s) => ({ ...s, currency: t.toUpperCase() }))}
+                    style={styles.input}
+                    maxLength={4}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Store</Text>
-            <TextInput
-              placeholder="e.g., Zara"
-              value={editing.store}
-              onChangeText={(t) => setEditing((s) => ({ ...s, store: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Store</Text>
+                  <TextInput
+                    placeholder="e.g., Zara"
+                    value={editing.store}
+                    onChangeText={(t) => setEditing((s) => ({ ...s, store: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Date</Text>
-            <TextInput
-              placeholder="YYYY-MM-DD"
-              value={editing.dateISO}
-              onChangeText={(t) => setEditing((s) => ({ ...s, dateISO: t }))}
-              style={styles.input}
-            />
+                  <Text style={styles.label}>Date</Text>
+                  <TextInput
+                    placeholder="YYYY-MM-DD"
+                    value={editing.dateISO}
+                    onChangeText={(t) => setEditing((s) => ({ ...s, dateISO: t }))}
+                    style={styles.input}
+                    returnKeyType="next"
+                  />
 
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              placeholder="optional"
-              value={editing.notes}
-              onChangeText={(t) => setEditing((s) => ({ ...s, notes: t }))}
-              style={[styles.input, { height: 70 }]}
-              multiline
-            />
+                  <Text style={styles.label}>Notes</Text>
+                  <TextInput
+                    placeholder="optional"
+                    value={editing.notes}
+                    onChangeText={(t) => setEditing((s) => ({ ...s, notes: t }))}
+                    style={[styles.input, { height: 70, textAlignVertical: "top" }]}
+                    multiline
+                    returnKeyType="done"
+                    onSubmitEditing={saveEdit}
+                  />
 
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 8 }}>
-              <TouchableOpacity onPress={() => setEditing((s) => ({ ...s, open: false }))} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
-                <Text style={styles.actionTxt}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={saveEdit} style={[styles.actionBtn, { marginLeft: 8 }]}>
-                <Text style={styles.actionTxt}>Save</Text>
-              </TouchableOpacity>
+                  <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 12 }}>
+                    <TouchableOpacity onPress={() => setEditing((s) => ({ ...s, open: false }))} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
+                      <Text style={styles.actionTxt}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={saveEdit} style={[styles.actionBtn, { marginLeft: 8 }]}>
+                      <Text style={styles.actionTxt}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </ScrollView>
+              </View>
             </View>
-          </View>
-        </View>
+          </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Currency Settings Modal */}
-      <Modal visible={settingsOpen} transparent animationType="fade" onRequestClose={() => setSettingsOpen(false)}>
-        <View style={styles.modalWrap}>
-          <View style={styles.modalCard}>
-            <Text style={styles.h2}>Currency Settings</Text>
+      <Modal
+        visible={settingsOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSettingsOpen(false)}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View style={styles.modalWrap}>
+              <View style={[styles.modalCard, { maxHeight: "90%", paddingBottom: 12 + insets.bottom }]}>
+                <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+                  <Text style={styles.h2}>Currency Settings</Text>
 
-            <Text style={styles.label}>Preferred Currency</Text>
-            <TextInput
-              placeholder="USD"
-              autoCapitalize="characters"
-              value={prefCurrency}
-              onChangeText={(t) => setPrefCurrency(t.toUpperCase())}
-              style={styles.input}
-              maxLength={4}
-            />
+                  <Text style={styles.label}>Preferred Currency</Text>
+                  <TextInput
+                    placeholder="USD"
+                    autoCapitalize="characters"
+                    value={prefCurrency}
+                    onChangeText={(t) => setPrefCurrency(t.toUpperCase())}
+                    style={styles.input}
+                    maxLength={4}
+                    returnKeyType="done"
+                  />
 
-            <Text style={[styles.label, { marginTop: 6 }]}>
-              Rates to {prefCurrency || "USD"} (1 unit → preferred)
-            </Text>
+                  <Text style={[styles.label, { marginTop: 6 }]}>
+                    Rates to {prefCurrency || "USD"} (1 unit → preferred)
+                  </Text>
 
-            {currencyKeys.filter((c) => c !== (prefCurrency || "USD").toUpperCase()).length === 0 ? (
-              <Text style={styles.muted}>No other currencies detected this month.</Text>
-            ) : (
-              currencyKeys
-                .filter((c) => c !== (prefCurrency || "USD").toUpperCase())
-                .map((cur) => (
-                  <View key={cur} style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
-                    <Text style={{ width: 56, fontWeight: "700" }}>{cur}</Text>
-                    <TextInput
-                      placeholder="e.g., 1.08"
-                      keyboardType="decimal-pad"
-                      value={String(fxMap[cur] ?? "")}
-                      onChangeText={(t) =>
-                        setFxMap((m) => ({ ...m, [cur]: t === "" ? ("" as any) : Number(t) }))
-                      }
-                      style={[styles.input, { flex: 1 }]}
-                    />
+                  {currencyKeys.filter((c) => c !== (prefCurrency || "USD").toUpperCase()).length === 0 ? (
+                    <Text style={styles.muted}>No other currencies detected this month.</Text>
+                  ) : (
+                    currencyKeys
+                      .filter((c) => c !== (prefCurrency || "USD").toUpperCase())
+                      .map((cur) => (
+                        <View key={cur} style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
+                          <Text style={{ width: 56, fontWeight: "700" }}>{cur}</Text>
+                          <TextInput
+                            placeholder="e.g., 1.08"
+                            keyboardType="decimal-pad"
+                            value={String(fxMap[cur] ?? "")}
+                            onChangeText={(t) =>
+                              setFxMap((m) => ({ ...m, [cur]: t === "" ? ("" as any) : Number(t) }))
+                            }
+                            style={[styles.input, { flex: 1 }]}
+                            returnKeyType="done"
+                          />
+                        </View>
+                      ))
+                  )}
+
+                  <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 8 }}>
+                    <TouchableOpacity onPress={() => setSettingsOpen(false)} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
+                      <Text style={styles.actionTxt}>Close</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={saveCurrencySettings} style={[styles.actionBtn, { marginLeft: 8 }]}>
+                      <Text style={styles.actionTxt}>Save</Text>
+                    </TouchableOpacity>
                   </View>
-                ))
-            )}
 
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", marginTop: 8 }}>
-              <TouchableOpacity onPress={() => setSettingsOpen(false)} style={[styles.actionBtn, { backgroundColor: "#999" }]}>
-                <Text style={styles.actionTxt}>Close</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={saveCurrencySettings} style={[styles.actionBtn, { marginLeft: 8 }]}>
-                <Text style={styles.actionTxt}>Save</Text>
-              </TouchableOpacity>
+                  <Text style={[styles.muted, { marginTop: 8 }]}>
+                    Example: if 1 EUR ≈ 1.08 {prefCurrency}, enter 1.08 for EUR.
+                  </Text>
+                </ScrollView>
+              </View>
             </View>
-
-            <Text style={[styles.muted, { marginTop: 8 }]}>
-              Example: if 1 EUR ≈ 1.08 {prefCurrency}, enter 1.08 for EUR.
-            </Text>
-          </View>
-        </View>
+          </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

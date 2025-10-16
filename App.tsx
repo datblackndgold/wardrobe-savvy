@@ -40,6 +40,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications"; // ✅ Push tap handling
+import * as NavigationBar from "expo-navigation-bar"; // ✅ Android system nav bar inset
 import * as Font from "expo-font";
 WebBrowser.maybeCompleteAuthSession();
 
@@ -71,7 +72,14 @@ import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
 import type { RootStackParamList } from "./src/navigation/types.ts";
 import Constants from "expo-constants";
 import { getRememberMe } from "./src/utils/rememberMe.ts";
-import { initPushFlow } from "./src/utils/push.ts"; // ✅ register token + schedule if enabled
+import {
+  initPushFlow,                           // register token + schedule if enabled
+  cancelDailyOutfitNotification,          // logout cleanup
+  cancelLaundryReminders,                 // logout cleanup
+  saveUserSettings,                       // clear token on logout / sync
+  getPermissionStatus,                    // app-state sync
+  registerAndStorePushToken,              // app-state sync
+} from "./src/utils/push.ts";
 
 let Purchases: any = null;
 try {
@@ -253,6 +261,7 @@ function AuthGate() {
   const [user, setUser] = useState<User | null>(null);
   const { rcReady } = useContext(RCContext);
   const scheme = useColorScheme();
+  const prevUidRef = useRef<string | null>(null);
 
   // These used to be below a conditional return; keep them here to preserve hook order.
   const SavedOutfitsWrapper = useCallback(
@@ -266,8 +275,21 @@ function AuthGate() {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u ?? null);
-      setReady(true);
+      (async () => {
+        // If just signed OUT, clean up schedules and clear token in Firestore
+        if (!u && prevUidRef.current) {
+          try {
+            await cancelDailyOutfitNotification();
+            await cancelLaundryReminders();
+            await saveUserSettings(prevUidRef.current, { expoPushToken: null } as any);
+          } catch (e) {
+            console.warn("[Push] logout cleanup failed:", e);
+          }
+        }
+        prevUidRef.current = u?.uid ?? null;
+        setUser(u ?? null);
+        setReady(true);
+      })();
     });
     return unsub;
   }, []);
@@ -454,6 +476,16 @@ export default function App() {
     })();
   }, []);
 
+  // ✅ Android system nav bar: inset + transparent + matching icon style
+  useEffect(() => {
+    if (Platform.OS === "android") {
+      NavigationBar.setBehaviorAsync("inset-swipe").catch(() => {});
+      NavigationBar.setBackgroundColorAsync("transparent").catch(() => {});
+      // Match icon contrast with your theme background
+      NavigationBar.setButtonStyleAsync(colorScheme === "dark" ? "light" : "dark").catch(() => {});
+    }
+  }, [colorScheme]);
+
   // ✅ Global listener: when a user taps a push notification, open its deep link
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener(
@@ -468,6 +500,48 @@ export default function App() {
         }
       }
     );
+    return () => sub.remove();
+  }, []);
+
+  // ✅ Cold-start handling: if app launched from a tapped notification
+  useEffect(() => {
+    (async () => {
+      try {
+        const last = await Notifications.getLastNotificationResponseAsync();
+        const deepLink =
+          last?.notification?.request?.content?.data?.deepLink as
+            | string
+            | undefined;
+        if (deepLink) {
+          Linking.openURL(deepLink).catch((e) =>
+            console.warn("[Push] initial deep link open failed:", e)
+          );
+        }
+      } catch (e) {
+        console.warn("[Push] getLastNotificationResponseAsync failed:", e);
+      }
+    })();
+  }, []);
+
+  // ✅ App-state sync: if user toggled notifications in OS settings, keep Firestore token in sync and (re)schedule
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", async (state) => {
+      if (state !== "active") return;
+      const user = auth.currentUser;
+      if (!user) return;
+
+      try {
+        const status = await getPermissionStatus();
+        if (status !== "granted") {
+          await saveUserSettings(user.uid, { expoPushToken: null } as any);
+        } else {
+          await registerAndStorePushToken();
+          await initPushFlow(); // re-apply saved preferences (e.g., notifyDailyOutfit)
+        }
+      } catch (e) {
+        console.warn("[Push] app-state permission sync failed:", e);
+      }
+    });
     return () => sub.remove();
   }, []);
 

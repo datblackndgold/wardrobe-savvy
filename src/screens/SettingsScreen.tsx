@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View, TextInput } from "react-native";
 import { Picker } from "@react-native-picker/picker";
+import { useFocusEffect } from "@react-navigation/native";
 
 // ✅ Singletons
 import { auth, db, storage } from "../firebase";
@@ -18,6 +19,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
   where,
@@ -38,10 +40,10 @@ import {
 // Types
 export type UserSettings = {
   appearance?: "system" | "light" | "dark";
-  pushOptIn?: boolean;        // legacy/global opt-in (preserved)
+  pushOptIn?: boolean; // legacy/global opt-in (preserved)
   emailOptIn?: boolean;
   notifyDailyOutfit?: boolean; // new
-  notifyLaundry?: boolean;     // new
+  notifyLaundry?: boolean; // new
   quietHours?: { start: string; end: string }; // new
 };
 
@@ -71,37 +73,42 @@ export default function SettingsScreen() {
   const [rememberMe, setRememberMeState] = useState<boolean>(true);
   const [rememberLoading, setRememberLoading] = useState<boolean>(true);
 
-  // Load cloud settings
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        if (!uid) return;
-        const userRef = doc(db, "users", uid);
-        const snap = await getDoc(userRef);
-        if (mounted && snap.exists()) {
-          const data = snap.data() as UserSettings & Record<string, unknown>;
-          setAppearance((data.appearance as any) || "system");
-          setPushOptIn(Boolean(data.pushOptIn));
-          setEmailOptIn(Boolean(data.emailOptIn));
+  const userDocRef = useMemo(() => (uid ? doc(db, "users", uid) : null), [uid]);
 
-          // New push settings
-          setNotifyDailyOutfit(Boolean(data.notifyDailyOutfit));
-          setNotifyLaundry(Boolean(data.notifyLaundry));
-          const qs = (data.quietHours as any)?.start ?? "22:00";
-          const qe = (data.quietHours as any)?.end ?? "06:00";
-          setQuietStart(isValidHHmm(qs) ? qs : "22:00");
-          setQuietEnd(isValidHHmm(qe) ? qe : "06:00");
+  // 🔄 Live-sync settings from Firestore (reflects changes instantly)
+  useEffect(() => {
+    if (!uid) {
+      setLoading(false);
+      return;
+    }
+    const ref = doc(db, "users", uid);
+    let first = true;
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          if (first) setLoading(false);
+          first = false;
+          return;
         }
-      } catch (e) {
-        console.warn("Failed to load settings", e);
-      } finally {
-        if (mounted) setLoading(false);
+        const data = snap.data() as UserSettings & Record<string, unknown>;
+        setAppearance((data.appearance as any) || "system");
+        setPushOptIn(Boolean(data.pushOptIn));
+        setEmailOptIn(Boolean(data.emailOptIn));
+        setNotifyDailyOutfit(Boolean(data.notifyDailyOutfit));
+        setNotifyLaundry(Boolean(data.notifyLaundry));
+        const qs = (data.quietHours as any)?.start ?? "22:00";
+        const qe = (data.quietHours as any)?.end ?? "06:00";
+        setQuietStart(isValidHHmm(qs) ? qs : "22:00");
+        setQuietEnd(isValidHHmm(qe) ? qe : "06:00");
+        if (first) setLoading(false);
+        first = false;
+      },
+      () => {
+        if (first) setLoading(false);
       }
-    })();
-    return () => {
-      mounted = false;
-    };
+    );
+    return () => unsub();
   }, [uid]);
 
   // Load local Remember Me preference
@@ -132,7 +139,19 @@ export default function SettingsScreen() {
     })();
   }, []);
 
-  const userDocRef = useMemo(() => (uid ? doc(db, "users", uid) : null), [uid]);
+  // Refresh permission banner when this screen gains focus
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      (async () => {
+        const s = await getPermissionStatus();
+        if (alive) setPermStatus(s);
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [])
+  );
 
   const savePatch = useCallback(
     async (patch: Partial<UserSettings>) => {
@@ -189,7 +208,11 @@ export default function SettingsScreen() {
     [show]
   );
 
-  // ✅ Daily outfit reminder toggle (register token + schedule/cancel)
+  /**
+   * ✅ Daily outfit reminder toggle
+   * - Persist the user's intent even if OS permission is denied (so it auto-enables later).
+   * - If permission is granted and we got a token, schedule immediately.
+   */
   const onToggleDailyOutfit = useCallback(
     async (next: boolean) => {
       setNotifyDailyOutfit(next);
@@ -197,23 +220,26 @@ export default function SettingsScreen() {
 
       await savePatch({ notifyDailyOutfit: next });
 
-      if (next) {
-        const token = await registerAndStorePushToken();
-        if (!token) {
-          show("Notifications are disabled. Enable them in device settings.");
-          // revert the toggle & saved value
-          setNotifyDailyOutfit(false);
-          await savePatch({ notifyDailyOutfit: false });
-          return;
-        }
-        await scheduleDailyOutfitNotification(8, 0);
-        show("Daily 8am outfit reminder scheduled");
-        const s = await getPermissionStatus();
-        setPermStatus(s);
-      } else {
+      if (!next) {
         await cancelDailyOutfitNotification();
         show("Daily outfit reminder turned off");
+        return;
       }
+
+      // Try to register now (may be null if OS permission is denied)
+      const token = await registerAndStorePushToken();
+      if (!token) {
+        show("Notifications are off in system settings. Once enabled, we’ll turn this on automatically.");
+        // IMPORTANT: Do NOT revert the toggle; keep intent saved.
+        const s = await getPermissionStatus();
+        setPermStatus(s);
+        return;
+      }
+
+      await scheduleDailyOutfitNotification(8, 0);
+      show("Daily 8am outfit reminder scheduled");
+      const s = await getPermissionStatus();
+      setPermStatus(s);
     },
     [savePatch, show, uid]
   );
