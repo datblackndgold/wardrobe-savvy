@@ -54,19 +54,19 @@ const firebaseConfig = {
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 /** ============================================================================
- *  Load RN auth persistence helper without breaking Metro
- *  - Avoids static import of "firebase/auth/react-native"
+ *  Get RN persistence helper (dynamic require so TS/Metro don't choke on subpaths)
+ *  - The helper ships under @firebase/auth/dist/rn in firebase@11.x
+ *  - We purposely avoid a static import to prevent TS “cannot find module” errors
  * ============================================================================ */
-function loadReactNativePersistence():
-  | ((storage: typeof AsyncStorage) => import("firebase/auth").Persistence)
+function getRNPersistenceFactory():
+  | ((storage: typeof AsyncStorage) => any /* Persistence */)
   | null {
   try {
-    // Use eval to keep Metro from trying to statically resolve the subpath.
-    const req = eval("require") as NodeRequire;
-    const mod = req("firebase/auth/react-native");
-    return typeof mod?.getReactNativePersistence === "function"
-      ? mod.getReactNativePersistence
-      : null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // @ts-ignore - internal path, typings not published
+    const rn = require("@firebase/auth/dist/rn/index.js");
+    const fn = rn?.getReactNativePersistence;
+    return typeof fn === "function" ? fn : null;
   } catch {
     return null;
   }
@@ -85,7 +85,7 @@ try {
     authInstance = getAuth(app);
     console.log("[Auth] Web environment detected; using default web auth");
   } else {
-    const getRNPersistence = loadReactNativePersistence();
+    const getRNPersistence = getRNPersistenceFactory();
     if (getRNPersistence) {
       authInstance = initializeAuth(app, {
         persistence: getRNPersistence(AsyncStorage),
@@ -95,7 +95,7 @@ try {
       authInstance = initializeAuth(app);
       console.warn(
         "[Auth] RN persistence helper not found. Using in-memory persistence. " +
-          "Install/verify '@react-native-async-storage/async-storage' and Firebase RN helper."
+          "Ensure 'firebase' >= 11 and '@react-native-async-storage/async-storage' are installed."
       );
     }
   }
@@ -310,11 +310,8 @@ export async function runBatchedWrite<T>(
 }
 
 /** ============================================================================
- *  Saved Outfits 2.0 — optional helper types & refs
- *  (kept here for convenient imports across the app)
+ *  Saved Outfits 2.0 — helper types & refs
  * ============================================================================ */
-
-// Minimal item and saved-outfit doc shapes (keep in sync with saveOutfit.ts)
 export type SavedOutfitItem = {
   id: string;
   imageUrl: string;
@@ -337,7 +334,6 @@ export type SavedOutfitDoc = {
   schemaVersion: number;    // 2
 };
 
-// Convenience refs for saved outfits
 export const savedOutfitsCollectionRef = (uid: string) =>
   collection(db, "users", uid, "savedOutfits");
 

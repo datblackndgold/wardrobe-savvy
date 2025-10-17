@@ -42,7 +42,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 type PurchaseDoc = {
   id?: string;
   itemId: string;
-  itemRefPath: string; // e.g., "users/<uid>/wardrobeItems/<id>"
+  itemRefPath: string;
   priceCents: number;
   currency: string;
   store?: string;
@@ -64,8 +64,11 @@ type ItemDoc = {
 
 type ProfileDoc = {
   preferredCurrency?: string;
-  fx?: Record<string, number>; // e.g. { EUR: 1.08 } meaning 1 EUR = 1.08 <preferred>
+  fx?: Record<string, number>;
 };
+
+const INPUT_PLACEHOLDER = "#9aa0a6";
+const INPUT_SELECTION = "#2f6fed";
 
 function startOfMonth(d: Date) {
   const x = new Date(d);
@@ -117,7 +120,7 @@ export default function BudgetTrackerScreen() {
   const [purchases, setPurchases] = useState<PurchaseDoc[]>([]);
   const [itemsCache, setItemsCache] = useState<Record<string, ItemDoc>>({});
 
-  // Settings (preferred currency + fx map)
+  // Settings
   const [prefCurrency, setPrefCurrency] = useState<string>("USD");
   const [fxMap, setFxMap] = useState<Record<string, number>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -161,7 +164,7 @@ export default function BudgetTrackerScreen() {
     currency: "USD",
   });
 
-  // Load monthly purchases
+  // Load purchases for the month
   useEffect(() => {
     if (!uid) return;
     const start = startOfMonth(monthAnchor);
@@ -182,7 +185,6 @@ export default function BudgetTrackerScreen() {
       setPurchases(rows);
       setLoading(false);
 
-      // Prefetch item docs for CPW/name; use the saved itemRefPath when available.
       const nextCache: Record<string, ItemDoc> = {};
       await Promise.all(
         rows.map(async (p) => {
@@ -197,9 +199,7 @@ export default function BudgetTrackerScreen() {
             if (itemSnap.exists()) {
               nextCache[p.itemId] = { id: itemSnap.id, ...(itemSnap.data() as ItemDoc) };
             }
-          } catch {
-            // ignore fetch errors per-item
-          }
+          } catch {}
         })
       );
       setItemsCache((prev) => ({ ...prev, ...nextCache }));
@@ -208,7 +208,7 @@ export default function BudgetTrackerScreen() {
     return () => unsub();
   }, [uid, monthAnchor]);
 
-  // Load preferred currency + fx map from user profile
+  // Load preferred currency + fx
   useEffect(() => {
     if (!uid) return;
     (async () => {
@@ -222,9 +222,7 @@ export default function BudgetTrackerScreen() {
           Object.keys(prof.fx).forEach((k) => (upper[k.toUpperCase()] = Number((prof.fx as any)[k]) || 0));
           setFxMap(upper);
         }
-      } catch {
-        // non-fatal
-      }
+      } catch {}
     })();
   }, [uid]);
 
@@ -233,7 +231,6 @@ export default function BudgetTrackerScreen() {
     [monthAnchor]
   );
 
-  // PER-CURRENCY totals (no cross-currency mixing)
   const totalsByCurrency = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of purchases) {
@@ -243,12 +240,8 @@ export default function BudgetTrackerScreen() {
     return map;
   }, [purchases]);
 
-  const currencyKeys = useMemo(
-    () => Object.keys(totalsByCurrency),
-    [totalsByCurrency]
-  );
+  const currencyKeys = useMemo(() => Object.keys(totalsByCurrency), [totalsByCurrency]);
 
-  // Category totals grouped BY CURRENCY
   const byCategoryByCurrency = useMemo(() => {
     const curMap: Record<string, Record<string, number>> = {};
     purchases.forEach((p) => {
@@ -267,7 +260,6 @@ export default function BudgetTrackerScreen() {
     return out;
   }, [purchases]);
 
-  // Approximate total in preferred currency using fxMap
   const convertedTotal = useMemo(() => {
     const pref = (prefCurrency || "USD").toUpperCase();
     let sum = 0;
@@ -357,7 +349,7 @@ export default function BudgetTrackerScreen() {
     const item = itemsCache[p.itemId || ""];
     const wears = item?.wearCount ?? undefined;
     if (!wears || wears <= 0) return "—";
-    const cpw = (p.priceCents || 0) / wears; // cents per wear
+    const cpw = (p.priceCents || 0) / wears;
     return fmtMoney(Math.round(cpw), (p.currency || "USD").toUpperCase());
   }
 
@@ -409,9 +401,7 @@ export default function BudgetTrackerScreen() {
     }
   }
 
-  // ---- Edit / Delete
   function openRowActions(p: PurchaseDoc) {
-    // Haptic-like feedback without expo-haptics
     try {
       Vibration.vibrate(10);
     } catch {}
@@ -491,7 +481,6 @@ export default function BudgetTrackerScreen() {
     }
   }
 
-  // ---- Settings (preferred currency + fx)
   const presentCurrenciesNeedingRate = useMemo(() => {
     const pref = (prefCurrency || "USD").toUpperCase();
     return currencyKeys.filter((c) => c !== pref);
@@ -502,7 +491,6 @@ export default function BudgetTrackerScreen() {
       if (!uid) return;
       const pref = (prefCurrency || "USD").toUpperCase();
 
-      // Clean fx: remove self, keep only finite positives
       const cleaned: Record<string, number> = {};
       Object.entries(fxMap).forEach(([k, v]) => {
         const key = k.toUpperCase();
@@ -534,7 +522,7 @@ export default function BudgetTrackerScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Month Header */}
+      {/* Header */}
       <View style={styles.headerRow}>
         <TouchableOpacity onPress={() => shiftMonth(-1)} style={styles.navBtn}>
           <Text style={styles.navTxt}>◀︎</Text>
@@ -545,7 +533,7 @@ export default function BudgetTrackerScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Totals (per-currency) + preferred conversion */}
+      {/* Totals */}
       <View style={styles.totalCard}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Text style={styles.totalLabel}>Total Spend</Text>
@@ -564,7 +552,6 @@ export default function BudgetTrackerScreen() {
           </Text>
         ))}
 
-        {/* Approx total in preferred currency */}
         {currencyKeys.length > 0 && (
           <View style={{ marginTop: 8 }}>
             <Text style={[styles.totalValue, { fontSize: 18 }]}>
@@ -591,7 +578,7 @@ export default function BudgetTrackerScreen() {
         </View>
       </View>
 
-      {/* Category Bars (grouped by currency) */}
+      {/* Category bars */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Spend by Category</Text>
 
@@ -632,7 +619,7 @@ export default function BudgetTrackerScreen() {
         )}
       </View>
 
-      {/* Purchases List (long-press for actions) */}
+      {/* Purchases list */}
       <View style={[styles.card, { flex: 1 }]}>
         <Text style={styles.cardTitle}>Purchases</Text>
         {loading ? (
@@ -691,6 +678,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Item ID</Text>
                   <TextInput
                     placeholder="wardrobe item id"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={quick.itemId}
                     onChangeText={(t) => setQuick((s) => ({ ...s, itemId: t }))}
                     style={styles.input}
@@ -701,6 +690,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Price</Text>
                   <TextInput
                     placeholder="e.g., 24.99"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     keyboardType="decimal-pad"
                     value={quick.price}
                     onChangeText={(t) => setQuick((s) => ({ ...s, price: t }))}
@@ -711,6 +702,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Currency</Text>
                   <TextInput
                     placeholder="USD"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     autoCapitalize="characters"
                     value={quick.currency}
                     onChangeText={(t) => setQuick((s) => ({ ...s, currency: t.toUpperCase() }))}
@@ -722,6 +715,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Store</Text>
                   <TextInput
                     placeholder="e.g., Zara"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={quick.store}
                     onChangeText={(t) => setQuick((s) => ({ ...s, store: t }))}
                     style={styles.input}
@@ -731,6 +726,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Date</Text>
                   <TextInput
                     placeholder="YYYY-MM-DD"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={quick.dateISO}
                     onChangeText={(t) => setQuick((s) => ({ ...s, dateISO: t }))}
                     style={styles.input}
@@ -740,6 +737,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Notes</Text>
                   <TextInput
                     placeholder="optional"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={quick.notes}
                     onChangeText={(t) => setQuick((s) => ({ ...s, notes: t }))}
                     style={[styles.input, { height: 70, textAlignVertical: "top" }]}
@@ -779,11 +778,18 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.h2}>Edit Purchase</Text>
 
                   <Text style={styles.label}>Item ID</Text>
-                  <TextInput value={editing.itemId} editable={false} style={[styles.input, { backgroundColor: "#f1f1f1" }]} />
+                  <TextInput
+                    value={editing.itemId}
+                    editable={false}
+                    style={[styles.input, styles.inputDisabled]}
+                    selectionColor={INPUT_SELECTION}
+                  />
 
                   <Text style={styles.label}>Price</Text>
                   <TextInput
                     placeholder="e.g., 24.99"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     keyboardType="decimal-pad"
                     value={editing.price}
                     onChangeText={(t) => setEditing((s) => ({ ...s, price: t }))}
@@ -794,6 +800,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Currency</Text>
                   <TextInput
                     placeholder="USD"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     autoCapitalize="characters"
                     value={editing.currency}
                     onChangeText={(t) => setEditing((s) => ({ ...s, currency: t.toUpperCase() }))}
@@ -805,6 +813,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Store</Text>
                   <TextInput
                     placeholder="e.g., Zara"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={editing.store}
                     onChangeText={(t) => setEditing((s) => ({ ...s, store: t }))}
                     style={styles.input}
@@ -814,6 +824,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Date</Text>
                   <TextInput
                     placeholder="YYYY-MM-DD"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={editing.dateISO}
                     onChangeText={(t) => setEditing((s) => ({ ...s, dateISO: t }))}
                     style={styles.input}
@@ -823,6 +835,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Notes</Text>
                   <TextInput
                     placeholder="optional"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     value={editing.notes}
                     onChangeText={(t) => setEditing((s) => ({ ...s, notes: t }))}
                     style={[styles.input, { height: 70, textAlignVertical: "top" }]}
@@ -846,7 +860,7 @@ export default function BudgetTrackerScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Currency Settings Modal */}
+      {/* Currency Settings */}
       <Modal
         visible={settingsOpen}
         transparent
@@ -864,6 +878,8 @@ export default function BudgetTrackerScreen() {
                   <Text style={styles.label}>Preferred Currency</Text>
                   <TextInput
                     placeholder="USD"
+                    placeholderTextColor={INPUT_PLACEHOLDER}
+                    selectionColor={INPUT_SELECTION}
                     autoCapitalize="characters"
                     value={prefCurrency}
                     onChangeText={(t) => setPrefCurrency(t.toUpperCase())}
@@ -886,6 +902,8 @@ export default function BudgetTrackerScreen() {
                           <Text style={{ width: 56, fontWeight: "700" }}>{cur}</Text>
                           <TextInput
                             placeholder="e.g., 1.08"
+                            placeholderTextColor={INPUT_PLACEHOLDER}
+                            selectionColor={INPUT_SELECTION}
                             keyboardType="decimal-pad"
                             value={String(fxMap[cur] ?? "")}
                             onChangeText={(t) =>
@@ -955,7 +973,20 @@ const styles = StyleSheet.create({
 
   h2: { fontSize: 18, fontWeight: "800", marginBottom: 8 },
   label: { fontSize: 12, color: "#444", marginTop: 8, marginBottom: 6 },
-  input: { borderWidth: StyleSheet.hairlineWidth, borderColor: "#ccc", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: "#fafafa" },
+
+  input: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "#ccc",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: "#fafafa",
+    color: "#111",              // ✅ visible text color
+  },
+  inputDisabled: {
+    backgroundColor: "#f1f1f1", // ✅ disabled bg
+    color: "#555",              // ✅ disabled text color
+  },
 
   modalWrap: { flex: 1, backgroundColor: "rgba(0,0,0,0.3)", justifyContent: "flex-end" },
   modalCard: { backgroundColor: "white", padding: 16, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
