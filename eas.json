@@ -1,7 +1,7 @@
 {
   "cli": {
-    "version": ">= 3.0.0",
-    "appVersionSource": "remote"
+    "version": ">= 16.23.1",
+    "appVersionSource": "local"
   },
   "build": {
     "development-simulator": {
@@ -14,13 +14,11 @@
         "EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT": "8080",
         "EXPO_PUBLIC_STORAGE_EMULATOR_PORT": "9199",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-
         "EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY": "$EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY",
         "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "$EXPO_PUBLIC_REVENUECAT_IOS_API_KEY",
         "EXPO_PUBLIC_GOOGLE_VISION_API_KEY": "$EXPO_PUBLIC_GOOGLE_VISION_API_KEY",
         "EXPO_PUBLIC_OPENAI_API_KEY": "$EXPO_PUBLIC_OPENAI_API_KEY",
         "EXPO_PUBLIC_FIREBASE_API_KEY": "$EXPO_PUBLIC_FIREBASE_API_KEY",
-
         "EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
@@ -29,7 +27,6 @@
       "channel": "development-simulator",
       "autoIncrement": true
     },
-
     "internal": {
       "distribution": "internal",
       "android": { "buildType": "app-bundle" },
@@ -37,13 +34,11 @@
       "env": {
         "EXPO_PUBLIC_ENV": "production",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-
         "EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY": "$EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY",
         "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "$EXPO_PUBLIC_REVENUECAT_IOS_API_KEY",
         "EXPO_PUBLIC_GOOGLE_VISION_API_KEY": "$EXPO_PUBLIC_GOOGLE_VISION_API_KEY",
         "EXPO_PUBLIC_OPENAI_API_KEY": "$EXPO_PUBLIC_OPENAI_API_KEY",
         "EXPO_PUBLIC_FIREBASE_API_KEY": "$EXPO_PUBLIC_FIREBASE_API_KEY",
-
         "EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
@@ -52,7 +47,6 @@
       "channel": "internal",
       "autoIncrement": true
     },
-
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "app-bundle" },
@@ -60,13 +54,11 @@
       "env": {
         "EXPO_PUBLIC_ENV": "preview",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-
         "EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY": "$EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY",
         "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "$EXPO_PUBLIC_REVENUECAT_IOS_API_KEY",
         "EXPO_PUBLIC_GOOGLE_VISION_API_KEY": "$EXPO_PUBLIC_GOOGLE_VISION_API_KEY",
         "EXPO_PUBLIC_OPENAI_API_KEY": "$EXPO_PUBLIC_OPENAI_API_KEY",
         "EXPO_PUBLIC_FIREBASE_API_KEY": "$EXPO_PUBLIC_FIREBASE_API_KEY",
-
         "EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
@@ -75,7 +67,6 @@
       "channel": "preview",
       "autoIncrement": true
     },
-
     "production": {
       "distribution": "store",
       "android": { "buildType": "app-bundle" },
@@ -83,13 +74,11 @@
       "env": {
         "EXPO_PUBLIC_ENV": "production",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
-
         "EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY": "$EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY",
         "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "$EXPO_PUBLIC_REVENUECAT_IOS_API_KEY",
         "EXPO_PUBLIC_GOOGLE_VISION_API_KEY": "$EXPO_PUBLIC_GOOGLE_VISION_API_KEY",
         "EXPO_PUBLIC_OPENAI_API_KEY": "$EXPO_PUBLIC_OPENAI_API_KEY",
         "EXPO_PUBLIC_FIREBASE_API_KEY": "$EXPO_PUBLIC_FIREBASE_API_KEY",
-
         "EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
@@ -102,7 +91,7 @@
   "submit": {
     "production": {
       "android": { "track": "production" },
-      "ios": { "appleId": "resolus1@juno.com" }
+      "ios": { "ascAppId": "6748988010" }
     }
   }
 }
