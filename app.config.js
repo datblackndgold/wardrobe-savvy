@@ -3,17 +3,79 @@ import "dotenv/config";
 
 /**
  * Wardrobe Savvy — Expo App Config (JS)
- * - Adds explicit `owner` so Expo proxy redirect = https://auth.expo.io/@<owner>/<slug>
- * - Keeps custom scheme `wardrobesavvy` for native deep links (Android/iOS builds)
- * - Reads Google OAuth client IDs from EXPO_PUBLIC_* env vars
+ * - Uses custom scheme `wardrobesavvy` for native deep links
+ * - Reads client IDs / API keys from EXPO_PUBLIC_* env vars
+ * - NOTE: With app.config.js you must bump `version` and platform build numbers manually.
  */
 
 export default {
   expo: {
     name: "wardrobe-savvy",
     slug: "wardrobe-savvy",
-    owner: "bresolus", // ensures stable Expo redirect URI
-    version: "1.1.1",
+    owner: "bresolus",
+
+    // 🔢 Marketing version (CFBundleShortVersionString on iOS)
+    // Bump this when submitting a new build to App Store Connect.
+    version: "1.1.18",
+
+    // 🔢 Platform build numbers (read by EAS when appVersionSource=local)
+    ios: {
+      // Increment for each submission to App Store Connect
+      buildNumber: "1.0.24",
+      supportsTablet: true,
+      bundleIdentifier: "com.bresolus.wardrobesavvy",
+      usesAppleSignIn: true,
+
+      // EAS injects path via env; local fallback included
+      googleServicesFile:
+        process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
+
+      infoPlist: {
+        NSCameraUsageDescription:
+          "This app uses the camera to let you add clothes to your wardrobe.",
+        NSPhotoLibraryUsageDescription:
+          "This app needs access to your photo library to upload outfit photos.",
+        NSPhotoLibraryAddUsageDescription:
+          "This app saves captured or edited photos to your library.",
+        NSLocationWhenInUseUsageDescription:
+          "Wardrobe Savvy uses your location to fetch weather and suggest appropriate outfits.",
+        ITSAppUsesNonExemptEncryption: false,
+      },
+    },
+
+    android: {
+      // Increment this when shipping a new Android update
+      versionCode: 24,
+      package: "com.bresolus.wardrobesavvy",
+      adaptiveIcon: {
+        foregroundImage: "./assets/adaptive-icon.png",
+        backgroundColor: "#ffffff",
+      },
+      edgeToEdgeEnabled: true,
+
+      // EAS injects path via env; local fallback included
+      googleServicesFile:
+        process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
+
+      permissions: [
+        "INTERNET",
+        "CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS",
+      ],
+
+      // Deep-link intent for OAuth return + app routes (native builds)
+      intentFilters: [
+        {
+          action: "VIEW",
+          data: [{ scheme: "wardrobesavvy" }],
+          category: ["BROWSABLE", "DEFAULT"],
+        },
+      ],
+    },
+
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
@@ -59,59 +121,6 @@ export default {
       // Notifications plugin (required for native push)
       "expo-notifications",
     ],
-
-    ios: {
-      supportsTablet: true,
-      bundleIdentifier: "com.bresolus.wardrobesavvy",
-      usesAppleSignIn: true,
-
-      // EAS injects path via env; local fallback included
-      googleServicesFile:
-        process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
-
-      infoPlist: {
-        NSCameraUsageDescription:
-          "This app uses the camera to let you add clothes to your wardrobe.",
-        NSPhotoLibraryUsageDescription:
-          "This app needs access to your photo library to upload outfit photos.",
-        NSPhotoLibraryAddUsageDescription:
-          "This app saves captured or edited photos to your library.",
-        NSLocationWhenInUseUsageDescription:
-          "Wardrobe Savvy uses your location to fetch weather and suggest appropriate outfits.",
-        ITSAppUsesNonExemptEncryption: false,
-      },
-    },
-
-    android: {
-      package: "com.bresolus.wardrobesavvy",
-      adaptiveIcon: {
-        foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#ffffff",
-      },
-      edgeToEdgeEnabled: true,
-
-      // EAS injects path via env; local fallback included
-      googleServicesFile:
-        process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
-
-      permissions: [
-        "INTERNET",
-        "CAMERA",
-        "android.permission.READ_MEDIA_IMAGES",
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION",
-        "POST_NOTIFICATIONS", // Android 13+ permission prompt
-      ],
-
-      // Deep-link intent for OAuth return + app routes (native builds)
-      intentFilters: [
-        {
-          action: "VIEW",
-          data: [{ scheme: "wardrobesavvy" }],
-          category: ["BROWSABLE", "DEFAULT"],
-        },
-      ],
-    },
 
     // (Optional) Android notification styling
     // notification: {
