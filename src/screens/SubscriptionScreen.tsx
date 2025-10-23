@@ -12,12 +12,20 @@ import {
   StatusBar,
   StyleSheet,
   Platform,
+  AppState,
+  AppStateStatus,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { auth } from "../firebase.ts";
+
+// iOS official Offer Code sheet via RevenueCat
+import Purchases from "react-native-purchases";
+
+// ✅ Snackbar (uses your existing provider)
+import { useSnackbar } from "../components/SnackbarProvider";
 
 import {
   ensureConfigured,
@@ -66,12 +74,27 @@ export default function SubscriptionScreen() {
   const route = useRoute<any>();
   const { onProUpgrade } = (route.params || {}) as RouteParams;
 
+  const snackbar = useSnackbar();
+  const safeSnack = (msg: string) => {
+    // Works with different SnackbarProvider APIs; falls back to Alert if needed.
+    try {
+      // Common names: show, showSnackbar, push, notify
+      (snackbar as any)?.show?.(msg) ||
+        (snackbar as any)?.showSnackbar?.(msg) ||
+        (snackbar as any)?.notify?.(msg) ||
+        Alert.alert("Info", msg);
+    } catch {
+      Alert.alert("Info", msg);
+    }
+  };
+
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [subStatus, setSubStatus] = useState<"Pro" | "Free" | "Unknown">("Unknown");
   const [selected, setSelected] = useState<"monthly" | "annual" | "lifetime">("monthly");
+  const [redeemLaunched, setRedeemLaunched] = useState(false); // 👈 track redemption flow
 
   // --- Fetch customer info & offering ---
   const fetchCustomerInfo = useCallback(async () => {
@@ -99,7 +122,6 @@ export default function SubscriptionScreen() {
   useEffect(() => {
     setLoading(true);
     ensureConfigured(); // idempotent
-    // Optional: diagnostics to verify keys/source at runtime (comment out for prod)
     if ((process.env.EXPO_PUBLIC_ENV || "").toLowerCase() !== "production") {
       rcDiagnostics();
     }
@@ -124,12 +146,25 @@ export default function SubscriptionScreen() {
     };
   }, [onProUpgrade]);
 
+  // When user returns to the app after Android redeem, show a small hint and refresh
+  useEffect(() => {
+    const onAppStateChange = async (state: AppStateStatus) => {
+      if (state === "active" && redeemLaunched) {
+        setRedeemLaunched(false);
+        // Refresh entitlements and nudge the user
+        await fetchCustomerInfo();
+        safeSnack("If you redeemed a code, your access will refresh. You can also tap Restore Purchases.");
+      }
+    };
+    const sub = AppState.addEventListener("change", onAppStateChange);
+    return () => sub.remove();
+  }, [redeemLaunched, fetchCustomerInfo]);
+
   // Identify common packages; still render any others
   const { monthly, annual, lifetime, other } = useMemo(() => {
     const pkgs = offering?.availablePackages || [];
     const byId = (id: string) => pkgs.find((p) => p.identifier === id);
 
-    // Try to infer from identifiers or titles
     const monthlyGuess =
       byId("rc_monthly") ||
       pkgs.find((p) => /month/i.test(p.identifier)) ||
@@ -213,7 +248,6 @@ export default function SubscriptionScreen() {
         }
       }
     } catch (e: any) {
-      // RevenueCat sets e.userCancelled for user dismiss
       if (e?.userCancelled) return;
       Alert.alert("Purchase Error", e?.message || "Unable to complete purchase.");
     } finally {
@@ -248,6 +282,25 @@ export default function SubscriptionScreen() {
     }
   };
 
+  // 👇 Official code redemption (with snackbar nudges)
+  const handleRedeemCode = async () => {
+    setRedeemLaunched(true);
+    try {
+      if (Platform.OS === "ios") {
+        await Purchases.presentCodeRedemptionSheet(); // iOS 14+
+        // Sheet just closed – refresh & nudge
+        await fetchCustomerInfo();
+        safeSnack("If you redeemed a code, your access will refresh. You can also tap Restore Purchases.");
+      } else {
+        await Linking.openURL("https://play.google.com/redeem");
+        // On Android we'll show the snackbar when the app returns to foreground (AppState listener)
+      }
+    } catch (e: any) {
+      setRedeemLaunched(false);
+      Alert.alert("Redeem Error", e?.message || "Unable to open code redemption.");
+    }
+  };
+
   const openLink = async (url: string) => {
     const ok = await Linking.canOpenURL(url);
     if (ok) Linking.openURL(url);
@@ -267,7 +320,6 @@ export default function SubscriptionScreen() {
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
 
-  // Platform-specific legal line (helps Play review vs App Store review text)
   const legalLine =
     Platform.OS === "ios"
       ? "Payment will be charged to your Apple ID account. Subscriptions auto-renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings."
@@ -442,7 +494,7 @@ export default function SubscriptionScreen() {
             disabled={purchasing || (!monthly && !annual && !lifetime)}
             style={[
               {
-                height: 56, // >= 48pt for HIG
+                height: 56,
                 borderRadius: theme.radius.lg,
                 backgroundColor: theme.colors.primary,
                 alignItems: "center",
@@ -462,15 +514,36 @@ export default function SubscriptionScreen() {
             )}
           </TouchableOpacity>
 
-          {/* Restore + Legal */}
+          {/* Redeem + Restore + Legal */}
           <View style={{ alignItems: "center", marginTop: theme.spacing(1) }}>
-            <TouchableOpacity onPress={handleRestore} accessibilityRole="button" disabled={restoring} testID="restore-button">
-              {restoring ? (
-                <ActivityIndicator />
-              ) : (
-                <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>Restore Purchases</Text>
-              )}
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: theme.spacing(1) }}>
+              <TouchableOpacity
+                onPress={handleRedeemCode}
+                accessibilityRole="button"
+                testID="redeem-button"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>Have a code?</Text>
+              </TouchableOpacity>
+
+              <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>•</Text>
+
+              <TouchableOpacity
+                onPress={handleRestore}
+                accessibilityRole="button"
+                disabled={restoring}
+                testID="restore-button"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                {restoring ? (
+                  <ActivityIndicator />
+                ) : (
+                  <Text style={[theme.textStyles.small, { color: theme.colors.textSecondary }]}>
+                    Restore Purchases
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
 
             <View style={{ flexDirection: "row", gap: theme.spacing(1), marginTop: theme.spacing(1) }}>
               <TouchableOpacity onPress={() => openLink(TERMS_URL)}>
