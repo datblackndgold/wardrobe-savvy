@@ -45,7 +45,7 @@ export default {
 
     android: {
       // Increment this when shipping a new Android update
-      versionCode: 24,
+      versionCode: 25,
       package: "com.bresolus.wardrobesavvy",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
