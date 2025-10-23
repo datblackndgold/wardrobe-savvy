@@ -16,12 +16,12 @@ export default {
 
     // 🔢 Marketing version (CFBundleShortVersionString on iOS)
     // Bump this when submitting a new build to App Store Connect.
-    version: "1.1.18",
+    version: "1.1.19",
 
     // 🔢 Platform build numbers (read by EAS when appVersionSource=local)
     ios: {
       // Increment for each submission to App Store Connect
-      buildNumber: "1.0.24",
+      buildNumber: "1.0.25",
       supportsTablet: true,
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       usesAppleSignIn: true,
@@ -45,7 +45,7 @@ export default {
 
     android: {
       // Increment this when shipping a new Android update
-      versionCode: 25,
+      versionCode: 26,
       package: "com.bresolus.wardrobesavvy",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
