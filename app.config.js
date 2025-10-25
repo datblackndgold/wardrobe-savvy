@@ -3,9 +3,10 @@ import "dotenv/config";
 
 /**
  * Wardrobe Savvy — Expo App Config (JS)
- * - Uses custom scheme `wardrobesavvy` for native deep links
- * - Reads client IDs / API keys from EXPO_PUBLIC_* env vars
- * - NOTE: With app.config.js you must bump `version` and platform build numbers manually.
+ * - Deep links via custom scheme `wardrobesavvy`
+ * - Env via EXPO_PUBLIC_* variables
+ * - Remote versioning for build numbers (EAS manages versionCode/buildNumber)
+ * - Includes x86_64 ABI to preserve tester upgrade paths on Play
  */
 
 export default {
@@ -14,22 +15,19 @@ export default {
     slug: "wardrobe-savvy",
     owner: "bresolus",
 
-    // 🔢 Marketing version (CFBundleShortVersionString on iOS)
-    // Bump this when submitting a new build to App Store Connect.
+    // User-facing version shown in stores; bump when you ship a new release
     version: "1.1.19",
 
-    // 🔢 Platform build numbers (read by EAS when appVersionSource=local)
+    // EAS Updates runtimeVersion tied to app version
+    runtimeVersion: { policy: "appVersion" },
+
     ios: {
-      // Increment for each submission to App Store Connect
-      buildNumber: "1.0.25",
+      // buildNumber managed remotely (do not set here)
       supportsTablet: true,
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       usesAppleSignIn: true,
-
-      // EAS injects path via env; local fallback included
       googleServicesFile:
         process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
-
       infoPlist: {
         NSCameraUsageDescription:
           "This app uses the camera to let you add clothes to your wardrobe.",
@@ -39,41 +37,35 @@ export default {
           "This app saves captured or edited photos to your library.",
         NSLocationWhenInUseUsageDescription:
           "Wardrobe Savvy uses your location to fetch weather and suggest appropriate outfits.",
-        ITSAppUsesNonExemptEncryption: false,
-      },
+        ITSAppUsesNonExemptEncryption: false
+      }
     },
 
     android: {
-      // Increment this when shipping a new Android update
-      versionCode: 26,
+      // versionCode managed remotely (do not set here)
       package: "com.bresolus.wardrobesavvy",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#ffffff",
+        backgroundColor: "#ffffff"
       },
       edgeToEdgeEnabled: true,
-
-      // EAS injects path via env; local fallback included
       googleServicesFile:
         process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
-
       permissions: [
         "INTERNET",
         "CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
-        "POST_NOTIFICATIONS",
+        "POST_NOTIFICATIONS"
       ],
-
-      // Deep-link intent for OAuth return + app routes (native builds)
       intentFilters: [
         {
           action: "VIEW",
           data: [{ scheme: "wardrobesavvy" }],
-          category: ["BROWSABLE", "DEFAULT"],
-        },
-      ],
+          category: ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
 
     orientation: "portrait",
@@ -87,22 +79,19 @@ export default {
     // Smaller/faster installs
     assetBundlePatterns: ["**/*"],
 
-    // OTA updates runtime version (expo-updates)
-    runtimeVersion: { policy: "appVersion" },
-
-    // EAS Update channel
+    // EAS Updates channel
     updates: {
-      url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539",
+      url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539"
     },
 
     splash: {
       image: "./assets/splash-icon.png",
       resizeMode: "contain",
-      backgroundColor: "#ffffff",
+      backgroundColor: "#ffffff"
     },
 
     plugins: [
-      // RevenueCat (custom plugin)
+      // RevenueCat plugin
       "./plugins/withPurchases.cjs",
 
       // Image Picker (permission strings)
@@ -114,23 +103,28 @@ export default {
           cameraPermission:
             "This app uses the camera to let you add clothes to your wardrobe.",
           savePhotosPermission:
-            "Allow Wardrobe Savvy to save photos to your library.",
-        },
+            "Allow Wardrobe Savvy to save photos to your library."
+        }
       ],
 
-      // Notifications plugin (required for native push)
+      // Notifications (required for native push)
       "expo-notifications",
+
+      // Ensure device coverage & stable SDKs for Android
+      [
+        "expo-build-properties",
+        {
+          android: {
+            abiFilters: ["armeabi-v7a", "arm64-v8a", "x86_64"],
+            minSdkVersion: 24,
+            targetSdkVersion: 35,
+            compileSdkVersion: 35
+          }
+        }
+      ]
     ],
 
-    // (Optional) Android notification styling
-    // notification: {
-    //   icon: "./assets/notification-icon.png",
-    //   color: "#111827"
-    // },
-
-    web: {
-      favicon: "./assets/favicon.png",
-    },
+    web: { favicon: "./assets/favicon.png" },
 
     extra: {
       // Environment flag
@@ -165,7 +159,7 @@ export default {
         process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "",
 
       // EAS project id (used by getExpoPushTokenAsync)
-      eas: { projectId: "344b8eee-6f5e-428b-b32e-ccf851778539" },
-    },
-  },
+      eas: { projectId: "344b8eee-6f5e-428b-b32e-ccf851778539" }
+    }
+  }
 };
