@@ -30,6 +30,7 @@
       "distribution": "internal",
       "android": { "buildType": "app-bundle" },
       "ios": { "simulator": false },
+      "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_ENV": "production",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
@@ -49,6 +50,7 @@
       "distribution": "internal",
       "android": { "buildType": "app-bundle" },
       "ios": { "simulator": false },
+      "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_ENV": "preview",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
@@ -68,6 +70,7 @@
       "distribution": "store",
       "android": { "buildType": "app-bundle" },
       "ios": { "simulator": false },
+      "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_ENV": "production",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
