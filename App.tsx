@@ -42,6 +42,7 @@ import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications"; // ✅ Push tap handling
 import * as NavigationBar from "expo-navigation-bar"; // ✅ Android system nav bar inset
 import * as Font from "expo-font";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 WebBrowser.maybeCompleteAuthSession();
 
 import app, { auth } from "./src/firebase.ts";
@@ -66,6 +67,11 @@ import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScre
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
 import BudgetTrackerScreen from "./src/screens/BudgetTrackerScreen.tsx"; // ✅ NEW
 
+// ✅ Onboarding flow screens
+import OnboardingQuestionnaireScreen from "./src/screens/Onboarding/OnboardingQuestionnaireScreen.tsx";
+import OnboardingResultsScreen from "./src/screens/Onboarding/OnboardingResultsScreen.tsx";
+import AppTutorialScreen from "./src/screens/Onboarding/AppTutorialScreen.tsx";
+
 import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
 
@@ -81,6 +87,12 @@ import {
   registerAndStorePushToken,              // app-state sync
 } from "./src/utils/push.ts";
 
+// ✅ Onboarding storage flags
+import {
+  ONBOARDING_COMPLETED_KEY,
+  ONBOARDING_TUTORIAL_COMPLETED_KEY,
+} from "./src/utils/onboardingStorageKeys.ts";
+
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -90,17 +102,25 @@ try {
 }
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+// Separate untyped stack for onboarding to avoid touching your RootStackParamList
+const OnboardingStack = createNativeStackNavigator();
 
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-// ✅ Deep linking config — added BudgetTracker at "budget"
+// ✅ Deep linking config — added Onboarding routes + Budget
 const linking = {
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
   config: {
     screens: {
+      // Onboarding stack names (optional deep links)
+      OnboardingQuestionnaire: "onboarding/q",
+      OnboardingResults: "onboarding/results",
+      AppTutorial: "onboarding/tutorial",
+
+      // Main app
       Home: "home",
       Settings: "settings",
       AddItem: "add-item",
@@ -113,7 +133,7 @@ const linking = {
       SavedOutfits: "saved-outfits",
       CalendarPlanner: "calendar",
       Subscription: "subscribe",
-      BudgetTracker: "budget", // ✅ NEW
+      BudgetTracker: "budget",
     },
   },
 };
@@ -254,6 +274,93 @@ function EphemeralSessionGuard() {
   return null;
 }
 
+/** 🔰 OnboardingGate: decides whether to show onboarding or main app */
+function OnboardingGate() {
+  const [checking, setChecking] = useState(true);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [needsTutorial, setNeedsTutorial] = useState(false);
+  const scheme = useColorScheme();
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const completed = await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY);
+        const tutorialDone = await AsyncStorage.getItem(ONBOARDING_TUTORIAL_COMPLETED_KEY);
+
+        if (!mounted) return;
+        setNeedsOnboarding(completed !== "true");      // Show questionnaire/results if not completed
+        setNeedsTutorial(tutorialDone !== "true");     // After results, show tutorial until done
+      } catch {
+        if (!mounted) return;
+        setNeedsOnboarding(true);
+        setNeedsTutorial(true);
+      } finally {
+        if (mounted) setChecking(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (checking) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
+        <ActivityIndicator size="large" />
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+      </View>
+    );
+  }
+
+  // If onboarding is incomplete, show the onboarding stack
+  if (needsOnboarding) {
+    return (
+      <OnboardingStack.Navigator
+        screenOptions={{
+          headerShown: false,
+          animation: "slide_from_right",
+          contentStyle: { backgroundColor: "#FFFFFF" },
+        }}
+      >
+        <OnboardingStack.Screen
+          name="OnboardingQuestionnaire"
+          component={OnboardingQuestionnaireScreen}
+        />
+        <OnboardingStack.Screen
+          name="OnboardingResults"
+          component={OnboardingResultsScreen}
+        />
+        <OnboardingStack.Screen
+          name="AppTutorial"
+          component={AppTutorialScreen}
+        />
+      </OnboardingStack.Navigator>
+    );
+  }
+
+  // If questionnaire is done but tutorial not yet, show tutorial directly
+  if (needsTutorial) {
+    return (
+      <OnboardingStack.Navigator
+        screenOptions={{
+          headerShown: false,
+          animation: "fade",
+          contentStyle: { backgroundColor: "#FFFFFF" },
+        }}
+      >
+        <OnboardingStack.Screen
+          name="AppTutorial"
+          component={AppTutorialScreen}
+        />
+      </OnboardingStack.Navigator>
+    );
+  }
+
+  // Otherwise, fall through to main app (handled by AuthGate’s main stack)
+  return null;
+}
+
 /** AuthGate waits for Firebase rehydrate and wires RevenueCat user binding */
 function AuthGate() {
   // ✅ Hooks declared at top level, before any return
@@ -344,6 +451,11 @@ function AuthGate() {
     return <AuthStack />;
   }
 
+  // 🔰 Run the onboarding gate before main app
+  const OnboardingLayer = OnboardingGate();
+  if (OnboardingLayer) return OnboardingLayer;
+
+  // Main app stack (post-onboarding)
   return (
     <>
       <EphemeralSessionGuard />
@@ -379,7 +491,7 @@ function AuthGate() {
           options={{ headerShown: false, presentation: "modal" }}
         />
         <Stack.Screen
-          name="BudgetTracker" // ✅ NEW
+          name="BudgetTracker"
           component={BudgetTrackerScreen}
           options={{ title: "Budget Tracker" }}
         />

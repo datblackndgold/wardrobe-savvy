@@ -1,4 +1,3 @@
-// src/screens/ForgotPasswordScreen.tsx
 import React, { useEffect, useState } from "react";
 import {
   View,
@@ -14,7 +13,8 @@ import {
 import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from "../firebase.ts";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { AuthStackParamList } from "../navigation/types.ts";
 
 function isValidEmail(email: string) {
@@ -23,9 +23,10 @@ function isValidEmail(email: string) {
 }
 
 type RP = RouteProp<AuthStackParamList, "ForgotPassword">;
+type Nav = NativeStackNavigationProp<AuthStackParamList, "ForgotPassword">;
 
 export default function ForgotPasswordScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<Nav>();
   const route = useRoute<RP>();
 
   const [email, setEmail] = useState("");
@@ -59,13 +60,10 @@ export default function ForgotPasswordScreen() {
       ]);
     } catch (err: any) {
       const code = err?.code || "";
-      let message =
-        err?.message || "Failed to send reset email. Please try again.";
+      let message = err?.message || "Failed to send reset email. Please try again.";
       if (code === "auth/invalid-email") message = "That email address looks invalid.";
-      if (code === "auth/user-not-found")
-        message = "No account found for that email.";
-      if (code === "auth/too-many-requests")
-        message = "Too many attempts. Please try again later.";
+      if (code === "auth/user-not-found") message = "No account found for that email.";
+      if (code === "auth/too-many-requests") message = "Too many attempts. Please try again later.";
       Alert.alert("Error", message);
     } finally {
       setSubmitting(false);
@@ -73,10 +71,7 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={{ flex: 1 }}
-    >
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
       <View style={styles.container}>
         {/* Floating Back Button */}
         <TouchableOpacity
@@ -92,9 +87,7 @@ export default function ForgotPasswordScreen() {
 
         <View style={{ paddingTop: 36 }}>
           <Text style={styles.title}>Forgot Password</Text>
-          <Text style={styles.subtitle}>
-            Enter your email below and we’ll send you a reset link.
-          </Text>
+          <Text style={styles.subtitle}>Enter your email below and we’ll send you a reset link.</Text>
 
           <TextInput
             style={styles.input}
@@ -121,18 +114,10 @@ export default function ForgotPasswordScreen() {
             accessibilityLabel="Send password reset link"
             testID="sendResetButton"
           >
-            <Text style={styles.buttonText}>
-              {submitting ? "Sending..." : "Send Reset Link"}
-            </Text>
+            <Text style={styles.buttonText}>{submitting ? "Sending..." : "Send Reset Link"}</Text>
           </TouchableOpacity>
 
-          {submitting && (
-            <ActivityIndicator
-              size="small"
-              color="#3887fd"
-              style={{ marginTop: 14 }}
-            />
-          )}
+          {submitting && <ActivityIndicator size="small" color="#3887fd" style={{ marginTop: 14 }} />}
         </View>
       </View>
     </KeyboardAvoidingView>

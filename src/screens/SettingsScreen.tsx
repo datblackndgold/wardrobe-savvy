@@ -5,7 +5,7 @@ import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
 
 // ✅ Singletons
-import { auth, db, storage } from "../firebase";
+import { auth, db, storage } from "../firebase.ts";
 
 // UI
 import SettingRow from "../components/SettingRow";
@@ -27,7 +27,7 @@ import {
 import { ref as storageRef, deleteObject } from "firebase/storage";
 
 // ✅ Remember Me (local-only)
-import { getRememberMe, setRememberMe } from "../utils/rememberMe";
+import { getRememberMe, setRememberMe } from "../utils/rememberMe.ts";
 
 // ✅ Push helpers
 import {
@@ -304,11 +304,15 @@ export default function SettingsScreen() {
         ...wardrobeByUserId.docs.map((d) => ({ id: d.id, ...d.data() })),
       ];
 
+      // For now, just preview in console; you can add a Share/Filesystem export later
       console.log("Export payload preview:", {
         profile,
         favoritesCount: favorites.length,
         savedOutfitsCount: savedOutfits.length,
         wardrobeItemsCount: wardrobeItems.length,
+        favorites,
+        savedOutfits,
+        wardrobeItems,
       });
       show("Export ready (check console) — add Sharing to save/send the JSON.");
     } catch (e) {
@@ -529,10 +533,11 @@ async function cascadeDeleteUser(uid: string) {
   const deleteImageIfPossible = async (imageUrl?: string) => {
     if (!imageUrl) return;
     try {
-      const ref = storageRef(storage, imageUrl); // works for gs://; https URLs may throw and be ignored below
+      // firebase/storage ref() supports gs:// and https:// URLs directly.
+      const ref = storageRef(storage, imageUrl);
       await deleteObject(ref);
     } catch {
-      // ignore if not a Firebase Storage URL/path
+      // ignore if not a Firebase Storage URL/path or already deleted
     }
   };
 

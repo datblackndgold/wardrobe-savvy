@@ -1,4 +1,3 @@
-// src/screens/LoginScreen.tsx
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -15,17 +14,11 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  signInWithEmailAndPassword,
-  signInAnonymously,
-} from "firebase/auth";
+import { signInWithEmailAndPassword, signInAnonymously } from "firebase/auth";
 import { auth } from "../firebase.ts";
-import {
-  useNavigation,
-  useFocusEffect,
-} from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { AuthStackParamList } from "../navigation/types.ts";
+import type { AuthStackParamList } from "../navigation/types.ts";
 import { images } from "../../assets/images.ts";
 
 // ✅ Remember Me helpers
@@ -89,7 +82,7 @@ export default function LoginScreen() {
     }
     setSubmitting(true);
     try {
-      await signInWithEmailAndPassword(auth, e, password);
+      await signInWithEmailAndPassword(auth, e.toLowerCase(), password);
       // ✅ Persist the user's preference for Remember Me
       await setRememberMe(rememberMe);
     } catch (error: any) {
@@ -132,16 +125,11 @@ export default function LoginScreen() {
         style={{ flex: 1 }}
         behavior={Platform.select({ ios: "padding", android: undefined })}
       >
-        <ScrollView
-          contentContainerStyle={styles.container}
-          keyboardShouldPersistTaps="handled"
-        >
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Image source={images.logo} style={styles.logo} />
 
           <Text style={styles.header}>Welcome Back!</Text>
-          <Text style={styles.subheader}>
-            Sign in to continue your wardrobe journey
-          </Text>
+          <Text style={styles.subheader}>Sign in to continue your wardrobe journey</Text>
 
           <TextInput
             style={styles.input}
@@ -197,9 +185,7 @@ export default function LoginScreen() {
             accessibilityLabel="Login"
             testID="loginButton"
           >
-            <Text style={styles.buttonText}>
-              {submitting ? "Signing In..." : "Login"}
-            </Text>
+            <Text style={styles.buttonText}>{submitting ? "Signing In..." : "Login"}</Text>
           </TouchableOpacity>
 
           {/* Forgot / Register */}
@@ -239,15 +225,12 @@ export default function LoginScreen() {
           <View style={styles.guestCard}>
             <Text style={styles.guestTitle}>Try Wardrobe Savvy as a Guest</Text>
             <Text style={styles.guestBody}>
-              No email required. Data stays on this device unless you create an
-              account later. Some features and sync are limited in guest mode.
+              No email required. Data stays on this device unless you create an account later. Some
+              features and sync are limited in guest mode.
             </Text>
 
             <TouchableOpacity
-              style={[
-                styles.guestButton,
-                guestSubmitting && styles.guestButtonDisabled,
-              ]}
+              style={[styles.guestButton, guestSubmitting && styles.guestButtonDisabled]}
               onPress={handleGuest}
               disabled={disabled}
               accessibilityRole="button"
@@ -308,11 +291,7 @@ const styles = StyleSheet.create({
   },
 
   // ✅ Remember Me styles
-  rememberRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 14,
-  },
+  rememberRow: { flexDirection: "row", alignItems: "center", marginBottom: 14 },
   checkbox: {
     width: CHECKBOX_SIZE,
     height: CHECKBOX_SIZE,
@@ -324,10 +303,7 @@ const styles = StyleSheet.create({
     marginRight: 10,
     backgroundColor: "#fff",
   },
-  checkboxChecked: {
-    borderColor: "#3887fd",
-    backgroundColor: "#e7f0ff",
-  },
+  checkboxChecked: { borderColor: "#3887fd", backgroundColor: "#e7f0ff" },
   checkboxInner: {
     width: CHECKBOX_SIZE - 10,
     height: CHECKBOX_SIZE - 10,

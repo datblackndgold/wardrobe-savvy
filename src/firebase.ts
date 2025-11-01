@@ -377,4 +377,5 @@ export const purchasesCollectionRef = (uid: string) =>
 export const purchaseDocRef = (uid: string, purchaseId: string) =>
   doc(db, "users", uid, "purchases", purchaseId);
 
+export { app };
 export default app;

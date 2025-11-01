@@ -1,5 +1,5 @@
 // src/screens/OutfitSuggestionsScreen.tsx
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import DropDownPicker from "react-native-dropdown-picker";
+import DropDownPicker, { ItemType } from "react-native-dropdown-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import AsyncStorage from "../utils/storage.ts";
@@ -37,9 +37,9 @@ import {
 } from "../utils/matching.ts";
 import { generateOutfitExplanation } from "../utils/explanation.ts";
 import {
-  fetchWeather,                // worldwide (city → geocode → lat/lon)
-  fetchWeatherByLatLon,        // direct coords fetch
-  searchCityWorldwide,         // NEW: disambiguation search
+  fetchWeather, // worldwide (city → geocode → lat/lon)
+  fetchWeatherByLatLon, // direct coords fetch
+  searchCityWorldwide, // disambiguation search
   GeoResult,
 } from "../utils/weather.ts";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
@@ -47,8 +47,6 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import { useUser } from "../context/UserContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
-
-// Debug helper (kept but silenced in prod)
 import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
 
 const Toast = require("react-native-toast-message").default;
@@ -65,6 +63,8 @@ const isSameOutfit = (a: { id?: string }[], b: { id?: string }[]) => {
   return norm(a) === norm(b);
 };
 
+type OccValue = "" | "Casual" | "Formal" | "Business" | "Athletic" | "Party";
+
 export default function OutfitSuggestionsScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -76,7 +76,7 @@ export default function OutfitSuggestionsScreen() {
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
   const [firstLoad, setFirstLoad] = useState(true);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
-  const [occasion, setOccasion] = useState<string | null>("");
+  const [occasion, setOccasion] = useState<OccValue>("");
   const [weather, setWeather] = useState<string | undefined>();
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
@@ -88,7 +88,7 @@ export default function OutfitSuggestionsScreen() {
   const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
-  // NEW: worldwide search/disambiguation UI
+  // Worldwide search/disambiguation UI
   const [searchingCities, setSearchingCities] = useState(false);
   const [cityResults, setCityResults] = useState<GeoResult[]>([]);
 
@@ -98,14 +98,17 @@ export default function OutfitSuggestionsScreen() {
 
   // ----- Occasion dropdown (DropDownPicker) -----
   const [occOpen, setOccOpen] = useState(false);
-  const [occItems, setOccItems] = useState<{ label: string; value: string }[]>([
-    { label: "Any Occasion", value: "" },
-    { label: "Casual", value: "Casual" },
-    { label: "Formal", value: "Formal" },
-    { label: "Business", value: "Business" },
-    { label: "Athletic", value: "Athletic" },
-    { label: "Party", value: "Party" },
-  ]);
+  const occItems = useMemo<ItemType<string>[]>(
+    () => [
+      { label: "Any Occasion", value: "" },
+      { label: "Casual", value: "Casual" },
+      { label: "Formal", value: "Formal" },
+      { label: "Business", value: "Business" },
+      { label: "Athletic", value: "Athletic" },
+      { label: "Party", value: "Party" },
+    ],
+    []
+  );
 
   // ---------- one-time debug log (dev only) ----------
   useEffect(() => {
@@ -392,7 +395,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // 🔍 NEW: search cities worldwide and show a result list
+  // 🔍 search cities worldwide and show a result list
   const onSearchCities = async () => {
     const q = city.trim();
     if (!q) {
@@ -415,7 +418,7 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
-  // 🧭 NEW: pick a city result → fetch weather by lat/lon
+  // 🧭 pick a city result → fetch weather by lat/lon
   const onPickCity = async (item: GeoResult) => {
     setCityResults([]);
     setFetchingWeather(true);
@@ -426,7 +429,6 @@ export default function OutfitSuggestionsScreen() {
       const data = await fetchWeatherByLatLon({
         lat: item.lat,
         lon: item.lon,
-        // You can add units/lang here later if desired
       });
       // Label text like "Paris, Île-de-France — FR"
       const label = `${item.name}${item.state ? `, ${item.state}` : ""} — ${item.country}`;
@@ -548,23 +550,25 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
-  // ------------ helpers for keys ------------
-  const keyForOutfit = (outfit: WardrobeItemWithScore[], idx: number) => {
+  // ------------ helpers for keys / data gating ------------
+  const mainData: WardrobeItemWithScore[][] = useMemo(
+    () =>
+      loadingSuggestions || suggestions.length === 0
+        ? []
+        : isPro
+        ? suggestions
+        : suggestions.slice(0, 1),
+    [loadingSuggestions, suggestions, isPro]
+  );
+
+  const keyForOutfit = useCallback((outfit: WardrobeItemWithScore[], idx: number) => {
     const seed = outfit
       .map((i) => i?.id)
       .filter(Boolean)
       .slice(0, 3)
       .join("-");
     return seed.length ? `of-${seed}` : `of-idx-${idx}`;
-  };
-
-  // ------------ main render ------------
-  const mainData: WardrobeItemWithScore[][] =
-    loadingSuggestions || suggestions.length === 0
-      ? []
-      : isPro
-      ? suggestions
-      : suggestions.slice(0, 1);
+  }, []);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
@@ -618,6 +622,9 @@ export default function OutfitSuggestionsScreen() {
                 />
                 <TouchableOpacity
                   onPress={onSearchCities}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel="Search cities"
                   style={{
                     paddingHorizontal: t.spacing(3),
                     paddingVertical: t.spacing(2),
@@ -649,7 +656,7 @@ export default function OutfitSuggestionsScreen() {
                 >
                   <FlatList
                     data={cityResults}
-                    keyExtractor={(_, i) => String(i)}
+                    keyExtractor={(item, i) => `${item.name}-${item.lat}-${item.lon}-${i}`}
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         onPress={() => onPickCity(item)}
@@ -665,9 +672,7 @@ export default function OutfitSuggestionsScreen() {
                       </TouchableOpacity>
                     )}
                     ItemSeparatorComponent={() => (
-                      <View
-                        style={{ height: 1, backgroundColor: t.colors.muted }}
-                      />
+                      <View style={{ height: 1, backgroundColor: t.colors.muted }} />
                     )}
                   />
                 </View>
@@ -675,12 +680,12 @@ export default function OutfitSuggestionsScreen() {
 
               <PrimaryButton
                 title={
-                    fetchingWeather
-                      ? "Fetching..."
-                      : city.trim()
-                      ? "Get Weather"
-                      : "Use My Location & Get Weather"
-                  }
+                  fetchingWeather
+                    ? "Fetching..."
+                    : city.trim()
+                    ? "Get Weather"
+                    : "Use My Location & Get Weather"
+                }
                 onPress={handleFetchWeather}
                 disabled={fetchingWeather}
                 style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
@@ -709,12 +714,21 @@ export default function OutfitSuggestionsScreen() {
               <View style={{ zIndex: 1000, marginBottom: t.spacing(4) }}>
                 <DropDownPicker<string>
                   open={occOpen}
-                  value={occasion ?? ""}
+                  value={occasion}
                   items={occItems}
                   setOpen={setOccOpen}
-                  setValue={setOccasion}
-                  setItems={setOccItems}
-                  onChangeValue={(val) => setOccasion((val as string) ?? "")}
+                  // Make setValue compatible with DropDownPicker callback or direct value
+                  setValue={(val) => {
+                    if (typeof val === "function") {
+                      setOccasion((prev) => (val(prev) as OccValue) ?? "");
+                    } else {
+                      setOccasion((val as OccValue) ?? "");
+                    }
+                  }}
+                  setItems={() => {
+                    /* items are memoized and static */
+                  }}
+                  onChangeValue={(val) => setOccasion(((val as string) ?? "") as OccValue)}
                   placeholder="Any Occasion"
                   listMode="MODAL"
                   modalTitle="Select occasion"
@@ -800,21 +814,21 @@ export default function OutfitSuggestionsScreen() {
                   borderColor: t.colors.muted,
                 }}
               >
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
                     Match Quality: {matchPct}%
                   </Text>
 
-                  {isPro && (
-                    <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
-                      <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
-                        {explainOpen ? "Hide" : "Why this outfit?"}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
+                  {/* For free users, always show explanation text (your current pattern).
+                     If you want explanation gated for Pro, change the ternary below to `isPro ? explainOpen : false`. */}
+                  <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
+                    <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
+                      {explainOpen ? "Hide" : "Why this outfit?"}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
-                {(isPro ? explainOpen : true) && (
+                {(explainOpen || !isPro) && (
                   <Text style={[t.textStyles.body, { marginVertical: t.spacing(2), color: t.colors.textPrimary }]}>
                     {explanation}
                   </Text>
