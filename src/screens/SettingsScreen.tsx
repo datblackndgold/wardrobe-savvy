@@ -1,8 +1,10 @@
 // src/screens/SettingsScreen.tsx
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View, TextInput } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View, TextInput, DevSettings } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Updates from "expo-updates";
 
 // ✅ Singletons
 import { auth, db, storage } from "../firebase.ts";
@@ -36,6 +38,12 @@ import {
   scheduleDailyOutfitNotification,
   cancelDailyOutfitNotification,
 } from "../utils/push.ts";
+
+// ✅ Onboarding storage keys
+import {
+  ONBOARDING_ALL_KEYS,
+  ONBOARDING_TUTORIAL_COMPLETED_KEY,
+} from "../utils/onboardingStorageKeys.ts";
 
 // Types
 export type UserSettings = {
@@ -362,6 +370,42 @@ export default function SettingsScreen() {
     );
   }, [uid, show]);
 
+  // ---- Onboarding actions (single set; the dark developer card is removed) ----
+  const reloadApp = useCallback(async () => {
+    try {
+      await Updates.reloadAsync();
+    } catch {
+      try {
+        DevSettings.reload();
+      } catch {}
+    }
+  }, []);
+
+  const rerunOnboarding = useCallback(async () => {
+    try {
+      // Clear any local onboarding keys AND the simple flag some screens use
+      await AsyncStorage.multiRemove([...ONBOARDING_ALL_KEYS, "onboardingDone"]);
+      // Also flip Firestore flag so Firestore-gated flows show onboarding again
+      if (uid) {
+        await setDoc(
+          doc(db, "users", uid),
+          { hasSeenOnboardingV2: false },
+          { merge: true }
+        );
+      }
+      show("Onboarding reset. Reloading to start questionnaire…");
+    } catch {}
+    await reloadApp();
+  }, [reloadApp, show, uid]);
+
+  const rerunTutorialOnly = useCallback(async () => {
+    try {
+      await AsyncStorage.removeItem(ONBOARDING_TUTORIAL_COMPLETED_KEY);
+      show("Tutorial will show next. Reloading…");
+    } catch {}
+    await reloadApp();
+  }, [reloadApp, show]);
+
   if (!uid) {
     return (
       <View style={styles.center}>
@@ -408,10 +452,28 @@ export default function SettingsScreen() {
         />
       </View>
 
+      {/* ---------- Onboarding & Tutorial ---------- */}
+      <Text style={styles.sectionTitle}>Onboarding & Tutorial</Text>
+      <View style={styles.card}>
+        <SettingRow
+          label="Re-run onboarding questionnaire"
+          description="Reset answers and personalize again"
+          rightAccessory={<Text style={styles.link}>Reset</Text>}
+          onPress={rerunOnboarding}
+          testID="setting-rerun-onboarding"
+        />
+        <SettingRow
+          label="Re-run tutorial"
+          description="See the walkthrough again"
+          rightAccessory={<Text style={styles.link}>Start</Text>}
+          onPress={rerunTutorialOnly}
+          testID="setting-rerun-tutorial"
+        />
+      </View>
+
       {/* ---------- Notifications & Email ---------- */}
       <Text style={styles.sectionTitle}>Notifications & Email</Text>
       <View style={styles.card}>
-        {/* In-app banner if notifications are denied at OS level */}
         {permStatus === "denied" && (
           <View style={styles.banner}>
             <Text style={styles.bannerText}>
@@ -420,7 +482,6 @@ export default function SettingsScreen() {
           </View>
         )}
 
-        {/* Legacy/global toggles (preserved) */}
         <SettingRow
           label="Push notifications"
           description="Global opt-in for app notifications"
@@ -438,7 +499,6 @@ export default function SettingsScreen() {
           testID="setting-email"
         />
 
-        {/* New: Daily outfit + Laundry toggles */}
         <View style={styles.divider} />
         <Text style={styles.cardTitle}>Reminders</Text>
         <Text style={styles.cardSubtitle}>Daily outfit and laundry reminders</Text>
@@ -461,7 +521,6 @@ export default function SettingsScreen() {
           testID="setting-laundry"
         />
 
-        {/* Quiet Hours */}
         <View style={[styles.divider, { marginTop: 12 }]} />
         <Text style={styles.cardTitle}>Quiet Hours</Text>
         <Text style={styles.cardSubtitle}>We’ll avoid sending non-urgent pushes during these times (local time)</Text>
@@ -514,31 +573,25 @@ export default function SettingsScreen() {
 
 // ---- Helper: cascade delete user data ----
 async function cascadeDeleteUser(uid: string) {
-  // favorites
   const favs = await getDocs(collection(db, "users", uid, "favorites"));
   for (const d of favs.docs) {
     await deleteDoc(doc(db, "users", uid, "favorites", d.id));
   }
 
-  // savedOutfits
   const outfits = await getDocs(collection(db, "users", uid, "savedOutfits"));
   for (const d of outfits.docs) {
     await deleteDoc(doc(db, "users", uid, "savedOutfits", d.id));
   }
 
-  // wardrobe items owned by this user (two common keys)
   const wardrobeByUid = await getDocs(query(collection(db, "wardrobe"), where("uid", "==", uid)));
   const wardrobeByUserId = await getDocs(query(collection(db, "wardrobe"), where("userId", "==", uid)));
 
   const deleteImageIfPossible = async (imageUrl?: string) => {
     if (!imageUrl) return;
     try {
-      // firebase/storage ref() supports gs:// and https:// URLs directly.
       const ref = storageRef(storage, imageUrl);
       await deleteObject(ref);
-    } catch {
-      // ignore if not a Firebase Storage URL/path or already deleted
-    }
+    } catch {}
   };
 
   const delWardrobe = async (snap: Awaited<ReturnType<typeof getDocs>>) => {
@@ -552,7 +605,6 @@ async function cascadeDeleteUser(uid: string) {
   await delWardrobe(wardrobeByUid);
   await delWardrobe(wardrobeByUserId);
 
-  // finally the user profile doc
   await deleteDoc(doc(db, "users", uid));
 }
 
@@ -597,7 +649,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   centerText: { color: "#666", fontSize: 16 },
 
-  // New push styles
   banner: { backgroundColor: "#442222", padding: 10, borderRadius: 8, marginHorizontal: 12, marginTop: 12 },
   bannerText: { color: "#ffdddd", fontSize: 13 },
   divider: {

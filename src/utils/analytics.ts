@@ -1,11 +1,15 @@
 // src/utils/analytics.ts
 /**
- * Wardrobe Savvy — Analytics (Optional Providers, No Type Imports)
- * ----------------------------------------------------------------
- * - Console logger in dev (always on)
- * - Auto-detects Firebase (expo-firebase-analytics) if present
- * - Auto-detects Amplitude (@amplitude/analytics-react-native) if present
- * - No type-only imports that force TS to resolve optional packages
+ * Wardrobe Savvy — Analytics (Expo-Go & Metro-safe)
+ * -------------------------------------------------
+ * - No native imports (works in Expo Go)
+ * - Console logging in non-production
+ * - Same API surface as provider-backed version
+ *
+ * When you’re ready to use native analytics (Firebase/Amplitude),
+ * create a separate file like `analytics.providers.ts` and switch your imports
+ * in Dev Client builds only. Do NOT reference native package names in this file
+ * or Metro will try to resolve them even if you never execute that code.
  */
 
 import { Platform } from "react-native";
@@ -32,7 +36,7 @@ type Provider = {
 type TimerMap = Map<string, number>;
 
 /* -------------------------------------------------------------------------- */
-/* Config                                                                      */
+/* Config                                                                     */
 /* -------------------------------------------------------------------------- */
 
 const STORAGE_KEYS = {
@@ -42,13 +46,12 @@ const STORAGE_KEYS = {
 
 const ENV = {
   APP_ENV: process.env.EXPO_PUBLIC_ENV || process.env.NODE_ENV || "development",
-  AMPLITUDE_KEY: process.env.EXPO_PUBLIC_AMPLITUDE_API_KEY || "",
 };
 
-const IS_DEV = ENV.APP_ENV !== "production";
+const IS_PROD = ENV.APP_ENV === "production";
 
 /* -------------------------------------------------------------------------- */
-/* Utilities                                                                   */
+/* Utilities                                                                  */
 /* -------------------------------------------------------------------------- */
 
 function uuid4(): string {
@@ -78,18 +81,8 @@ async function ensureInit() {
   if (!initialized) await init();
 }
 
-/* Safe require that never throws at type-check time */
-function safeRequire(name: string): any {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    return require(name);
-  } catch {
-    return null;
-  }
-}
-
 /* -------------------------------------------------------------------------- */
-/* State & Provider registry                                                   */
+/* State & Provider registry                                                  */
 /* -------------------------------------------------------------------------- */
 
 let initialized = false;
@@ -100,29 +93,29 @@ let optedOut = false;
 const timers: TimerMap = new Map();
 
 /* -------------------------------------------------------------------------- */
-/* Console provider (always available)                                         */
+/* Console provider (always available)                                        */
 /* -------------------------------------------------------------------------- */
 
 const ConsoleProvider: Provider = {
   name: "console",
   init: () => {},
   identify: (uid, traits) => {
-    if (!IS_DEV) return;
+    if (IS_PROD) return;
     // eslint-disable-next-line no-console
     console.log(`[analytics][identify] userId=${uid ?? "anon"} traits=`, traits ?? {});
   },
   setUserProperties: (props) => {
-    if (!IS_DEV) return;
+    if (IS_PROD) return;
     // eslint-disable-next-line no-console
     console.log(`[analytics][userprops]`, props);
   },
   screen: (name, params) => {
-    if (!IS_DEV) return;
+    if (IS_PROD) return;
     // eslint-disable-next-line no-console
     console.log(`[analytics][screen] ${name}`, params ?? {});
   },
   track: (event, params) => {
-    if (!IS_DEV) return;
+    if (IS_PROD) return;
     // eslint-disable-next-line no-console
     console.log(`[analytics][event] ${event}`, params ?? {});
   },
@@ -131,122 +124,7 @@ const ConsoleProvider: Provider = {
 };
 
 /* -------------------------------------------------------------------------- */
-/* Firebase provider (auto-detected)                                           */
-/* -------------------------------------------------------------------------- */
-
-function buildFirebaseProvider(): Provider | null {
-  const FirebaseAnalytics: any = safeRequire("expo-firebase-analytics");
-  if (!FirebaseAnalytics) return null;
-
-  const p: Provider = {
-    name: "firebase",
-    init: async () => {},
-    identify: async (uid, traits) => {
-      await FirebaseAnalytics.setUserId(uid ?? null);
-      if (traits && Object.keys(traits).length > 0) {
-        const stringified: Record<string, string> = {};
-        for (const [k, v] of Object.entries(traits)) {
-          if (v === undefined || v === null) continue;
-          const t = typeof v;
-          if (t === "string" || t === "number" || t === "boolean") {
-            stringified[k] = String(v);
-          }
-        }
-        if (Object.keys(stringified).length > 0) {
-          await FirebaseAnalytics.setUserProperties(stringified);
-        }
-      }
-    },
-    setUserProperties: async (props) => {
-      const stringified: Record<string, string> = {};
-      for (const [k, v] of Object.entries(props || {})) {
-        if (v === undefined || v === null) continue;
-        const t = typeof v;
-        if (t === "string" || t === "number" || t === "boolean") {
-          stringified[k] = String(v);
-        }
-      }
-      if (Object.keys(stringified).length > 0) {
-        await FirebaseAnalytics.setUserProperties(stringified);
-      }
-    },
-    screen: async (name, params) => {
-      await FirebaseAnalytics.setCurrentScreen(name);
-      if (params && Object.keys(params).length > 0) {
-        await FirebaseAnalytics.logEvent("screen_view_params", {
-          screen_name: name,
-          ...params,
-        });
-      }
-    },
-    track: async (event, params) => {
-      const normalized = event.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 40);
-      await FirebaseAnalytics.logEvent(normalized, params ?? {});
-    },
-    flush: async () => {},
-  };
-  return p;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Amplitude provider (auto-detected) — uses `any` via safeRequire            */
-/* -------------------------------------------------------------------------- */
-
-function buildAmplitudeProvider(): Provider | null {
-  const Amplitude: any = safeRequire("@amplitude/analytics-react-native");
-  if (!Amplitude) return null;
-  const apiKey = ENV.AMPLITUDE_KEY;
-  if (!apiKey) return null;
-
-  const p: Provider = {
-    name: "amplitude",
-    init: async () => {
-      Amplitude.init(apiKey, {
-        appVersion: undefined,
-        flushIntervalMillis: 10_000,
-        minIdLength: 10,
-      });
-    },
-    identify: async (uid, traits) => {
-      if (uid) {
-        Amplitude.setUserId(uid);
-      } else {
-        Amplitude.reset();
-      }
-      if (traits && Object.keys(traits).length > 0) {
-        const Identify = new Amplitude.Identify();
-        for (const [k, v] of Object.entries(traits)) {
-          if (v === undefined || v === null) continue;
-          Identify.set(k, v);
-        }
-        Amplitude.identify(Identify);
-      }
-    },
-    setUserProperties: async (props) => {
-      if (!props || Object.keys(props).length === 0) return;
-      const Identify = new Amplitude.Identify();
-      for (const [k, v] of Object.entries(props)) {
-        if (v === undefined || v === null) continue;
-        Identify.set(k, v);
-      }
-      Amplitude.identify(Identify);
-    },
-    screen: async (name, params) => {
-      Amplitude.logEvent("screen_view", { screen_name: name, ...params });
-    },
-    track: async (event, params) => {
-      Amplitude.logEvent(event, params ?? {});
-    },
-    flush: async () => {},
-    optOut: async (disabled) => {
-      Amplitude.setOptOut(disabled);
-    },
-  };
-  return p;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Core initialization                                                         */
+/* Core initialization                                                        */
 /* -------------------------------------------------------------------------- */
 
 async function loadAnonId(): Promise<string> {
@@ -277,19 +155,14 @@ export async function init() {
   anonId = await loadAnonId();
   optedOut = await loadOptOut();
 
+  // Expo-Go safe registry (no native providers referenced here)
   providers = [ConsoleProvider];
-
-  const fb = buildFirebaseProvider();
-  if (fb) providers.push(fb);
-
-  const amp = buildAmplitudeProvider();
-  if (amp) providers.push(amp);
 
   await Promise.allSettled(providers.map((p) => p.init?.()));
 }
 
 /* -------------------------------------------------------------------------- */
-/* Public API                                                                  */
+/* Public API                                                                 */
 /* -------------------------------------------------------------------------- */
 
 export async function identify(uid: string | null, traits?: UserProps) {
@@ -349,7 +222,7 @@ export function timeEnd(key: string, eventName: string, params?: EventProps) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Onboarding helpers                                                          */
+/* Onboarding helpers                                                         */
 /* -------------------------------------------------------------------------- */
 
 export function onboarding_start(p: { version: number }) {

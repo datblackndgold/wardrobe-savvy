@@ -3,17 +3,11 @@
  * Wardrobe Savvy — AppTutorialScreen
  * ----------------------------------
  * A 5-slide, horizontal, swipeable tutorial shown after onboarding results.
- * Teaches users how to use the app (add items → get outfits → save & plan → insights → notifications),
- * and then routes to your paywall or main app.
+ * Teaches users how to use the app (add items → get outfits → save & plan → insights → notifications).
  *
- * Persists a local "tutorial completed" flag so you don't show it again.
- *
- * Routes it uses:
- *  - "Paywall" (optional; if missing, falls back to "Main")
- *  - "Main"   (e.g., your main tab navigator)
- *
- * Local keys:
- *  - ONBOARDING_TUTORIAL_COMPLETED_KEY from src/utils/onboardingStorageKeys.ts
+ * Persisted flags:
+ *  - ONBOARDING_TUTORIAL_COMPLETED_KEY
+ *  - ONBOARDING_COMPLETED_KEY
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
@@ -21,7 +15,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   FlatList,
   Pressable,
   Dimensions,
@@ -31,15 +24,22 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation } from "@react-navigation/native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-import { ONBOARDING_TUTORIAL_COMPLETED_KEY } from "../../utils/onboardingStorageKeys";
+import {
+  ONBOARDING_TUTORIAL_COMPLETED_KEY,
+  ONBOARDING_COMPLETED_KEY,
+} from "../../utils/onboardingStorageKeys";
 
-/* --------------------------------- Branding -------------------------------- */
+// ---- Branding ----
 const BRAND = {
   bg: "#FFFFFF",
-  text: "#0F172A",          // slate-900
+  text: "#0F172A",
   subtext: "rgba(15, 23, 42, 0.72)",
-  primary: "#6B4EFF",       // brand accent
+  primary: "#6B4EFF",
   hairline: "rgba(15, 23, 42, 0.10)",
   surface: "#FFFFFF",
 };
@@ -47,12 +47,11 @@ const BRAND = {
 const { width: SCREEN_W } = Dimensions.get("window");
 const PAGE_W = SCREEN_W;
 
-/* --------------------------------- Analytics -------------------------------- */
-/** Optional analytics shim */
+// ---- Optional analytics shim (safe if missing) ----
 let analytics: any = {};
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  analytics = require("../../utils/analytics");
+  analytics = require("../../utils/analytics.ts");
 } catch {
   analytics = {
     tutorial_view: () => {},
@@ -61,14 +60,12 @@ try {
   };
 }
 
-/* ---------------------------------- Slides ---------------------------------- */
-/** Keep copy tight and actionable. */
+// ---- Slides ----
 const SLIDES: Array<{
   key: string;
   title: string;
   subtitle: string;
   bullets?: string[];
-  // In a future pass, swap emoji for require(".../image.png")
   emoji?: string;
   ctaHint?: string;
 }> = [
@@ -77,11 +74,7 @@ const SLIDES: Array<{
     title: "Add your wardrobe items",
     subtitle:
       "Snap or upload photos. We auto-detect category & color — you can edit before saving.",
-    bullets: [
-      "Tap ➕ Add Item on Home",
-      "Confirm category & color",
-      "Save to your closet",
-    ],
+    bullets: ["Tap ➕ Add Item on Home", "Confirm category & color", "Save to your closet"],
     emoji: "🧥",
   },
   {
@@ -89,11 +82,7 @@ const SLIDES: Array<{
     title: "Get smart outfit suggestions",
     subtitle:
       "Tell us the occasion and weather. We pick items that go together, with a reason why.",
-    bullets: [
-      "Open Outfit Suggestions",
-      "Pick occasion & weather",
-      "See why we recommended it",
-    ],
+    bullets: ["Open Outfit Suggestions", "Pick occasion & weather", "See why we recommended it"],
     emoji: "🤖",
   },
   {
@@ -101,11 +90,7 @@ const SLIDES: Array<{
     title: "Favorite and plan your looks",
     subtitle:
       "Like an outfit? Save it to Favorites or add it to your calendar for a specific day.",
-    bullets: [
-      "Tap ★ to save to Favorites",
-      "Add to Calendar for events",
-      "Share or duplicate looks",
-    ],
+    bullets: ["Tap ★ to save to Favorites", "Add to Calendar for events", "Share or duplicate looks"],
     emoji: "⭐",
   },
   {
@@ -113,11 +98,7 @@ const SLIDES: Array<{
     title: "See insights, shop smarter",
     subtitle:
       "Find your most-worn and underused pieces. Fill gaps with smart suggestions.",
-    bullets: [
-      "Open Insights to review usage",
-      "Identify underused items",
-      "Spot gaps before you shop",
-    ],
+    bullets: ["Open Insights to review usage", "Identify underused items", "Spot gaps before you shop"],
     emoji: "📊",
   },
   {
@@ -125,24 +106,20 @@ const SLIDES: Array<{
     title: "Turn on daily outfit reminders",
     subtitle:
       "Get a gentle nudge each morning based on your style, weather, and plans.",
-    bullets: [
-      "Enable notifications in Settings",
-      "Pick your reminder time",
-      "Never scramble again",
-    ],
+    bullets: ["Enable notifications in Settings", "Pick your reminder time", "Never scramble again"],
     emoji: "🔔",
     ctaHint: "Let’s finish",
   },
 ];
 
-/* -------------------------------- Component -------------------------------- */
+const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
 
 const AppTutorialScreen = () => {
   const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
   const flatRef = useRef<FlatList>(null);
 
   const [index, setIndex] = useState(0);
-
   const total = SLIDES.length;
   const isLast = index === total - 1;
   const isFirst = index === 0;
@@ -180,33 +157,44 @@ const AppTutorialScreen = () => {
     goTo(Math.max(index - 1, 0));
   }, [index, isFirst, goTo]);
 
-  const skip = useCallback(() => {
-    finish();
-  }, []);
-
   const finish = useCallback(async () => {
     try {
-      await AsyncStorage.setItem(ONBOARDING_TUTORIAL_COMPLETED_KEY, "true");
+      await AsyncStorage.multiSet([
+        [ONBOARDING_TUTORIAL_COMPLETED_KEY, "true"],
+        [ONBOARDING_COMPLETED_KEY, "true"],
+      ]);
       analytics.tutorial_complete?.({});
     } catch {}
-    // If you have a paywall, try it first; otherwise go to main.
+
+    // Best-effort gentle navigate (no REPLACE to unknown routes).
+    // If the main stack isn’t mounted yet, this will safely no-op.
     try {
-      navigation.replace("Paywall");
-    } catch {
-      navigation.replace("Main");
-    }
+      navigation.navigate("Home" as never);
+    } catch {}
   }, [navigation]);
+
+  const skip = finish;
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle={Platform.select({ ios: "dark-content", android: "dark-content" })} />
+      <StatusBar
+        barStyle={Platform.select({ ios: "dark-content", android: "dark-content" })}
+      />
 
-      {/* Header: Skip */}
-      <View style={styles.header}>
-        <Pressable onPress={skip} hitSlop={HIT} style={({ pressed }) => [styles.skipBtn, pressed && styles.pressed]}>
-          <Text style={styles.skipText}>Skip</Text>
-        </Pressable>
-      </View>
+      {/* Top-right Skip anchored inside the safe area */}
+      <Pressable
+        onPress={skip}
+        hitSlop={HIT}
+        style={({ pressed }) => [
+          styles.skipBtn,
+          { top: insets.top + 8 },
+          pressed && styles.pressed,
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="Skip tutorial"
+      >
+        <Text style={styles.skipText}>Skip</Text>
+      </Pressable>
 
       {/* Slides */}
       <FlatList
@@ -228,7 +216,7 @@ const AppTutorialScreen = () => {
       <Dots index={index} total={total} />
 
       {/* Footer CTAs */}
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: Math.max(10, insets.bottom) }]}>
         <Pressable
           onPress={back}
           disabled={isFirst}
@@ -238,9 +226,16 @@ const AppTutorialScreen = () => {
             isFirst && styles.secondaryDisabled,
             pressed && !isFirst && styles.pressed,
           ]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           accessibilityState={{ disabled: isFirst }}
         >
-          <Text style={[styles.secondaryText, isFirst && styles.secondaryTextDisabled]}>
+          <Text
+            style={[
+              styles.secondaryText,
+              isFirst && styles.secondaryTextDisabled,
+            ]}
+          >
             Back
           </Text>
         </Pressable>
@@ -251,6 +246,8 @@ const AppTutorialScreen = () => {
           onPress={next}
           hitSlop={HIT}
           style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={isLast ? "Finish tutorial" : "Next slide"}
         >
           <Text style={styles.primaryText}>{isLast ? "Finish" : "Next"}</Text>
         </Pressable>
@@ -268,7 +265,7 @@ const AppTutorialScreen = () => {
 
 export default AppTutorialScreen;
 
-/* -------------------------------- Subviews --------------------------------- */
+/* ----------------------------- Subcomponents ------------------------------ */
 
 function Slide({
   item,
@@ -308,10 +305,19 @@ function Slide({
 
 function Dots({ index, total }: { index: number; total: number }) {
   return (
-    <View style={styles.dotsRow} accessibilityRole="progressbar" accessibilityValue={{ now: index + 1, min: 1, max: total }}>
+    <View
+      style={styles.dotsRow}
+      accessibilityRole="progressbar"
+      accessibilityValue={{ now: index + 1, min: 1, max: total }}
+    >
       {Array.from({ length: total }).map((_, i) => {
         const active = i === index;
-        return <View key={i} style={[styles.dot, active ? styles.dotActive : styles.dotInactive]} />;
+        return (
+          <View
+            key={i}
+            style={[styles.dot, active ? styles.dotActive : styles.dotInactive]}
+          />
+        );
       })}
     </View>
   );
@@ -319,29 +325,27 @@ function Dots({ index, total }: { index: number; total: number }) {
 
 /* ---------------------------------- Styles --------------------------------- */
 
-const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
-
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: BRAND.bg,
   },
 
-  header: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 6,
-    alignItems: "flex-end",
-  },
+  // Absolute, inside-safe-area Skip
   skipBtn: {
-    paddingHorizontal: 8,
+    position: "absolute",
+    right: 12,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
+    zIndex: 20,
+    elevation: 6,
+    backgroundColor: "rgba(0,0,0,0.75)",
   },
   skipText: {
-    fontSize: 15,
-    fontWeight: Platform.select({ ios: "600", android: "600", default: "600" }),
-    color: BRAND.subtext,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#fff",
   },
 
   slide: {
@@ -362,7 +366,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 30,
     color: BRAND.text,
-    fontWeight: Platform.select({ ios: "700", android: "700", default: "700" }),
+    fontWeight: "700",
     textAlign: "center",
   },
   subtitle: {
@@ -432,7 +436,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }),
+    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }) as number,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,
@@ -440,7 +444,7 @@ const styles = StyleSheet.create({
   primaryText: {
     color: "#FFFFFF",
     fontSize: 16,
-    fontWeight: Platform.select({ ios: "700", android: "700", default: "700" }),
+    fontWeight: "700",
     letterSpacing: 0.2,
   },
   secondaryBtn: {
@@ -459,7 +463,7 @@ const styles = StyleSheet.create({
   secondaryText: {
     color: BRAND.text,
     fontSize: 15,
-    fontWeight: Platform.select({ ios: "600", android: "600", default: "600" }),
+    fontWeight: "600",
   },
   secondaryTextDisabled: {
     color: "rgba(15,23,42,0.35)",
@@ -472,7 +476,7 @@ const styles = StyleSheet.create({
   progressHint: {
     marginTop: 6,
     alignItems: "center",
-    paddingBottom: Platform.select({ ios: 8, android: 12, default: 8 }),
+    paddingBottom: Platform.select({ ios: 8, android: 12, default: 8 }) as number,
   },
   progressText: {
     fontSize: 12,

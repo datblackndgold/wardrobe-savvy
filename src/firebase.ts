@@ -15,6 +15,9 @@ import {
   type Auth,
   type AuthCredential,
 } from "firebase/auth";
+// ⬇️ Pull the RN helper laxly (it exists at runtime in v11, but TS may not see it)
+import * as AuthNS from "firebase/auth";
+
 import {
   initializeFirestore,
   connectFirestoreEmulator,
@@ -32,15 +35,15 @@ import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-/** ============================================================================
- *  Runtime flags
- * ============================================================================ */
-const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase(); // 'development' | 'preview' | 'production'
+/* ============================================================================
+ * Runtime flags
+ * ========================================================================== */
+const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
 const USE_EMULATOR = RUNTIME_ENV === "development";
 
-/** ============================================================================
- *  Firebase config (bucket: gs://wardrobe-savvy.firebasestorage.app)
- * ============================================================================ */
+/* ============================================================================
+ * Firebase config
+ * ========================================================================== */
 const firebaseConfig = {
   apiKey: "AIzaSyBhNl-9eAIZKQhKiqLpD3f7foBlxR8LQCU",
   authDomain: "wardrobe-savvy.firebaseapp.com",
@@ -53,51 +56,34 @@ const firebaseConfig = {
 /** Single app instance */
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-/** ============================================================================
- *  Get RN persistence helper (dynamic require so TS/Metro don't choke on subpaths)
- *  - The helper ships under @firebase/auth/dist/rn in firebase@11.x
- *  - We purposely avoid a static import to prevent TS “cannot find module” errors
- * ============================================================================ */
-function getRNPersistenceFactory():
-  | ((storage: typeof AsyncStorage) => any /* Persistence */)
-  | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    // @ts-ignore - internal path, typings not published
-    const rn = require("@firebase/auth/dist/rn/index.js");
-    const fn = rn?.getReactNativePersistence;
-    return typeof fn === "function" ? fn : null;
-  } catch {
-    return null;
-  }
-}
+/* ============================================================================
+ * Auth initialization (RN-safe, TS-safe)
+ * ========================================================================== */
+// At runtime (Firebase v11 on RN/Expo), this function is present.
+// TS often doesn't have it in the type defs, so we reach for it via `any`.
+const getRNPersistence: undefined | ((storage: any) => any) = (AuthNS as any)
+  ?.getReactNativePersistence;
 
-/** ============================================================================
- *  Auth initialization
- *  - Web: default getAuth
- *  - Native: initializeAuth with AsyncStorage persistence when available
- *    Guarded so Fast Refresh reuses existing instance.
- * ============================================================================ */
+// Build options only if we actually have the helper (and we’re not on web)
+const authInitOptions =
+  Platform.OS !== "web" && typeof getRNPersistence === "function"
+    ? { persistence: getRNPersistence(AsyncStorage) }
+    : undefined;
+
 let authInstance: Auth;
-
 try {
-  if (Platform.OS === "web") {
+  if (authInitOptions) {
+    authInstance = initializeAuth(app, authInitOptions);
+    console.log("[Auth] Initialized with React-Native persistence (AsyncStorage)");
+  } else if (Platform.OS === "web") {
     authInstance = getAuth(app);
-    console.log("[Auth] Web environment detected; using default web auth");
+    console.log("[Auth] Web: using default browser persistence");
   } else {
-    const getRNPersistence = getRNPersistenceFactory();
-    if (getRNPersistence) {
-      authInstance = initializeAuth(app, {
-        persistence: getRNPersistence(AsyncStorage),
-      });
-      console.log("[Auth] Initialized with React-Native persistence (AsyncStorage)");
-    } else {
-      authInstance = initializeAuth(app);
-      console.warn(
-        "[Auth] RN persistence helper not found. Using in-memory persistence. " +
-          "Ensure 'firebase' >= 11 and '@react-native-async-storage/async-storage' are installed."
-      );
-    }
+    // RN without helper -> memory persistence (Firebase will warn once)
+    authInstance = initializeAuth(app);
+    console.warn(
+      "[Auth] RN: getReactNativePersistence not found in typings; using memory persistence."
+    );
   }
 } catch (e: any) {
   const msg = e?.message || String(e);
@@ -111,23 +97,21 @@ try {
 
 export const auth: Auth = authInstance;
 
-/** ============================================================================
- *  Firestore
- *  - Long polling helps on some networks/emulators
- * ============================================================================ */
+/* ============================================================================
+ * Firestore
+ * ========================================================================== */
 export const db: Firestore = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
 });
 
-/** ============================================================================
- *  Storage (bound to Console bucket)
- * ============================================================================ */
+/* ============================================================================
+ * Storage (explicit bucket binding)
+ * ========================================================================== */
 export const storage = getStorage(app, "gs://wardrobe-savvy.firebasestorage.app");
 
-/** ============================================================================
- *  Emulators (development only). Call AFTER Auth is initialized.
- *  Guard connects so Fast Refresh doesn't throw.
- * ============================================================================ */
+/* ============================================================================
+ * Emulators (development only)
+ * ========================================================================== */
 if (USE_EMULATOR) {
   const HOST =
     process.env.EXPO_PUBLIC_EMULATOR_HOST ||
@@ -170,7 +154,9 @@ if (USE_EMULATOR) {
   console.log("[Firebase] Connected to emulators", { HOST, FS_PORT, ST_PORT, AU_PORT });
 }
 
-/** Debug logs (remove when stable) */
+/* ============================================================================
+ * Debug logs (remove when stable)
+ * ========================================================================== */
 setTimeout(() => {
   console.log("[BOOT] EXPO_PUBLIC_ENV =", RUNTIME_ENV);
   console.log("[BOOT] Firebase projectId =", app.options.projectId);
@@ -178,9 +164,9 @@ setTimeout(() => {
   console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
 }, 800);
 
-/** ============================================================================
- *  Guest Mode + Seamless Upgrade helpers
- * ============================================================================ */
+/* ============================================================================
+ * Guest Mode + Seamless Upgrade helpers
+ * ========================================================================== */
 export type AccountType = "guest" | "full";
 
 export interface UserProfileDoc {
@@ -217,7 +203,6 @@ export async function ensureUserDoc(u: User): Promise<void> {
   }
 }
 
-/** Anonymous sign-in (Guest Mode) */
 export async function signInAsGuest(): Promise<User> {
   const cred = await signInAnonymously(auth);
   const u = cred.user;
@@ -225,7 +210,6 @@ export async function signInAsGuest(): Promise<User> {
   return u;
 }
 
-/** Link current (usually anonymous) user with email/password */
 export async function linkWithEmailPassword(email: string, password: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const credential = EmailAuthProvider.credential(email, password);
@@ -238,7 +222,6 @@ export async function linkWithEmailPassword(email: string, password: string): Pr
   return user;
 }
 
-/** Link current (usually anonymous) user with Apple */
 export async function linkWithApple(idToken: string, rawNonce: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const provider = new OAuthProvider("apple.com");
@@ -252,7 +235,6 @@ export async function linkWithApple(idToken: string, rawNonce: string): Promise<
   return user;
 }
 
-/** Link current (usually anonymous) user with Google */
 export async function linkWithGoogle(idToken: string, accessToken?: string): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const credential = GoogleAuthProvider.credential(idToken, accessToken);
@@ -265,7 +247,6 @@ export async function linkWithGoogle(idToken: string, accessToken?: string): Pro
   return user;
 }
 
-/** Direct Google sign-in (non-link flow) from expo-auth-session tokens */
 export async function signInWithGoogleTokens(
   idToken: string | null,
   accessToken?: string | null
@@ -277,8 +258,9 @@ export async function signInWithGoogleTokens(
   return user;
 }
 
-/** Generic upgrade with an AuthCredential (kept for flexibility) */
-export async function upgradeCurrentUserWithCredential(credential: AuthCredential): Promise<User> {
+export async function upgradeCurrentUserWithCredential(
+  credential: AuthCredential
+): Promise<User> {
   if (!auth.currentUser) throw new Error("No current user.");
   const { user } = await linkWithCredential(auth.currentUser, credential);
   await setDoc(
@@ -289,18 +271,16 @@ export async function upgradeCurrentUserWithCredential(credential: AuthCredentia
   return user;
 }
 
-/** Auth listener passthrough */
 export function listenToAuthState(cb: (u: User | null) => void) {
   return onAuthStateChanged(auth, cb);
 }
 
-/** Batched Firestore writes helper */
 export async function runBatchedWrite<T>(
   dbArg: Firestore,
   rows: T[],
   writer: (batch: ReturnType<typeof writeBatch>, row: T) => void
 ) {
-  const BATCH_LIMIT = 400; // under hard cap 500, keep headroom
+  const BATCH_LIMIT = 400;
   for (let i = 0; i < rows.length; i += BATCH_LIMIT) {
     const slice = rows.slice(i, i + BATCH_LIMIT);
     const batch = writeBatch(dbArg);
@@ -309,71 +289,64 @@ export async function runBatchedWrite<T>(
   }
 }
 
-/** ============================================================================
- *  Saved Outfits 2.0 — helper types & refs
- * ============================================================================ */
+/* ============================================================================
+ * Saved Outfits 2.0 — types & refs
+ * ========================================================================== */
 export type SavedOutfitItem = {
   id: string;
   imageUrl: string;
   category: string;
   color: string;
-  confidence?: number; // 0..100 or 0..1 (UI normalizes)
+  confidence?: number;
 };
-
 export type Season = "all" | "spring" | "summer" | "fall" | "winter";
-
 export type SavedOutfitDoc = {
   name: string;
   tags: string[];
   season: Season;
   items: SavedOutfitItem[];
-  confidence: number;       // normalized to 0..100 in saveOutfit.ts
-  createdAt: Timestamp;     // for server-side sorting
-  createdAtISO?: string;    // optional client mirror
-  hash: string;             // duplicate-prevention fingerprint
-  schemaVersion: number;    // 2
+  confidence: number;
+  createdAt: Timestamp;
+  createdAtISO?: string;
+  hash: string;
+  schemaVersion: number;
 };
 
 export const savedOutfitsCollectionRef = (uid: string) =>
   collection(db, "users", uid, "savedOutfits");
-
 export const savedOutfitDocRef = (uid: string, outfitId: string) =>
   doc(db, "users", uid, "savedOutfits", outfitId);
 
-/** ============================================================================
- *  Wardrobe Items — convenience refs/types (used by Budget Tracker CPW)
- * ============================================================================ */
+/* ============================================================================
+ * Wardrobe Items — refs/types
+ * ========================================================================== */
 export type WardrobeItemDoc = {
   id?: string;
   name?: string;
   category?: string;
   color?: string;
   imageUrl?: string;
-  wearCount?: number; // used for CPW
+  wearCount?: number;
 };
-
 export const wardrobeItemDocRef = (itemId: string) => doc(db, "wardrobeItems", itemId);
 
-/** ============================================================================
- *  Budget Tracker — types & convenience refs
- *  users/{uid}/purchases/{purchaseId}
- * ============================================================================ */
+/* ============================================================================
+ * Budget Tracker — refs/types
+ * ========================================================================== */
 export type PurchaseDoc = {
-  itemId: string;               // wardrobeItems doc id
-  itemRefPath: string;          // e.g. "wardrobeItems/<id>"
-  priceCents: number;           // store as integer cents
-  currency: string;             // e.g. "USD"
+  itemId: string;
+  itemRefPath: string;
+  priceCents: number;
+  currency: string;
   store?: string;
   purchaseDate: Timestamp;
   notes?: string;
-  category?: string;            // denormalized from item when saved
+  category?: string;
   createdAt?: FieldValue | Timestamp;
   updatedAt?: FieldValue | Timestamp;
 };
-
 export const purchasesCollectionRef = (uid: string) =>
   collection(db, "users", uid, "purchases");
-
 export const purchaseDocRef = (uid: string, purchaseId: string) =>
   doc(db, "users", uid, "purchases", purchaseId);
 

@@ -5,18 +5,12 @@ import * as Linking from "expo-linking";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
-import { getAuth } from "firebase/auth/cordova";
-import { db } from "../firebase.ts";
+// ❌ Removed: import { getAuth } from "firebase/auth/cordova";
+import { db, auth } from "../firebase.ts";
 
 /** -----------------------------
  * Firestore user settings model
- * ------------------------------
- * users/{uid} fields:
- *  - expoPushToken: string | null
- *  - notifyDailyOutfit: boolean
- *  - notifyLaundry: boolean
- *  - quietHours: { start: string; end: string } // "HH:mm" 24h local
- */
+ * ------------------------------ */
 export type QuietHours = { start: string; end: string };
 
 export type UserNotificationSettings = {
@@ -30,16 +24,16 @@ const DAILY_OUTFIT_NOTIFICATION_ID = "daily-outfit-8am";
 const ANDROID_DEFAULT_CHANNEL_ID = "default";
 
 /** ---------------------------------------
- * Foreground notification behavior (SDK 53/54+ typings)
+ * Foreground notification behavior
  * --------------------------------------- */
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
     shouldPlaySound: false,
     shouldSetBadge: false,
-    // iOS presentation keys required by newer types:
-    shouldShowBanner: true,
-    shouldShowList: true,
+    // If your SDK typings allow these, keep them; otherwise remove:
+    shouldShowBanner: true as any,
+    shouldShowList: true as any,
   }),
 });
 
@@ -81,7 +75,6 @@ export async function getUserSettings(
 
 /** Ask user for permissions and get Expo push token. Saves into Firestore. */
 export async function registerAndStorePushToken(): Promise<string | null> {
-  const auth = getAuth();
   const uid = auth.currentUser?.uid;
   if (!uid) {
     console.warn("registerAndStorePushToken: no authenticated user");
@@ -177,7 +170,6 @@ export function isWithinQuietHours(q?: QuietHours | null): boolean {
  * Will not schedule if permissions denied.
  */
 export async function scheduleDailyOutfitNotification(hour = 8, minute = 0) {
-  const auth = getAuth();
   const uid = auth.currentUser?.uid;
   if (!uid) {
     console.warn("scheduleDailyOutfitNotification: no authenticated user");
@@ -198,12 +190,11 @@ export async function scheduleDailyOutfitNotification(hour = 8, minute = 0) {
   const deepLink =
     Linking.createURL("suggestions", { scheme: "wardrobesavvy" }) + "?source=daily";
 
-  // ✅ Use the typed consts expected by your version of expo-notifications
+  // Daily trigger
   const trigger: Notifications.DailyTriggerInput = {
     type: Notifications.SchedulableTriggerInputTypes.DAILY,
     hour,
     minute,
-    // channelId supported on Android
     channelId: Platform.OS === "android" ? ANDROID_DEFAULT_CHANNEL_ID : undefined,
   };
 
@@ -223,7 +214,6 @@ export async function scheduleDailyOutfitNotification(hour = 8, minute = 0) {
 
 /** Convenience: register token and (re)schedule 8am if toggled on in Firestore. */
 export async function initPushFlow() {
-  const auth = getAuth();
   const uid = auth.currentUser?.uid;
   if (!uid) return;
 

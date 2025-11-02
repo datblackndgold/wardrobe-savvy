@@ -5,14 +5,8 @@
  * - Consumes answers (from route params or AsyncStorage fallback)
  * - Builds a persona via analyzeOnboarding (rule-based; AI-ready later)
  * - Displays: Title, Summary, Quick Wins, Benefits
- * - Persists: ONBOARDING_COMPLETED flag + Firestore meta doc (if uid)
- * - CTA: Continue → AppTutorial
- *
- * Expects you have these files:
- *  - src/utils/analyzeOnboarding.ts          (export analyzeOnboarding)
- *  - src/utils/onboardingStorageKeys.ts      (export ONBOARDING_* keys)
- *  - src/types/onboarding.ts                 (OnboardingAnswers/OnboardingPersona)
- *  - src/screens/AppTutorialScreen.tsx       (nav route: 'AppTutorial')
+ * - Persists (optional): Firestore onboarding doc if uid is present
+ * - CTA: Continue → AppTutorial (DO NOT mark onboarding complete here)
  */
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -20,7 +14,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Pressable,
   Platform,
@@ -28,47 +21,43 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-import { analyzeOnboarding } from "../../utils/analyzeOnboarding";
+import { analyzeOnboarding } from "../../utils/analyzeOnboarding.ts";
 import {
   ONBOARDING_ANSWERS_KEY,
-  ONBOARDING_COMPLETED_KEY,
-} from "../../utils/onboardingStorageKeys";
+} from "../../utils/onboardingStorageKeys.ts";
 import type {
   OnboardingAnswers,
   OnboardingPersona,
   OnboardingDocument,
-} from "../../types/onboarding";
+} from "../../types/onboarding.ts";
 
 /* ------------------------------ Optional Firebase ------------------------------ */
-/**
- * If your firebase.ts exports { auth, db } you can keep this import.
- * If not, comment out the Firestore section below — the screen still works.
- */
 let auth: any = null;
 let db: any = null;
 let setDoc: any = null;
 let doc: any = null;
-
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const fb = require("../../firebase");
+  const fb = require("../../firebase.ts");
   auth = fb.auth;
   db = fb.db;
   ({ setDoc, doc } = require("firebase/firestore"));
 } catch {
-  // No Firebase available in this environment — proceed without server write
+  // Firebase not available—screen still works without server write
 }
 
 /* ---------------------------------- Analytics --------------------------------- */
-/** Safe no-ops if you haven't implemented analytics yet. */
 let analytics: any = {};
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  analytics = require("../../utils/analytics");
+  analytics = require("../../utils/analytics.ts");
 } catch {
   analytics = {
-    onboarding_complete: () => {},
     onboarding_results_view: () => {},
     onboarding_paywall_open: () => {},
   };
@@ -82,25 +71,25 @@ const BRAND = {
   primary: "#6B4EFF",
   hairline: "rgba(15, 23, 42, 0.10)",
   surface: "#FFFFFF",
-  good: "#16A34A",
 };
 
-type RootStackParamList = {
+type LocalStackParamList = {
   OnboardingResults: { answers?: OnboardingAnswers } | undefined;
   AppTutorial: undefined;
   OnboardingQuestionnaire: undefined;
 };
 
-type ResultsRoute = RouteProp<RootStackParamList, "OnboardingResults">;
-
-/* --------------------------------- Component --------------------------------- */
+type ResultsRoute = RouteProp<LocalStackParamList, "OnboardingResults">;
 
 const OnboardingResultsScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<ResultsRoute>();
+  const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
-  const [answers, setAnswers] = useState<OnboardingAnswers | null>(route.params?.answers ?? null);
+  const [answers, setAnswers] = useState<OnboardingAnswers | null>(
+    route.params?.answers ?? null
+  );
   const [persona, setPersona] = useState<OnboardingPersona | null>(null);
 
   // 1) Load answers if not passed via navigation
@@ -123,42 +112,39 @@ const OnboardingResultsScreen = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 2) Compute persona, persist flags/docs
+  // 2) Compute persona and optionally persist to Firestore
   useEffect(() => {
     let mounted = true;
     (async () => {
-      if (!answers) return;
+      if (!answers) {
+        setLoading(false);
+        return;
+      }
       try {
-        // Analyze (rule-based). Swap to AI later if you enable it.
         const { persona } = analyzeOnboarding(answers);
         if (!mounted) return;
         setPersona(persona);
 
-        // Local completion flag (idempotent)
-        await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
-
-        // Firestore write (if available and authed)
         if (auth && db && setDoc && doc) {
           const uid = auth?.currentUser?.uid;
           if (uid) {
             const payload: OnboardingDocument = {
               version: answers.version ?? 1,
-              completedAt: new Date(),
+              completedAt: new Date(), // questionnaire completion time
               persona,
               answers,
             };
-            await setDoc(doc(db, "users", uid, "meta", "onboarding"), payload, { merge: true });
+            await setDoc(
+              doc(db, "users", uid, "meta", "onboarding"),
+              payload,
+              { merge: true }
+            );
           }
         }
 
-        // Analytics
         analytics.onboarding_results_view?.({ persona: persona.key });
-        analytics.onboarding_complete?.({
-          persona: persona.key,
-          // If you also stored startedAt locally, you can compute duration here.
-        });
-      } catch (e) {
-        // Keep UI functional; persona may be null (we’ll show a fallback)
+      } catch {
+        // keep UI responsive even if analysis/persist fails
       } finally {
         if (mounted) setLoading(false);
       }
@@ -172,7 +158,7 @@ const OnboardingResultsScreen = () => {
   const benefits = useMemo(() => persona?.benefits ?? [], [persona]);
 
   const onContinue = () => {
-    // Optional: if you want to present paywall first, call your paywall here, then:
+    // If you later show a paywall, open it here, then navigate to tutorial.
     // analytics.onboarding_paywall_open?.({ from: 'results', persona: persona?.key });
     navigation.replace("AppTutorial");
   };
@@ -194,14 +180,15 @@ const OnboardingResultsScreen = () => {
     <SafeAreaView style={styles.safe}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 28 + insets.bottom },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {/* Heading */}
         <Text style={styles.kicker}>Your Style Plan</Text>
-        <Text style={styles.title}>
-          {persona?.title ?? "Personal Plan"}
-        </Text>
+        <Text style={styles.title}>{persona?.title ?? "Personal Plan"}</Text>
         <Text style={styles.summary}>
           {persona?.summary ??
             "We’ve tailored a quick plan to help you get the most out of your wardrobe."}
@@ -211,9 +198,9 @@ const OnboardingResultsScreen = () => {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Do these first</Text>
           <View style={styles.card}>
-            {(quickWins.length ? quickWins : fallbackQuickWins(answers)).map((line, i) => (
-              <Row key={`${i}-${line}`} index={i} text={line} />
-            ))}
+            {(quickWins.length ? quickWins : fallbackQuickWins(answers)).map(
+              (line, i) => <Row key={`${i}-${line}`} index={i} text={line} />
+            )}
           </View>
         </View>
 
@@ -221,11 +208,13 @@ const OnboardingResultsScreen = () => {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>What you’ll get</Text>
           <View style={styles.benefitWrap}>
-            {(benefits.length ? benefits : fallbackBenefits(answers)).map((b, i) => (
-              <View key={`${i}-${b}`} style={styles.benefitPill}>
-                <Text style={styles.benefitText}>{b}</Text>
-              </View>
-            ))}
+            {(benefits.length ? benefits : fallbackBenefits(answers)).map(
+              (b, i) => (
+                <View key={`${i}-${b}`} style={styles.benefitPill}>
+                  <Text style={styles.benefitText}>{b}</Text>
+                </View>
+              )
+            )}
           </View>
         </View>
 
@@ -234,27 +223,45 @@ const OnboardingResultsScreen = () => {
           <View style={styles.paletteHint}>
             <Text style={styles.paletteTitle}>Suggested palette</Text>
             <Text style={styles.paletteBody}>
-              We’ll lean {persona.colorPaletteHint.toLowerCase()} by default. You can change this anytime.
+              We’ll lean {persona.colorPaletteHint.toLowerCase()} by default.
+              You can change this anytime.
             </Text>
           </View>
         ) : null}
 
         {/* CTA buttons */}
         <View style={styles.ctaRow}>
-          <Pressable onPress={onEditAnswers} style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
+          <Pressable
+            onPress={onEditAnswers}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Edit answers"
+          >
             <Text style={styles.secondaryText}>Edit answers</Text>
           </Pressable>
 
           <View style={{ width: 12 }} />
 
-          <Pressable onPress={onContinue} style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
+          <Pressable
+            onPress={onContinue}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Continue to tutorial"
+          >
             <Text style={styles.primaryText}>Continue</Text>
           </Pressable>
         </View>
 
         {/* Footnote */}
         <Text style={styles.footnote}>
-          We personalize suggestions using your answers. You’re in control and can update preferences anytime.
+          We personalize suggestions using your answers. You’re in control and
+          can update preferences anytime.
         </Text>
       </ScrollView>
     </SafeAreaView>
@@ -322,7 +329,6 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 28,
   },
 
   center: {
@@ -445,7 +451,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }),
+    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }) as number,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,

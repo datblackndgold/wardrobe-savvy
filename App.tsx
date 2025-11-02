@@ -30,7 +30,6 @@ import {
   DefaultTheme,
   DarkTheme,
   Theme,
-  createNavigationContainerRef,
 } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -48,10 +47,12 @@ WebBrowser.maybeCompleteAuthSession();
 import app, { auth } from "./src/firebase.ts";
 import { onAuthStateChanged, type User } from "firebase/auth";
 
+// Contexts
 import { AuthProvider } from "./src/context/AuthContext.tsx";
 import { GamificationProvider } from "./src/context/GamificationContext.tsx";
 import { UserProvider } from "./src/context/UserContext.tsx";
 
+// Screens / Nav
 import AuthStack from "./src/navigation/AuthStack.tsx";
 import HomeScreen from "./src/screens/HomeScreen.tsx";
 import AddItemScreen from "./src/screens/AddItemScreen.tsx";
@@ -74,9 +75,9 @@ import AppTutorialScreen from "./src/screens/Onboarding/AppTutorialScreen.tsx";
 
 import { SnackbarProvider } from "./src/components/SnackbarProvider.tsx";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary.tsx";
-
 import type { RootStackParamList } from "./src/navigation/types.ts";
-import Constants from "expo-constants";
+
+// Preferences / Push utils
 import { getRememberMe } from "./src/utils/rememberMe.ts";
 import {
   initPushFlow,                           // register token + schedule if enabled
@@ -87,12 +88,25 @@ import {
   registerAndStorePushToken,              // app-state sync
 } from "./src/utils/push.ts";
 
-// ✅ Onboarding storage flags
+// Onboarding flags
 import {
   ONBOARDING_COMPLETED_KEY,
   ONBOARDING_TUTORIAL_COMPLETED_KEY,
 } from "./src/utils/onboardingStorageKeys.ts";
 
+// ✅ Metro-safe analytics (console provider in Expo Go)
+import * as Analytics from "./src/utils/analytics.ts";
+
+import Constants from "expo-constants";
+
+// Root navigation ref (single shared instance)
+import { navigationRef, isNavReady } from "./src/navigation/rootNavigation.ts";
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+// Separate untyped stack for onboarding to avoid touching your RootStackParamList
+const OnboardingStack = createNativeStackNavigator();
+
+// ✅ Make Purchases available module-wide so hooks can see it
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -101,16 +115,12 @@ try {
   Purchases = null;
 }
 
-const Stack = createNativeStackNavigator<RootStackParamList>();
-// Separate untyped stack for onboarding to avoid touching your RootStackParamList
-const OnboardingStack = createNativeStackNavigator();
-
 type RCContextValue = { rcReady: boolean };
 const RCContext = React.createContext<RCContextValue>({ rcReady: false });
 
-export const navigationRef = createNavigationContainerRef<RootStackParamList>();
-
-// ✅ Deep linking config — added Onboarding routes + Budget
+/* ----------------------------------------------------------------------------
+ * Deep linking
+ * -------------------------------------------------------------------------- */
 const linking = {
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
   config: {
@@ -133,16 +143,44 @@ const linking = {
       SavedOutfits: "saved-outfits",
       CalendarPlanner: "calendar",
       Subscription: "subscribe",
+      Paywall: "paywall",               // ✅ alias deep link for RC/legacy calls
       BudgetTracker: "budget",
     },
   },
 };
 
+/** ✅ Open a deep link only after the navigator is mounted (avoids "NAVIGATE not handled") */
+function safeOpenDeepLink(url: string) {
+  let attempts = 0;
+  const MAX = 50; // ~5s
+  const tick = () => {
+    if (isNavReady()) {
+      Linking.openURL(url).catch((e) =>
+        console.warn("[DeepLink] openURL failed:", e)
+      );
+    } else if (attempts++ < MAX) {
+      setTimeout(tick, 100);
+    } else {
+      // Last try anyway
+      Linking.openURL(url).catch((e) =>
+        console.warn("[DeepLink] openURL (last try) failed:", e)
+      );
+    }
+  };
+  tick();
+}
+
+/* ----------------------------------------------------------------------------
+ * Theme
+ * -------------------------------------------------------------------------- */
 function getNavTheme(scheme: ColorSchemeName): Theme {
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
   return { ...base, colors: { ...base.colors, background: "#FFFFFF" } };
 }
 
+/* ----------------------------------------------------------------------------
+ * Guards
+ * -------------------------------------------------------------------------- */
 function useIsGuest(user: User | null) {
   return useMemo(() => !!user?.isAnonymous, [user]);
 }
@@ -274,8 +312,10 @@ function EphemeralSessionGuard() {
   return null;
 }
 
-/** 🔰 OnboardingGate: decides whether to show onboarding or main app */
-function OnboardingGate() {
+/* ----------------------------------------------------------------------------
+ * ✅ OnboardingSwitch (hook-safe replacement for calling a hook component as a function)
+ * -------------------------------------------------------------------------- */
+function OnboardingSwitch({ children }: { children: React.ReactNode }) {
   const [checking, setChecking] = useState(true);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [needsTutorial, setNeedsTutorial] = useState(false);
@@ -286,11 +326,13 @@ function OnboardingGate() {
     (async () => {
       try {
         const completed = await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY);
-        const tutorialDone = await AsyncStorage.getItem(ONBOARDING_TUTORIAL_COMPLETED_KEY);
+        const tutorialDone = await AsyncStorage.getItem(
+          ONBOARDING_TUTORIAL_COMPLETED_KEY
+        );
 
         if (!mounted) return;
-        setNeedsOnboarding(completed !== "true");      // Show questionnaire/results if not completed
-        setNeedsTutorial(tutorialDone !== "true");     // After results, show tutorial until done
+        setNeedsOnboarding(completed !== "true"); // Show questionnaire/results if not completed
+        setNeedsTutorial(tutorialDone !== "true"); // After results, show tutorial until done
       } catch {
         if (!mounted) return;
         setNeedsOnboarding(true);
@@ -306,14 +348,20 @@ function OnboardingGate() {
 
   if (checking) {
     return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#FFF" }}>
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#FFF",
+        }}
+      >
         <ActivityIndicator size="large" />
         <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       </View>
     );
   }
 
-  // If onboarding is incomplete, show the onboarding stack
   if (needsOnboarding) {
     return (
       <OnboardingStack.Navigator
@@ -331,15 +379,11 @@ function OnboardingGate() {
           name="OnboardingResults"
           component={OnboardingResultsScreen}
         />
-        <OnboardingStack.Screen
-          name="AppTutorial"
-          component={AppTutorialScreen}
-        />
+        <OnboardingStack.Screen name="AppTutorial" component={AppTutorialScreen} />
       </OnboardingStack.Navigator>
     );
   }
 
-  // If questionnaire is done but tutorial not yet, show tutorial directly
   if (needsTutorial) {
     return (
       <OnboardingStack.Navigator
@@ -349,28 +393,26 @@ function OnboardingGate() {
           contentStyle: { backgroundColor: "#FFFFFF" },
         }}
       >
-        <OnboardingStack.Screen
-          name="AppTutorial"
-          component={AppTutorialScreen}
-        />
+        <OnboardingStack.Screen name="AppTutorial" component={AppTutorialScreen} />
       </OnboardingStack.Navigator>
     );
   }
 
-  // Otherwise, fall through to main app (handled by AuthGate’s main stack)
-  return null;
+  // ✅ Fall through to the main app once onboarding is done
+  return <>{children}</>;
 }
 
-/** AuthGate waits for Firebase rehydrate and wires RevenueCat user binding */
+/* ----------------------------------------------------------------------------
+ * Auth Gate (fixes hook order issue)
+ * -------------------------------------------------------------------------- */
 function AuthGate() {
-  // ✅ Hooks declared at top level, before any return
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const { rcReady } = useContext(RCContext);
   const scheme = useColorScheme();
   const prevUidRef = useRef<string | null>(null);
 
-  // These used to be below a conditional return; keep them here to preserve hook order.
+  // Guarded wrappers
   const SavedOutfitsWrapper = useCallback(
     () => <SavedOutfitsGuardedScreen currentUser={user} />,
     [user]
@@ -388,7 +430,9 @@ function AuthGate() {
           try {
             await cancelDailyOutfitNotification();
             await cancelLaundryReminders();
-            await saveUserSettings(prevUidRef.current, { expoPushToken: null } as any);
+            await saveUserSettings(prevUidRef.current, {
+              expoPushToken: null,
+            } as any);
           } catch (e) {
             console.warn("[Push] logout cleanup failed:", e);
           }
@@ -401,7 +445,7 @@ function AuthGate() {
     return unsub;
   }, []);
 
-  // ✅ Register token + (re)schedule daily 8am if enabled, when a real user is present
+  // Register token + (re)schedule daily 8am if enabled, when a real user is present
   useEffect(() => {
     if (!user || user.isAnonymous) return;
     (async () => {
@@ -413,6 +457,7 @@ function AuthGate() {
     })();
   }, [user]);
 
+  // RevenueCat user binding
   useEffect(() => {
     if (!Purchases || !rcReady) return;
     (async () => {
@@ -430,7 +475,6 @@ function AuthGate() {
     })();
   }, [user, rcReady]);
 
-  // ✅ Conditional rendering AFTER all hooks and wrappers are declared
   if (!ready) {
     return (
       <View
@@ -451,55 +495,69 @@ function AuthGate() {
     return <AuthStack />;
   }
 
-  // 🔰 Run the onboarding gate before main app
-  const OnboardingLayer = OnboardingGate();
-  if (OnboardingLayer) return OnboardingLayer;
-
-  // Main app stack (post-onboarding)
+  // ✅ Onboarding layer wrapped AROUND the main app stack (hook-safe)
   return (
     <>
       <EphemeralSessionGuard />
-      <Stack.Navigator
-        screenOptions={{
-          headerShown: true,
-          animation: "fade",
-          statusBarStyle: scheme === "dark" ? "light" : "dark",
-          statusBarTranslucent: false,
-          headerStyle: { backgroundColor: "#FFFFFF" },
-          headerTintColor: "#111111",
-          contentStyle: { backgroundColor: "#FFFFFF" },
-        }}
-      >
-        <Stack.Screen name="Home" component={HomeScreen} />
-        <Stack.Screen name="Settings" component={SettingsScreen} />
-        <Stack.Screen name="AddItem" component={AddItemScreen} />
-        <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
-        <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
-        <Stack.Screen name="OutfitSuggestions" component={OutfitSuggestionsScreen} />
-        <Stack.Screen name="Favorites" component={FavoritesScreen} />
-        <Stack.Screen name="EditItem" component={EditItemScreen} />
-        <Stack.Screen name="WardrobeInsights" component={WardrobeInsightsScreen} />
-        <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
-        <Stack.Screen
-          name="CalendarPlanner"
-          component={CalendarOutfitPlannerScreen}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="Subscription"
-          component={SubscriptionWrapper}
-          options={{ headerShown: false, presentation: "modal" }}
-        />
-        <Stack.Screen
-          name="BudgetTracker"
-          component={BudgetTrackerScreen}
-          options={{ title: "Budget Tracker" }}
-        />
-      </Stack.Navigator>
+      <OnboardingSwitch>
+        <Stack.Navigator
+          screenOptions={{
+            headerShown: true,
+            animation: "fade",
+            statusBarStyle: scheme === "dark" ? "light" : "dark",
+            statusBarTranslucent: false,
+            headerStyle: { backgroundColor: "#FFFFFF" },
+            headerTintColor: "#111111",
+            contentStyle: { backgroundColor: "#FFFFFF" },
+          }}
+          initialRouteName="Home"
+        >
+          <Stack.Screen name="Home" component={HomeScreen} />
+          <Stack.Screen name="Settings" component={SettingsScreen} />
+          <Stack.Screen name="AddItem" component={AddItemScreen} />
+          <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
+          <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
+          <Stack.Screen
+            name="OutfitSuggestions"
+            component={OutfitSuggestionsScreen}
+          />
+          <Stack.Screen name="Favorites" component={FavoritesScreen} />
+          <Stack.Screen name="EditItem" component={EditItemScreen} />
+          <Stack.Screen
+            name="WardrobeInsights"
+            component={WardrobeInsightsScreen}
+          />
+          <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
+          <Stack.Screen
+            name="CalendarPlanner"
+            component={CalendarOutfitPlannerScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="Subscription"
+            component={SubscriptionWrapper}
+            options={{ headerShown: false, presentation: "modal" }}
+          />
+          {/* ✅ Alias route so navigation.replace('Paywall') works (e.g., RC/legacy) */}
+          <Stack.Screen
+            name="Paywall"
+            component={SubscriptionWrapper}
+            options={{ headerShown: false, presentation: "modal" }}
+          />
+          <Stack.Screen
+            name="BudgetTracker"
+            component={BudgetTrackerScreen}
+            options={{ title: "Budget Tracker" }}
+          />
+        </Stack.Navigator>
+      </OnboardingSwitch>
     </>
   );
 }
 
+/* ----------------------------------------------------------------------------
+ * Root App
+ * -------------------------------------------------------------------------- */
 export default function App() {
   const [rcReady, setRcReady] = useState(false);
   const colorScheme = useColorScheme();
@@ -509,6 +567,7 @@ export default function App() {
     Font.loadAsync({});
   }, []);
 
+  // Boot logs
   useEffect(() => {
     const env = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
     // @ts-ignore
@@ -518,6 +577,18 @@ export default function App() {
     console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
   }, []);
 
+  // ✅ Analytics init once
+  useEffect(() => {
+    (async () => {
+      try {
+        await Analytics.init();
+      } catch (e) {
+        console.warn("[Analytics] init failed:", e);
+      }
+    })();
+  }, []);
+
+  // RevenueCat configure
   useEffect(() => {
     if (!Purchases) return;
 
@@ -562,19 +633,17 @@ export default function App() {
 
         // Dev client / standalone
         if (Platform.OS === "android") {
-          console.log("[RC] Android key:", androidKey);
+          console.log("[RC] Android key:", androidKey ? "[present]" : "[missing]");
           if (!androidKey) throw new Error("Missing Android RC key");
           Purchases.configure({ apiKey: androidKey });
           console.log("[RevenueCat] Configured on Android");
         } else if (Platform.OS === "ios") {
-          console.log("[RC] iOS key:", iosKey);
+          console.log("[RC] iOS key:", iosKey ? "[present]" : "[missing]");
           if (!iosKey) throw new Error("Missing iOS RC key");
           Purchases.configure({ apiKey: iosKey });
           console.log("[RevenueCat] Configured on iOS");
         } else {
-          console.warn(
-            "[RevenueCat] Unsupported platform for native RC; skipping."
-          );
+          console.warn("[RevenueCat] Unsupported platform for native RC; skipping.");
           setRcReady(false);
           return;
         }
@@ -593,8 +662,9 @@ export default function App() {
     if (Platform.OS === "android") {
       NavigationBar.setBehaviorAsync("inset-swipe").catch(() => {});
       NavigationBar.setBackgroundColorAsync("transparent").catch(() => {});
-      // Match icon contrast with your theme background
-      NavigationBar.setButtonStyleAsync(colorScheme === "dark" ? "light" : "dark").catch(() => {});
+      NavigationBar.setButtonStyleAsync(
+        colorScheme === "dark" ? "light" : "dark"
+      ).catch(() => {});
     }
   }, [colorScheme]);
 
@@ -606,9 +676,7 @@ export default function App() {
           | string
           | undefined;
         if (deepLink) {
-          Linking.openURL(deepLink).catch((e) =>
-            console.warn("[Push] Linking.openURL failed:", e)
-          );
+          safeOpenDeepLink(deepLink);
         }
       }
     );
@@ -625,9 +693,7 @@ export default function App() {
             | string
             | undefined;
         if (deepLink) {
-          Linking.openURL(deepLink).catch((e) =>
-            console.warn("[Push] initial deep link open failed:", e)
-          );
+          safeOpenDeepLink(deepLink);
         }
       } catch (e) {
         console.warn("[Push] getLastNotificationResponseAsync failed:", e);
@@ -635,7 +701,7 @@ export default function App() {
     })();
   }, []);
 
-  // ✅ App-state sync: if user toggled notifications in OS settings, keep Firestore token in sync and (re)schedule
+  // ✅ App-state sync: keep Firestore push token in sync with OS permission changes
   useEffect(() => {
     const sub = AppState.addEventListener("change", async (state) => {
       if (state !== "active") return;
@@ -657,6 +723,17 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
+  // ✅ Analytics screen tracking
+  const getActiveRouteName = () => navigationRef.getCurrentRoute()?.name;
+  const handleOnReady = useCallback(() => {
+    const routeName = getActiveRouteName();
+    if (routeName) Analytics.screen(routeName);
+  }, []);
+  const handleOnStateChange = useCallback(() => {
+    const routeName = getActiveRouteName();
+    if (routeName) Analytics.screen(routeName);
+  }, []);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -675,6 +752,8 @@ export default function App() {
                       ref={navigationRef}
                       theme={getNavTheme(colorScheme)}
                       linking={linking}
+                      onReady={handleOnReady}
+                      onStateChange={handleOnStateChange}
                     >
                       <AuthGate />
                     </NavigationContainer>

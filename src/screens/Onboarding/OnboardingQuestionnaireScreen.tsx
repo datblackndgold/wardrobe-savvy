@@ -6,17 +6,9 @@
  * - Persists answers + step with usePersistedAnswers()
  * - Auto-advances on single/chips answers (configurable)
  * - Validates per-question; disables Next until valid when required
- * - On last step, marks completed and navigates to OnboardingResults
+ * - On last step, navigates to OnboardingResults (do NOT set completed here)
  *
- * Navigation target after completion:
- *   navigation.replace('OnboardingResults', { answers })
- *
- * Dependencies:
- *  - src/hooks/usePersistedAnswers.ts
- *  - src/components/onboarding/ProgressHeader.tsx
- *  - src/components/onboarding/QuestionCard.tsx
- *  - src/utils/onboardingQuestions.ts
- *  - (optional) src/utils/analytics.ts (safe no-op fallback below)
+ * navigation.replace('OnboardingResults', { answers })
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -24,26 +16,33 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
   Pressable,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-import ProgressHeader from "../../components/onboarding/ProgressHeader";
-import QuestionCard from "../../components/onboarding/QuestionCard";
-import questions, { ONBOARDING_TOTAL_QUESTIONS } from "../../utils/onboardingQuestions";
-import usePersistedAnswers from "../../hooks/usePersistedAnswers";
-import type { Question } from "../../types/onboarding";
+import ProgressHeader from "../../components/onboarding/ProgressHeader.tsx";
+import QuestionCard from "../../components/onboarding/QuestionCard.tsx";
+import questions, {
+  ONBOARDING_TOTAL_QUESTIONS,
+} from "../../utils/onboardingQuestions.ts";
+import usePersistedAnswers from "../../hooks/usePersistedAnswers.ts";
+import type { Question } from "../../types/onboarding.ts";
+
+// ✅ numeric override (text box + steppers)
+import NumberField from "./components/NumberField.tsx";
 
 /* --------------------------------- Analytics -------------------------------- */
-/** If you haven’t implemented analytics yet, these no-ops prevent errors. */
 let analytics: any = {};
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  analytics = require("../../utils/analytics");
+  analytics = require("../../utils/analytics.ts");
 } catch {
   analytics = {
     onboarding_start: () => {},
@@ -64,10 +63,58 @@ const BRAND = {
 
 const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
 
+/* ------------------------------- Helpers ----------------------------------- */
+
+/**
+ * Heuristics to render a numeric text input instead of a slider.
+ * We force a NumberField for:
+ *  - known IDs (hours per week / monthly spend),
+ *  - step indices (Step 3 & Step 19 in your 23-step flow),
+ *  - or if a question declares type: 'number'.
+ *
+ * NOTE: `(q as any).type` is used so we can support a custom "number" type
+ * even if your QuestionType union doesn't include it yet.
+ */
+const FORCE_NUMBER_IDS = new Set<string>([
+  "hours_per_week_outfit_time",
+  "time_cost_hours_per_week",
+  "hoursPerWeek",
+  "q_hours_per_week",
+  "monthly_clothing_spend",
+  "monthly_spend",
+  "monthlyClothingSpend",
+  "q_monthly_spend",
+]);
+
+function shouldUseNumberField(q: Question, stepIndex: number) {
+  const qType = (q as any)?.type as string | undefined;
+  if (qType === "number") return true;
+  if (FORCE_NUMBER_IDS.has(String((q as any).id))) return true;
+  // Fallback to step positions from your screenshots (0-based: 2 and 18)
+  if (stepIndex === 2 || stepIndex === 18) return true;
+  return false;
+}
+
+function extractMinMaxStep(q: any) {
+  const min = (q?.min ?? q?.range?.min ?? 0) as number;
+  const max = (q?.max ?? q?.range?.max ?? 100) as number;
+  const step = (q?.step ?? q?.range?.step ?? 1) as number;
+  return { min, max, step };
+}
+
+function inferAffixesFromTitle(title: string) {
+  const t = (title || "").toLowerCase();
+  const prefix = t.includes("spend") || t.includes("$") || t.includes("budget") ? "$" : undefined;
+  const suffix =
+    t.includes("hour") ? "hrs" : t.includes("minute") ? "min" : undefined;
+  return { prefix, suffix };
+}
+
 /* ------------------------------- Screen Component --------------------------- */
 
 const OnboardingQuestionnaireScreen = () => {
   const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
 
   const {
     answers,
@@ -110,39 +157,41 @@ const OnboardingQuestionnaireScreen = () => {
   // When question changes, recompute validity based on current value
   useEffect(() => {
     if (!q) return;
-    // Let QuestionCard compute validity via onValidityChange on first render
-    // but also set a conservative default (non-required considered valid).
+    // Default: non-required considered valid until QuestionCard or NumberField reports validity
     setIsValid(!q.required);
   }, [q]);
 
-  // Handle answer change from QuestionCard
+  // Handle answer change from QuestionCard/NumberField
   const handleChange = useCallback(
     (val: any) => {
       if (!q) return;
       updateAnswer(q.id, val);
+
+      const qType = ((q as any)?.type as string) || "";
       analytics.onboarding_step_answer?.({
         id: q.id,
-        type: q.type,
+        type: qType,
         value_kind:
-          q.type === "shortText"
+          qType === "shortText"
             ? "text"
-            : q.type === "slider"
+            : qType === "slider" || qType === "number"
             ? "number"
             : Array.isArray(val)
             ? "multi"
             : "single",
       });
 
-      // Auto-advance on single & chips
-      if ((q.type === "single" && val) || (q.type === "chips" && Array.isArray(val) && val.length > 0)) {
-        // Give a small delay for visual feedback
-        if (!isLastStep && !advanceLockRef.current) {
-          advanceLockRef.current = true;
-          setTimeout(() => {
-            next();
-            advanceLockRef.current = false;
-          }, 160);
-        }
+      // Auto-advance on single & chips only
+      const shouldAuto =
+        (qType === "single" && !!val) ||
+        (qType === "chips" && Array.isArray(val) && val.length > 0);
+
+      if (shouldAuto && !isLastStep && !advanceLockRef.current) {
+        advanceLockRef.current = true;
+        setTimeout(() => {
+          next();
+          advanceLockRef.current = false;
+        }, 160);
       }
     },
     [q, next, isLastStep, updateAnswer]
@@ -155,7 +204,7 @@ const OnboardingQuestionnaireScreen = () => {
   const onNext = useCallback(() => {
     if (!q) return;
     if (isLastStep) {
-      // Finalize & go to results
+      // Finalize & go to results (do NOT mark onboarding complete here)
       markCompleted().finally(() => {
         navigation.replace("OnboardingResults", { answers });
       });
@@ -167,8 +216,6 @@ const OnboardingQuestionnaireScreen = () => {
   // Back button
   const onBack = useCallback(() => {
     if (isFirstStep) {
-      // If you prefer to prevent leaving onboarding, just return here.
-      // Otherwise, allow going back to previous screen if exists:
       try {
         // @ts-ignore
         if (navigation.canGoBack?.()) navigation.goBack();
@@ -180,21 +227,37 @@ const OnboardingQuestionnaireScreen = () => {
     }
   }, [back, isFirstStep, navigation]);
 
-  // Optional Skip (takes users out of onboarding entirely)
+  // Optional Skip (keeps user in happy path—straight to results)
   const onSkip = useCallback(() => {
-    // You can choose to navigate to AppTutorial directly,
-    // or Main — here we keep users in the happy path:
     navigation.replace("OnboardingResults", { answers });
   }, [navigation, answers]);
 
   if (!q) {
     // Safety guard (shouldn’t happen)
     return (
-      <SafeAreaView style={[styles.safe, { justifyContent: "center", alignItems: "center" }]}>
+      <SafeAreaView
+        style={[styles.safe, { justifyContent: "center", alignItems: "center" }]}
+      >
         <Text style={{ color: BRAND.text }}>Loading…</Text>
       </SafeAreaView>
     );
   }
+
+  // --- NumberField override wiring ---
+  const useNumberField = shouldUseNumberField(q, step);
+  const currentValue = (answers as any)[q.id];
+
+  // Keep validity in sync for NumberField (required + within range)
+  useEffect(() => {
+    if (!useNumberField) return;
+    const { min, max } = extractMinMaxStep(q as any);
+    const n = typeof currentValue === "number" ? currentValue : Number(currentValue);
+    const ok =
+      !q.required ||
+      (Number.isFinite(n) && n >= (min ?? -Infinity) && n <= (max ?? Infinity));
+    setIsValid(ok);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useNumberField, currentValue, q?.required]);
 
   // Button label adapts on last step
   const nextLabel = isLastStep ? "See my style plan" : "Next";
@@ -218,17 +281,51 @@ const OnboardingQuestionnaireScreen = () => {
       >
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
+          contentInsetAdjustmentBehavior="always"
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 20 + insets.bottom },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.cardWrap}>
-            <QuestionCard
-              question={q}
-              value={(answers as any)[q.id]}
-              onChange={handleChange}
-              onValidityChange={handleValidity}
-              autofocus={q.type === "shortText"}
-            />
+            {useNumberField ? (
+              <>
+                {/* Render title and helper via NumberField label */}
+                <NumberField
+                  label={String((q as any).title ?? (q as any).prompt ?? "")}
+                  value={
+                    typeof currentValue === "number"
+                      ? currentValue
+                      : currentValue === undefined || currentValue === null || currentValue === ""
+                      ? 0
+                      : Number(currentValue)
+                  }
+                  onChange={(n) => {
+                    handleChange(n);
+                    if (!q.required) setIsValid(true);
+                  }}
+                  {...extractMinMaxStep(q as any)}
+                  {...inferAffixesFromTitle(
+                    String((q as any).title ?? (q as any).prompt ?? "")
+                  )}
+                  placeholder="0"
+                />
+                {(q as any).subtitle ? (
+                  <Text style={{ marginTop: 8, color: BRAND.subtext }}>
+                    {(q as any).subtitle}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <QuestionCard
+                question={q}
+                value={(answers as any)[q.id]}
+                onChange={handleChange}
+                onValidityChange={handleValidity}
+                autofocus={(q as any).type === "shortText"}
+              />
+            )}
           </View>
 
           {/* Footer CTA */}
@@ -237,8 +334,10 @@ const OnboardingQuestionnaireScreen = () => {
               onPress={onBack}
               hitSlop={HIT}
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
             >
-              <Text style={styles.secondaryText}>{isFirstStep ? "Back" : "Back"}</Text>
+              <Text style={styles.secondaryText}>Back</Text>
             </Pressable>
 
             <View style={{ width: 12 }} />
@@ -249,9 +348,11 @@ const OnboardingQuestionnaireScreen = () => {
               hitSlop={HIT}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                (q.required && !isValid) && styles.primaryBtnDisabled,
+                q.required && !isValid && styles.primaryBtnDisabled,
                 pressed && !(q.required && !isValid) && styles.pressed,
               ]}
+              accessibilityRole="button"
+              accessibilityLabel={nextLabel}
               accessibilityState={{ disabled: q.required && !isValid }}
             >
               <Text style={styles.primaryText}>{nextLabel}</Text>
@@ -284,7 +385,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 20,
   },
   cardWrap: {
     marginTop: 4,
@@ -305,7 +405,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }),
+    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }) as number,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,
