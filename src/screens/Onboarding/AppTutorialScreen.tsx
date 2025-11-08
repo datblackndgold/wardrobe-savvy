@@ -8,6 +8,11 @@
  * Persisted flags:
  *  - ONBOARDING_TUTORIAL_COMPLETED_KEY
  *  - ONBOARDING_COMPLETED_KEY
+ *
+ * Finish behavior:
+ *  - Saves flags, fires analytics
+ *  - Calls optional onFinish() so parent can collapse the onboarding stack
+ *  - Deep-links to `subscribe` so the root navigator opens SubscriptionScreen
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
@@ -23,6 +28,7 @@ import {
   ViewToken,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Linking from "expo-linking"; // ✅ Deep-link to root stack after finish
 import { useNavigation } from "@react-navigation/native";
 import {
   SafeAreaView,
@@ -114,7 +120,10 @@ const SLIDES: Array<{
 
 const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
 
-const AppTutorialScreen = () => {
+// ✅ Accept onFinish so the parent (App.tsx) can close the onboarding stack
+type Props = { onFinish?: () => void };
+
+const AppTutorialScreen: React.FC<Props> = ({ onFinish }) => {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const flatRef = useRef<FlatList>(null);
@@ -157,6 +166,17 @@ const AppTutorialScreen = () => {
     goTo(Math.max(index - 1, 0));
   }, [index, isFirst, goTo]);
 
+  const deepLinkToSubscription = useCallback(() => {
+    // Use your linking config: "subscribe" -> Subscription screen
+    const url = Linking.createURL("subscribe");
+    // Small delay lets the parent switch to the root stack before we open the link
+    setTimeout(() => {
+      Linking.openURL(url).catch(() => {
+        // Best-effort fallback: no-op (root will still land at Home)
+      });
+    }, 150);
+  }, []);
+
   const finish = useCallback(async () => {
     try {
       await AsyncStorage.multiSet([
@@ -166,12 +186,14 @@ const AppTutorialScreen = () => {
       analytics.tutorial_complete?.({});
     } catch {}
 
-    // Best-effort gentle navigate (no REPLACE to unknown routes).
-    // If the main stack isn’t mounted yet, this will safely no-op.
+    // Tell the parent we've finished (so it collapses the onboarding navigator)
     try {
-      navigation.navigate("Home" as never);
+      onFinish?.();
     } catch {}
-  }, [navigation]);
+
+    // Then deep-link to Subscription on the root navigator.
+    deepLinkToSubscription();
+  }, [onFinish, deepLinkToSubscription]);
 
   const skip = finish;
 

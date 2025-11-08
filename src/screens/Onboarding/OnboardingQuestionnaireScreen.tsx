@@ -1,17 +1,16 @@
 // src/screens/Onboarding/OnboardingQuestionnaireScreen.tsx
 /**
  * Wardrobe Savvy — OnboardingQuestionnaireScreen
- * ----------------------------------------------
- * - Renders the 23-question invested onboarding flow
+ * ------------------------------------------------
+ * - NO auto-advance: user must tap Next to continue.
  * - Persists answers + step with usePersistedAnswers()
- * - Auto-advances on single/chips answers (configurable)
  * - Validates per-question; disables Next until valid when required
- * - On last step, navigates to OnboardingResults (do NOT set completed here)
+ * - On last step, navigates to OnboardingResults (do NOT mark completed here)
  *
  * navigation.replace('OnboardingResults', { answers })
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -35,7 +34,7 @@ import questions, {
 import usePersistedAnswers from "../../hooks/usePersistedAnswers.ts";
 import type { Question } from "../../types/onboarding.ts";
 
-// ✅ numeric override (text box + steppers)
+// Numeric override (textbox + steppers)
 import NumberField from "./components/NumberField.tsx";
 
 /* --------------------------------- Analytics -------------------------------- */
@@ -64,16 +63,9 @@ const BRAND = {
 const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
 
 /* ------------------------------- Helpers ----------------------------------- */
-
 /**
  * Heuristics to render a numeric text input instead of a slider.
- * We force a NumberField for:
- *  - known IDs (hours per week / monthly spend),
- *  - step indices (Step 3 & Step 19 in your 23-step flow),
- *  - or if a question declares type: 'number'.
- *
- * NOTE: `(q as any).type` is used so we can support a custom "number" type
- * even if your QuestionType union doesn't include it yet.
+ * Prefer schema-driven flags, but keep ID + step fallbacks.
  */
 const FORCE_NUMBER_IDS = new Set<string>([
   "hours_per_week_outfit_time",
@@ -87,12 +79,13 @@ const FORCE_NUMBER_IDS = new Set<string>([
 ]);
 
 function shouldUseNumberField(q: Question, stepIndex: number) {
-  const qType = (q as any)?.type as string | undefined;
-  if (qType === "number") return true;
-  if (FORCE_NUMBER_IDS.has(String((q as any).id))) return true;
-  // Fallback to step positions from your screenshots (0-based: 2 and 18)
-  if (stepIndex === 2 || stepIndex === 18) return true;
-  return false;
+  const wantsNumber =
+    (q as any)?.input === "number" || (q as any)?.wantsNumberField === true;
+  const qType = (q as any)?.type as string | undefined; // stringly-typed to avoid TS union issues
+  const idMatch = FORCE_NUMBER_IDS.has(String((q as any).id));
+  const stepFallback = stepIndex === 2 || stepIndex === 18; // 0-based fallback
+
+  return Boolean(wantsNumber || qType === "number" || idMatch || stepFallback);
 }
 
 function extractMinMaxStep(q: any) {
@@ -104,13 +97,17 @@ function extractMinMaxStep(q: any) {
 
 function inferAffixesFromTitle(title: string) {
   const t = (title || "").toLowerCase();
-  const prefix = t.includes("spend") || t.includes("$") || t.includes("budget") ? "$" : undefined;
-  const suffix =
-    t.includes("hour") ? "hrs" : t.includes("minute") ? "min" : undefined;
+  const prefix =
+    t.includes("spend") || t.includes("$") || t.includes("budget") ? "$" : undefined;
+  const suffix = t.includes("hour")
+    ? "hrs"
+    : t.includes("minute")
+    ? "min"
+    : undefined;
   return { prefix, suffix };
 }
 
-/* ------------------------------- Screen Component --------------------------- */
+/* ------------------------------- Screen ------------------------------------ */
 
 const OnboardingQuestionnaireScreen = () => {
   const navigation = useNavigation<any>();
@@ -133,9 +130,6 @@ const OnboardingQuestionnaireScreen = () => {
   // Local validity per-step to control Next button
   const [isValid, setIsValid] = useState<boolean>(false);
 
-  // Prevent double taps on auto-advance
-  const advanceLockRef = useRef<boolean>(false);
-
   // On first mount, mark started (for timing analytics)
   useEffect(() => {
     markStartedIfNeeded();
@@ -147,60 +141,49 @@ const OnboardingQuestionnaireScreen = () => {
   useEffect(() => {
     const q = questions[step];
     if (q) {
-      analytics.onboarding_step_view?.({ step, id: q.id, type: q.type });
+      analytics.onboarding_step_view?.({ step, id: q.id, type: (q as any).type });
     }
   }, [step]);
 
   // Current question memo
   const q: Question | undefined = useMemo(() => questions[step], [step]);
 
-  // When question changes, recompute validity based on current value
+  // When question changes, recompute default validity
   useEffect(() => {
     if (!q) return;
-    // Default: non-required considered valid until QuestionCard or NumberField reports validity
+    // Default: non-required considered valid until child reports validity
     setIsValid(!q.required);
   }, [q]);
 
-  // Handle answer change from QuestionCard/NumberField
+  // Handle answer change from QuestionCard/NumberField — NO auto-advance
   const handleChange = useCallback(
     (val: any) => {
       if (!q) return;
       updateAnswer(q.id, val);
 
       const qType = ((q as any)?.type as string) || "";
+      const value_kind =
+        typeof val === "number"
+          ? "number"
+          : Array.isArray(val)
+          ? "multi"
+          : qType === "shortText"
+          ? "text"
+          : "single";
+
       analytics.onboarding_step_answer?.({
         id: q.id,
         type: qType,
-        value_kind:
-          qType === "shortText"
-            ? "text"
-            : qType === "slider" || qType === "number"
-            ? "number"
-            : Array.isArray(val)
-            ? "multi"
-            : "single",
+        value_kind,
       });
-
-      // Auto-advance on single & chips only
-      const shouldAuto =
-        (qType === "single" && !!val) ||
-        (qType === "chips" && Array.isArray(val) && val.length > 0);
-
-      if (shouldAuto && !isLastStep && !advanceLockRef.current) {
-        advanceLockRef.current = true;
-        setTimeout(() => {
-          next();
-          advanceLockRef.current = false;
-        }, 160);
-      }
     },
-    [q, next, isLastStep, updateAnswer]
+    [q, updateAnswer]
   );
 
   // Handle validity changes from QuestionCard
   const handleValidity = useCallback((ok: boolean) => setIsValid(ok), []);
 
-  // Next button handler
+  // Next button handler (manual only)
   const onNext = useCallback(() => {
     if (!q) return;
     if (isLastStep) {
@@ -227,7 +210,7 @@ const OnboardingQuestionnaireScreen = () => {
     }
   }, [back, isFirstStep, navigation]);
 
-  // Optional Skip (keeps user in happy path—straight to results)
+  // Optional Skip (straight to results)
   const onSkip = useCallback(() => {
     navigation.replace("OnboardingResults", { answers });
   }, [navigation, answers]);
@@ -251,10 +234,19 @@ const OnboardingQuestionnaireScreen = () => {
   useEffect(() => {
     if (!useNumberField) return;
     const { min, max } = extractMinMaxStep(q as any);
-    const n = typeof currentValue === "number" ? currentValue : Number(currentValue);
+    const n =
+      typeof currentValue === "number"
+        ? currentValue
+        : currentValue === undefined ||
+          currentValue === null ||
+          currentValue === ""
+        ? NaN
+        : Number(currentValue);
+
     const ok =
       !q.required ||
       (Number.isFinite(n) && n >= (min ?? -Infinity) && n <= (max ?? Infinity));
+
     setIsValid(ok);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useNumberField, currentValue, q?.required]);
@@ -291,26 +283,17 @@ const OnboardingQuestionnaireScreen = () => {
           <View style={styles.cardWrap}>
             {useNumberField ? (
               <>
-                {/* Render title and helper via NumberField label */}
                 <NumberField
-                  label={String((q as any).title ?? (q as any).prompt ?? "")}
-                  value={
-                    typeof currentValue === "number"
-                      ? currentValue
-                      : currentValue === undefined || currentValue === null || currentValue === ""
-                      ? 0
-                      : Number(currentValue)
-                  }
-                  onChange={(n) => {
-                    handleChange(n);
-                    if (!q.required) setIsValid(true);
-                  }}
-                  {...extractMinMaxStep(q as any)}
-                  {...inferAffixesFromTitle(
-                    String((q as any).title ?? (q as any).prompt ?? "")
-                  )}
-                  placeholder="0"
-                />
+  label={String((q as any).title ?? (q as any).prompt ?? "")}
+  value={typeof currentValue === "number" ? currentValue : undefined}
+  onChange={(n) => {
+    handleChange(n);
+    if (!q.required) setIsValid(true);
+  }}
+  {...extractMinMaxStep(q as any)}
+  {...inferAffixesFromTitle(String((q as any).title ?? (q as any).prompt ?? ""))}
+  placeholder="0"
+/>
                 {(q as any).subtitle ? (
                   <Text style={{ marginTop: 8, color: BRAND.subtext }}>
                     {(q as any).subtitle}

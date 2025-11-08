@@ -1,9 +1,17 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
+// src/screens/Onboarding/components/NumberField.tsx
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  Platform,
+} from "react-native";
 
 type Props = {
-  value: number | null | undefined;
-  onChange: (n: number) => void;
+  value?: number | null;                 // external value (can be undefined/null)
+  onChange: (n: number | null) => void;  // emits on every keystroke; null when empty/invalid-in-progress
   min?: number;
   max?: number;
   step?: number;
@@ -14,8 +22,37 @@ type Props = {
   disabled?: boolean;
 };
 
-function clamp(n: number, lo = -Infinity, hi = Infinity) {
-  return Math.min(Math.max(n, lo), hi);
+const BRAND = {
+  text: "#0f172a",
+  subtext: "#64748b",
+  border: "#e2e8f0",
+  bg: "#ffffff",
+  chip: "#f1f5f9",
+};
+
+const HIT = { top: 8, bottom: 8, left: 8, right: 8 };
+
+function clamp(n: number | null, lo = -Infinity, hi = Infinity) {
+  if (n == null) return null;
+  if (n < lo) return lo;
+  if (n > hi) return hi;
+  return n;
+}
+
+function sanitize(raw: string) {
+  // allow digits and a single decimal point
+  const cleaned = raw.replace(/[^0-9.]/g, "");
+  const parts = cleaned.split(".");
+  if (parts.length > 2) {
+    return parts[0] + "." + parts.slice(1).join("");
+  }
+  return cleaned;
+}
+
+function toNumberOrNull(s: string): number | null {
+  if (s.trim() === "") return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
 }
 
 export default function NumberField({
@@ -30,28 +67,54 @@ export default function NumberField({
   placeholder = "",
   disabled,
 }: Props) {
-  const [text, setText] = useState(value?.toString() ?? "");
+  const [text, setText] = useState<string>(value == null ? "" : String(value));
+  const editingRef = useRef(false);
 
-  // keep text in sync if parent value changes externally
+  // keep text in sync with external value ONLY when not editing
   useEffect(() => {
-    const s = value === null || value === undefined ? "" : String(value);
+    if (editingRef.current) return;
+    const s = value == null ? "" : String(value);
     if (s !== text) setText(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   const parsed = useMemo(() => {
-    if (text.trim() === "") return null;
-    const n = Number(text.replace(/[^0-9.]/g, ""));
-    return Number.isFinite(n) ? n : null;
-  }, [text]);
+    return clamp(toNumberOrNull(text), min, max);
+  }, [text, min, max]);
 
-  const commit = (n: number | null) => {
-    if (n === null || Number.isNaN(n)) return;
-    onChange(clamp(n, min, max));
+  const commit = (raw: string) => {
+    const n = clamp(toNumberOrNull(sanitize(raw)), min, max);
+    onChange(n);
   };
 
-  const inc = () => commit(clamp((value ?? 0) + step, min, max));
-  const dec = () => commit(clamp((value ?? 0) - step, min, max));
+  const onChangeText = (raw: string) => {
+    editingRef.current = true;
+    const cleaned = sanitize(raw);
+    setText(cleaned);
+    // live update so "Next" can enable as soon as it's valid
+    const n = clamp(toNumberOrNull(cleaned), min, max);
+    onChange(n);
+  };
+
+  const onEndEditing = () => {
+    editingRef.current = false;
+    commit(text);
+  };
+
+  const useCurrentNumber = (): number => {
+    // use what's in the field if possible; else fall back to external, else 0
+    const inField = toNumberOrNull(text);
+    const base = (inField ?? value ?? 0) as number;
+    return Number.isFinite(base) ? base : 0;
+  };
+
+  const bump = (dir: 1 | -1) => {
+    const base = useCurrentNumber();
+    const next = clamp(Number((base + dir * step).toFixed(6)), min, max);
+    const s = next == null ? "" : String(next);
+    setText(s);
+    onChange(next);
+  };
 
   return (
     <View style={styles.wrap}>
@@ -60,7 +123,8 @@ export default function NumberField({
       <View style={styles.row}>
         <TouchableOpacity
           style={[styles.step, disabled && styles.disabled]}
-          onPress={dec}
+          onPress={() => bump(-1)}
+          hitSlop={HIT}
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel="Decrease"
@@ -72,21 +136,27 @@ export default function NumberField({
           {prefix ? <Text style={styles.affix}>{prefix}</Text> : null}
           <TextInput
             value={text}
-            onChangeText={setText}
-            onBlur={() => commit(parsed)}
-            onSubmitEditing={() => commit(parsed)}
+            onChangeText={onChangeText}
+            onEndEditing={onEndEditing}
+            onBlur={onEndEditing}
             placeholder={placeholder}
-            keyboardType="numeric"
+            keyboardType={Platform.select({
+              ios: "decimal-pad",
+              android: "numeric",
+              default: "numeric",
+            })}
             inputMode="decimal"
             editable={!disabled}
             style={styles.input}
+            returnKeyType="done"
           />
           {suffix ? <Text style={styles.affix}>{suffix}</Text> : null}
         </View>
 
         <TouchableOpacity
           style={[styles.step, disabled && styles.disabled]}
-          onPress={inc}
+          onPress={() => bump(1)}
+          hitSlop={HIT}
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel="Increase"
@@ -97,10 +167,10 @@ export default function NumberField({
 
       <View style={styles.hintRow}>
         <Text style={styles.hint}>
-          {min} – {max} {suffix ?? ""}
+          Range: {min} – {max} {suffix ?? ""}
         </Text>
         <Text style={styles.hint}>
-          Current: {value ?? 0} {suffix ?? ""}
+          Current: {parsed ?? 0} {suffix ?? ""}
         </Text>
       </View>
     </View>
@@ -109,22 +179,42 @@ export default function NumberField({
 
 const styles = StyleSheet.create({
   wrap: { width: "100%" },
-  label: { fontSize: 16, fontWeight: "700", color: "#0f172a", marginBottom: 8 },
+  label: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: BRAND.text,
+    marginBottom: 8,
+  },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   step: {
-    width: 44, height: 44, borderRadius: 12,
-    alignItems: "center", justifyContent: "center",
-    backgroundColor: "#f1f5f9", borderWidth: StyleSheet.hairlineWidth, borderColor: "#e2e8f0",
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: BRAND.chip,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: BRAND.border,
   },
   stepText: { fontSize: 20, fontWeight: "800", color: "#111827" },
   disabled: { opacity: 0.5 },
   inputWrap: {
-    flex: 1, flexDirection: "row", alignItems: "center",
-    borderWidth: StyleSheet.hairlineWidth, borderColor: "#e2e8f0",
-    backgroundColor: "#fff", borderRadius: 12, paddingHorizontal: 12, height: 48,
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: BRAND.border,
+    backgroundColor: BRAND.bg,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 48,
   },
   input: { flex: 1, fontSize: 18, color: "#111827", paddingVertical: 0 },
   affix: { fontSize: 16, color: "#475569", marginHorizontal: 4 },
-  hintRow: { marginTop: 8, flexDirection: "row", justifyContent: "space-between" },
-  hint: { fontSize: 12, color: "#64748b" },
+  hintRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  hint: { fontSize: 12, color: BRAND.subtext },
 });

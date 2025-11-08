@@ -188,9 +188,12 @@ function useIsGuest(user: User | null) {
 function RequireFullAccount({
   user,
   children,
+  allowGuests = false,
 }: {
   user: User | null;
   children: React.ReactNode;
+  /** When true, guests are allowed to view this screen (e.g., Subscription) */
+  allowGuests?: boolean;
 }) {
   const isGuest = useIsGuest(user);
 
@@ -208,7 +211,8 @@ function RequireFullAccount({
       </View>
     );
   }
-  if (!isGuest) return <>{children}</>;
+
+  if (allowGuests || !isGuest) return <>{children}</>;
 
   return (
     <View
@@ -252,8 +256,9 @@ function RequireFullAccount({
 }
 
 function SubscriptionGuardedScreen({ currentUser }: { currentUser: User | null }) {
+  // ✅ Allow guests on Subscription to reduce friction
   return (
-    <RequireFullAccount user={currentUser}>
+    <RequireFullAccount user={currentUser} allowGuests>
       <SubscriptionScreen />
     </RequireFullAccount>
   );
@@ -379,7 +384,18 @@ function OnboardingSwitch({ children }: { children: React.ReactNode }) {
           name="OnboardingResults"
           component={OnboardingResultsScreen}
         />
-        <OnboardingStack.Screen name="AppTutorial" component={AppTutorialScreen} />
+        {/* ✅ Render function to pass onFinish down to the tutorial screen.
+            Add `onFinish?: () => void` to AppTutorialScreen and call it after storing flags. */}
+        <OnboardingStack.Screen name="AppTutorial">
+          {() => (
+            <AppTutorialScreen
+              onFinish={() => {
+                setNeedsOnboarding(false);
+                setNeedsTutorial(false);
+              }}
+            />
+          )}
+        </OnboardingStack.Screen>
       </OnboardingStack.Navigator>
     );
   }
@@ -393,7 +409,16 @@ function OnboardingSwitch({ children }: { children: React.ReactNode }) {
           contentStyle: { backgroundColor: "#FFFFFF" },
         }}
       >
-        <OnboardingStack.Screen name="AppTutorial" component={AppTutorialScreen} />
+        <OnboardingStack.Screen name="AppTutorial">
+          {() => (
+            <AppTutorialScreen
+              onFinish={() => {
+                setNeedsOnboarding(false);
+                setNeedsTutorial(false);
+              }}
+            />
+          )}
+        </OnboardingStack.Screen>
       </OnboardingStack.Navigator>
     );
   }

@@ -16,17 +16,19 @@ import {
   AppStateStatus,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { useNavigation, useRoute, useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { auth } from "../firebase.ts";
+import { onAuthStateChanged, type User } from "firebase/auth";
 
-// iOS official Offer Code sheet via RevenueCat
+// RevenueCat (native)
 import Purchases from "react-native-purchases";
 
-// ✅ Snackbar (uses your existing provider)
+// Snackbar (your provider)
 import { useSnackbar } from "../components/SnackbarProvider";
 
+// Purchases utils (your wrapper)
 import {
   ensureConfigured,
   getCustomerInfo as rcGetCustomerInfo,
@@ -50,15 +52,12 @@ const isTablet = screenWidth >= 768;
 
 type RouteParams = { onProUpgrade?: () => void };
 
-// TODO: Update with your live legal URLs
 const TERMS_URL = "https://wardrobe-savvy.com/terms";
 const PRIVACY_URL = "https://wardrobe-savvy.com/privacy";
 
-// Safe price formatter
 const fmtPrice = (pkg?: PurchasesPackage) =>
   pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || "Unavailable";
 
-// Add alpha to hex (#RRGGBB)
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -68,17 +67,33 @@ function withAlpha(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+// --- Helper: treat ANY active entitlement as Pro if specific ID isn't present
+function anyActiveEntitlement(info: CustomerInfo | null): boolean {
+  try {
+    const active = info?.entitlements?.active ?? {};
+    return Object.keys(active).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export default function SubscriptionScreen() {
   const theme = useTheme();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { onProUpgrade } = (route.params || {}) as RouteParams;
 
+  // Keep Firebase user in state so the banner reacts to login changes
+  const [user, setUser] = useState<User | null>(auth.currentUser ?? null);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u ?? null));
+    return unsub;
+  }, []);
+  const isGuest = !!user?.isAnonymous;
+
   const snackbar = useSnackbar();
   const safeSnack = (msg: string) => {
-    // Works with different SnackbarProvider APIs; falls back to Alert if needed.
     try {
-      // Common names: show, showSnackbar, push, notify
       (snackbar as any)?.show?.(msg) ||
         (snackbar as any)?.showSnackbar?.(msg) ||
         (snackbar as any)?.notify?.(msg) ||
@@ -94,18 +109,24 @@ export default function SubscriptionScreen() {
   const [restoring, setRestoring] = useState(false);
   const [subStatus, setSubStatus] = useState<"Pro" | "Free" | "Unknown">("Unknown");
   const [selected, setSelected] = useState<"monthly" | "annual" | "lifetime">("monthly");
-  const [redeemLaunched, setRedeemLaunched] = useState(false); // 👈 track redemption flow
+  const [redeemLaunched, setRedeemLaunched] = useState(false);
 
   // --- Fetch customer info & offering ---
+  const applyStatusFromInfo = useCallback((info: CustomerInfo | null) => {
+    // Prefer your configured ENTITLEMENT_ID; fall back to "any active"
+    const pro =
+      hasActiveEntitlement(info as any, ENTITLEMENT_ID) || anyActiveEntitlement(info as any);
+    setSubStatus(pro ? "Pro" : "Free");
+  }, []);
+
   const fetchCustomerInfo = useCallback(async () => {
     try {
       const info = await rcGetCustomerInfo();
-      const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
-      setSubStatus(isPro ? "Pro" : "Free");
+      applyStatusFromInfo(info);
     } catch {
       setSubStatus("Unknown");
     }
-  }, []);
+  }, [applyStatusFromInfo]);
 
   const fetchOfferings = useCallback(async () => {
     try {
@@ -119,6 +140,7 @@ export default function SubscriptionScreen() {
     }
   }, []);
 
+  // Initial load
   useEffect(() => {
     setLoading(true);
     ensureConfigured(); // idempotent
@@ -128,12 +150,18 @@ export default function SubscriptionScreen() {
     Promise.all([fetchCustomerInfo(), fetchOfferings()]).finally(() => setLoading(false));
   }, [fetchCustomerInfo, fetchOfferings]);
 
-  // Listen for entitlement updates
+  // Refresh entitlements whenever this screen regains focus (e.g., after checkout)
+  useFocusEffect(
+    useCallback(() => {
+      fetchCustomerInfo();
+    }, [fetchCustomerInfo])
+  );
+
+  // Listen for entitlement updates (RC listener)
   useEffect(() => {
     const remove = addCustomerInfoUpdateListener((info: CustomerInfo) => {
-      const isPro = hasActiveEntitlement(info, ENTITLEMENT_ID);
-      setSubStatus(isPro ? "Pro" : "Free");
-      if (isPro && typeof onProUpgrade === "function") {
+      applyStatusFromInfo(info);
+      if (anyActiveEntitlement(info) && typeof onProUpgrade === "function") {
         try {
           onProUpgrade();
         } catch {}
@@ -144,23 +172,24 @@ export default function SubscriptionScreen() {
         remove && remove();
       } catch {}
     };
-  }, [onProUpgrade]);
+  }, [onProUpgrade, applyStatusFromInfo]);
 
-  // When user returns to the app after Android redeem, show a small hint and refresh
+  // When user returns to the app after Android redeem, nudge & refresh
   useEffect(() => {
     const onAppStateChange = async (state: AppStateStatus) => {
       if (state === "active" && redeemLaunched) {
         setRedeemLaunched(false);
-        // Refresh entitlements and nudge the user
         await fetchCustomerInfo();
-        safeSnack("If you redeemed a code, your access will refresh. You can also tap Restore Purchases.");
+        safeSnack(
+          "If you redeemed a code, your access will refresh. You can also tap Restore Purchases."
+        );
       }
     };
     const sub = AppState.addEventListener("change", onAppStateChange);
     return () => sub.remove();
   }, [redeemLaunched, fetchCustomerInfo]);
 
-  // Identify common packages; still render any others
+  // Identify common packages; still render others
   const { monthly, annual, lifetime, other } = useMemo(() => {
     const pkgs = offering?.availablePackages || [];
     const byId = (id: string) => pkgs.find((p) => p.identifier === id);
@@ -191,7 +220,6 @@ export default function SubscriptionScreen() {
     };
   }, [offering]);
 
-  // If monthly not available, pick another by default
   useEffect(() => {
     if (!monthly && (annual || lifetime)) {
       setSelected(annual ? "annual" : "lifetime");
@@ -205,8 +233,8 @@ export default function SubscriptionScreen() {
 
   // ---- Guard: require a full account before purchasing/restoring
   const guardOrUpgrade = useCallback((): boolean => {
-    const user = auth.currentUser;
-    if (!user) {
+    const u = auth.currentUser;
+    if (!u) {
       Alert.alert(
         "Sign in required",
         "Create a free account to subscribe and sync across devices.",
@@ -214,7 +242,7 @@ export default function SubscriptionScreen() {
       );
       return false;
     }
-    if (user.isAnonymous) {
+    if (u.isAnonymous) {
       Alert.alert(
         "Upgrade required",
         "You’re in Guest Mode. Upgrade to a full account before subscribing.",
@@ -235,17 +263,16 @@ export default function SubscriptionScreen() {
     try {
       setPurchasing(true);
       const { customerInfo } = await rcPurchasePackage(selectedPkg);
-      const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
-      setSubStatus(isPro ? "Pro" : "Free");
-      if (isPro) {
+      if (Platform.OS === "android") {
+        // Make sure Play receipt is synced
+        await Purchases.syncPurchases();
+      }
+      applyStatusFromInfo(customerInfo as any);
+      if (anyActiveEntitlement(customerInfo as any)) {
         Alert.alert("Success", "Pro unlocked. Enjoy unlimited wardrobe items!", [
           { text: "Continue", onPress: () => navigation.goBack() },
         ]);
-        if (typeof onProUpgrade === "function") {
-          try {
-            onProUpgrade();
-          } catch {}
-        }
+        onProUpgrade?.();
       }
     } catch (e: any) {
       if (e?.userCancelled) return;
@@ -261,17 +288,15 @@ export default function SubscriptionScreen() {
     try {
       setRestoring(true);
       const { customerInfo } = await rcRestorePurchases();
-      const isPro = hasActiveEntitlement(customerInfo, ENTITLEMENT_ID);
-      setSubStatus(isPro ? "Pro" : "Free");
-      if (isPro) {
+      if (Platform.OS === "android") {
+        await Purchases.syncPurchases();
+      }
+      applyStatusFromInfo(customerInfo as any);
+      if (anyActiveEntitlement(customerInfo as any)) {
         Alert.alert("Restored", "Your Pro access has been restored.", [
           { text: "Continue", onPress: () => navigation.goBack() },
         ]);
-        if (typeof onProUpgrade === "function") {
-          try {
-            onProUpgrade();
-          } catch {}
-        }
+        onProUpgrade?.();
       } else {
         Alert.alert("No Purchases", "No active Pro subscription was found to restore.");
       }
@@ -282,18 +307,19 @@ export default function SubscriptionScreen() {
     }
   };
 
-  // 👇 Official code redemption (with snackbar nudges)
+  // Official code redemption
   const handleRedeemCode = async () => {
     setRedeemLaunched(true);
     try {
       if (Platform.OS === "ios") {
         await Purchases.presentCodeRedemptionSheet(); // iOS 14+
-        // Sheet just closed – refresh & nudge
         await fetchCustomerInfo();
-        safeSnack("If you redeemed a code, your access will refresh. You can also tap Restore Purchases.");
+        safeSnack(
+          "If you redeemed a code, your access will refresh. You can also tap Restore Purchases."
+        );
       } else {
         await Linking.openURL("https://play.google.com/redeem");
-        // On Android we'll show the snackbar when the app returns to foreground (AppState listener)
+        // Android handled when app returns to foreground
       }
     } catch (e: any) {
       setRedeemLaunched(false);
@@ -309,7 +335,12 @@ export default function SubscriptionScreen() {
   if (loading) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: "center", justifyContent: "center" }}
+        style={{
+          flex: 1,
+          backgroundColor: theme.colors.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
         edges={["top", "left", "right"]}
       >
         <StatusBar barStyle="dark-content" />
@@ -324,8 +355,6 @@ export default function SubscriptionScreen() {
     Platform.OS === "ios"
       ? "Payment will be charged to your Apple ID account. Subscriptions auto-renew unless canceled at least 24 hours before the end of the period. Manage your subscription in Settings."
       : "Payments and subscriptions are processed by Google Play. Subscriptions auto-renew unless canceled at least 24 hours before the end of the period. You can manage or cancel in Google Play.";
-
-  const isGuest = !!auth.currentUser?.isAnonymous;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }} edges={["top", "left", "right"]}>
@@ -385,7 +414,7 @@ export default function SubscriptionScreen() {
           }}
           testID="paywall-scroll"
         >
-          {/* Optional guest banner */}
+          {/* Guest banner (reacts to auth changes) */}
           {isGuest ? (
             <View
               style={{
@@ -415,7 +444,7 @@ export default function SubscriptionScreen() {
             </View>
           ) : null}
 
-          {/* Benefits Card */}
+          {/* Benefits */}
           <View
             style={{
               backgroundColor: theme.colors.cardBackground,
@@ -448,7 +477,7 @@ export default function SubscriptionScreen() {
             ))}
           </View>
 
-          {/* Plans (chips) */}
+          {/* Plans */}
           <View
             style={{
               backgroundColor: theme.colors.cardBackground,
@@ -514,7 +543,7 @@ export default function SubscriptionScreen() {
             )}
           </TouchableOpacity>
 
-          {/* Redeem + Restore + Legal */}
+          {/* Redeem / Restore / Legal */}
           <View style={{ alignItems: "center", marginTop: theme.spacing(1) }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: theme.spacing(1) }}>
               <TouchableOpacity
@@ -584,7 +613,10 @@ export default function SubscriptionScreen() {
                   : withAlpha(theme.colors.info, 0.15),
             }}
           >
-            <Text style={[theme.textStyles.small, { color: theme.colors.textPrimary, fontWeight: "600" }]} testID="status-pill">
+            <Text
+              style={[theme.textStyles.small, { color: theme.colors.textPrimary, fontWeight: "600" }]}
+              testID="status-pill"
+            >
               Status: {subStatus}
             </Text>
           </View>
@@ -610,9 +642,13 @@ export default function SubscriptionScreen() {
                   title={p.product?.title || p.identifier}
                   price={fmtPrice(p)}
                   caption={p.product?.description || "Subscription"}
-                  onPress={() => {
+                  onPress={async () => {
                     if (!guardOrUpgrade()) return;
-                    rcPurchasePackage(p).catch(() => {});
+                    try {
+                      await rcPurchasePackage(p);
+                      if (Platform.OS === "android") await Purchases.syncPurchases();
+                      await fetchCustomerInfo();
+                    } catch {}
                   }}
                 />
               ))}

@@ -20,8 +20,8 @@ import {
   db,
   signInAsGuest,
   linkWithEmailPassword,
-  linkWithApple,
-  linkWithGoogle,
+  linkWithApple, // ✅ keep Apple
+  // ❌ linkWithGoogle removed
 } from "../firebase.ts";
 import { doc, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
 import { Ionicons } from "@expo/vector-icons";
@@ -32,12 +32,10 @@ import type { RootStackParamList } from "../navigation/types.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { useUser } from "../context/UserContext.tsx";
 
-// 🔐 Auth providers (optional – used only when upgrading)
+// 🔐 Auth providers (only Apple kept)
 import * as AppleAuthentication from "expo-apple-authentication";
-import * as WebBrowser from "expo-web-browser";
-import * as Google from "expo-auth-session/providers/google";
-import Constants from "expo-constants";
-WebBrowser.maybeCompleteAuthSession();
+// ❌ Removed WebBrowser and Google auth-session imports
+// ❌ Removed Constants import
 
 // ✅ Typed, safe global nav helpers
 import {
@@ -114,18 +112,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
-  // Google auth session (read from env first, then from app.config -> extra)
-  const [googleRequest, , googlePromptAsync] = Google.useAuthRequest({
-    iosClientId:
-      process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
-      (Constants.expoConfig?.extra as any)?.GOOGLE_IOS_CLIENT_ID,
-    androidClientId:
-      process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
-      (Constants.expoConfig?.extra as any)?.GOOGLE_ANDROID_CLIENT_ID,
-    clientId:
-      process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID ||
-      (Constants.expoConfig?.extra as any)?.GOOGLE_EXPO_CLIENT_ID,
-  });
+  // ❌ Removed Google auth session state
 
   const H_PAD = useMemo(() => 16, []);
 
@@ -147,15 +134,11 @@ export default function ProfileSetupScreen({ navigation }: Props) {
 
   // ✅ Centralized, *safe* post-auth navigation (no hard-coded "Home")
   function goToMainAppOrBack() {
-    // If this screen is on a stack that can go back (e.g., presented from Settings), prefer goBack.
     if (nav?.canGoBack?.()) {
       nav.goBack();
       return;
     }
-
-    // Otherwise, use global nav only if ready and the route exists.
     if (navReady()) {
-      // Choose the first available main route, in priority order:
       const candidates: (keyof RootStackParamList)[] = [
         "Home",
         "Wardrobe",
@@ -168,8 +151,6 @@ export default function ProfileSetupScreen({ navigation }: Props) {
         return;
       }
     }
-
-    // As a last resort, do nothing (AuthGate / Onboarding will take over).
   }
 
   // =========================
@@ -258,34 +239,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     }
   };
 
-  const handleUpgradeGoogle = async () => {
-    if (!auth.currentUser?.isAnonymous) {
-      Alert.alert(
-        "Not in Guest Mode",
-        "You’re already signed in with a full account."
-      );
-      return;
-    }
-    try {
-      setBusyAccountAction(true);
-      const result = await googlePromptAsync();
-      if (result.type !== "success") {
-        setBusyAccountAction(false);
-        return;
-      }
-      const idToken = result.authentication?.idToken;
-      const accessToken = result.authentication?.accessToken;
-      if (!idToken) throw new Error("Missing Google idToken.");
-      await linkWithGoogle(idToken, accessToken);
-      Alert.alert("Success", "Your account is upgraded with Google.");
-      goToMainAppOrBack();
-    } catch (e: any) {
-      console.error("Google upgrade failed:", e);
-      Alert.alert("Google Upgrade Failed", e?.message ?? String(e));
-    } finally {
-      setBusyAccountAction(false);
-    }
-  };
+  // ❌ Entire Google upgrade handler removed
 
   // =========================
   // Profile save / reset / delete
@@ -340,7 +294,6 @@ export default function ProfileSetupScreen({ navigation }: Props) {
     try {
       await deleteDoc(doc(db, "users", uid));
       await deleteUser(auth.currentUser!);
-      // No manual navigation needed: AuthGate will render <AuthStack /> after delete.
       Alert.alert("Account Deleted", "Your account has been removed.");
     } catch (error: any) {
       console.error("Delete account error:", error);
@@ -566,35 +519,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
                     />
                   ) : null}
 
-                  {/* Google */}
-                  <TouchableOpacity
-                    onPress={handleUpgradeGoogle}
-                    disabled={busyAccountAction || !googleRequest}
-                    activeOpacity={0.85}
-                    style={[
-                      {
-                        height: 48,
-                        borderRadius: 10,
-                        backgroundColor: theme.colors.white,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: withAlpha(theme.colors.muted, 0.25),
-                      },
-                      busyAccountAction && { opacity: 0.6 },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue with Google"
-                  >
-                    <Text
-                      style={[
-                        theme.textStyles.button,
-                        { color: theme.colors.textPrimary },
-                      ]}
-                    >
-                      Continue with Google
-                    </Text>
-                  </TouchableOpacity>
+                  {/* ❌ Google button removed */}
                 </>
               ) : (
                 <>
