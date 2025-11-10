@@ -1,8 +1,9 @@
 // =============================================
 // File: src/components/SnackbarProvider.tsx
 // Description: Lightweight, uniform Snackbar provider used across the app
-// - Fix: positions above Android/iOS system bars via safe-area bottom inset
-// - Robust: clears prior timers if show() is called repeatedly
+// - Positions above Android/iOS system bars via safe-area bottom inset
+// - Clears prior timers if show() is called repeatedly
+// - ✅ Exposes show, showSnack, and showSnackbar (aliases) for compatibility
 // =============================================
 import React, {
   createContext,
@@ -16,8 +17,19 @@ import React, {
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-type SnackbarContextValue = { show: (message: string, durationMs?: number) => void };
-const SnackbarContext = createContext<SnackbarContextValue | undefined>(undefined);
+type SnackbarShowOptions = {
+  durationMs?: number; // default 2500
+};
+
+type SnackbarContextValue = {
+  show: (message: string, opts?: SnackbarShowOptions) => void;
+  showSnack: (message: string, opts?: SnackbarShowOptions) => void;     // alias
+  showSnackbar: (message: string, opts?: SnackbarShowOptions) => void;  // alias
+};
+
+const SnackbarContext = createContext<SnackbarContextValue | undefined>(
+  undefined
+);
 
 export const SnackbarProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const insets = useSafeAreaInsets();
@@ -48,8 +60,10 @@ export const SnackbarProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, [clearHideTimer, translateY]);
 
-  const show = useCallback(
-    (msg: string, durationMs = 2500) => {
+  const _show = useCallback(
+    (msg: string, opts?: SnackbarShowOptions) => {
+      const durationMs = opts?.durationMs ?? 2500;
+
       setMessage(msg);
       setVisible(true);
 
@@ -71,7 +85,14 @@ export const SnackbarProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Clean up on unmount to avoid leaks
   useEffect(() => clearHideTimer, [clearHideTimer]);
 
-  const value = useMemo(() => ({ show }), [show]);
+  const value = useMemo<SnackbarContextValue>(
+    () => ({
+      show: _show,
+      showSnack: _show,     // alias for compatibility
+      showSnackbar: _show,  // alias for compatibility
+    }),
+    [_show]
+  );
 
   // Dynamic bottom offset so the snackbar stays above the gesture/nav bar
   const bottomOffset = Math.max(insets.bottom, 16);

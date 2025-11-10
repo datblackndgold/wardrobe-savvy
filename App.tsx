@@ -38,8 +38,8 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
-import * as Notifications from "expo-notifications"; // ✅ Push tap handling
-import * as NavigationBar from "expo-navigation-bar"; // ✅ Android system nav bar inset
+import * as Notifications from "expo-notifications";
+import * as NavigationBar from "expo-navigation-bar";
 import * as Font from "expo-font";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 WebBrowser.maybeCompleteAuthSession();
@@ -66,9 +66,10 @@ import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
 import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
-import BudgetTrackerScreen from "./src/screens/BudgetTrackerScreen.tsx"; // ✅ NEW
+import BudgetTrackerScreen from "./src/screens/BudgetTrackerScreen.tsx";
+import ProfileScreen from "./src/screens/ProfileScreen.tsx";
 
-// ✅ Onboarding flow screens
+// Onboarding flow
 import OnboardingQuestionnaireScreen from "./src/screens/Onboarding/OnboardingQuestionnaireScreen.tsx";
 import OnboardingResultsScreen from "./src/screens/Onboarding/OnboardingResultsScreen.tsx";
 import AppTutorialScreen from "./src/screens/Onboarding/AppTutorialScreen.tsx";
@@ -80,12 +81,12 @@ import type { RootStackParamList } from "./src/navigation/types.ts";
 // Preferences / Push utils
 import { getRememberMe } from "./src/utils/rememberMe.ts";
 import {
-  initPushFlow,                           // register token + schedule if enabled
-  cancelDailyOutfitNotification,          // logout cleanup
-  cancelLaundryReminders,                 // logout cleanup
-  saveUserSettings,                       // clear token on logout / sync
-  getPermissionStatus,                    // app-state sync
-  registerAndStorePushToken,              // app-state sync
+  initPushFlow,
+  cancelDailyOutfitNotification,
+  cancelLaundryReminders,
+  saveUserSettings,
+  getPermissionStatus,
+  registerAndStorePushToken,
 } from "./src/utils/push.ts";
 
 // Onboarding flags
@@ -94,19 +95,28 @@ import {
   ONBOARDING_TUTORIAL_COMPLETED_KEY,
 } from "./src/utils/onboardingStorageKeys.ts";
 
-// ✅ Metro-safe analytics (console provider in Expo Go)
+// Analytics
 import * as Analytics from "./src/utils/analytics.ts";
+
+// Ensure profile callable
+import { ensureProfile } from "./src/utils/ensureProfile.ts";
 
 import Constants from "expo-constants";
 
-// Root navigation ref (single shared instance)
-import { navigationRef, isNavReady } from "./src/navigation/rootNavigation.ts";
+// Root navigation ref
+import {
+  navigationRef,
+  isNavReady,
+  markNavReady,
+} from "./src/navigation/rootNavigation.ts";
+
+// Paper (Snackbar/Portal provider)
+import { Provider as PaperProvider } from "react-native-paper";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-// Separate untyped stack for onboarding to avoid touching your RootStackParamList
 const OnboardingStack = createNativeStackNavigator();
 
-// ✅ Make Purchases available module-wide so hooks can see it
+// RevenueCat
 let Purchases: any = null;
 try {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -125,17 +135,18 @@ const linking = {
   prefixes: [Linking.createURL("/"), "wardrobesavvy://"],
   config: {
     screens: {
-      // Onboarding stack names (optional deep links)
+      // Onboarding
       OnboardingQuestionnaire: "onboarding/q",
       OnboardingResults: "onboarding/results",
       AppTutorial: "onboarding/tutorial",
 
-      // Main app
+      // Main
       Home: "home",
       Settings: "settings",
       AddItem: "add-item",
       Wardrobe: "wardrobe",
       ProfileSetup: "profile",
+      Profile: "profile-center",
       OutfitSuggestions: "suggestions",
       Favorites: "favorites",
       EditItem: "edit-item",
@@ -143,13 +154,12 @@ const linking = {
       SavedOutfits: "saved-outfits",
       CalendarPlanner: "calendar",
       Subscription: "subscribe",
-      Paywall: "paywall",               // ✅ alias deep link for RC/legacy calls
+      Paywall: "paywall",
       BudgetTracker: "budget",
     },
   },
 };
 
-/** ✅ Open a deep link only after the navigator is mounted (avoids "NAVIGATE not handled") */
 function safeOpenDeepLink(url: string) {
   let attempts = 0;
   const MAX = 50; // ~5s
@@ -161,7 +171,6 @@ function safeOpenDeepLink(url: string) {
     } else if (attempts++ < MAX) {
       setTimeout(tick, 100);
     } else {
-      // Last try anyway
       Linking.openURL(url).catch((e) =>
         console.warn("[DeepLink] openURL (last try) failed:", e)
       );
@@ -192,7 +201,6 @@ function RequireFullAccount({
 }: {
   user: User | null;
   children: React.ReactNode;
-  /** When true, guests are allowed to view this screen (e.g., Subscription) */
   allowGuests?: boolean;
 }) {
   const isGuest = useIsGuest(user);
@@ -256,7 +264,6 @@ function RequireFullAccount({
 }
 
 function SubscriptionGuardedScreen({ currentUser }: { currentUser: User | null }) {
-  // ✅ Allow guests on Subscription to reduce friction
   return (
     <RequireFullAccount user={currentUser} allowGuests>
       <SubscriptionScreen />
@@ -273,7 +280,7 @@ function SavedOutfitsGuardedScreen({ currentUser }: { currentUser: User | null }
 }
 
 /**
- * ✅ EphemeralSessionGuard
+ * EphemeralSessionGuard
  * - On COLD START: if Remember Me is OFF and a user exists, sign out immediately.
  * - On APPSTATE CHANGE: when app goes background and Remember Me is OFF, sign out.
  */
@@ -318,7 +325,7 @@ function EphemeralSessionGuard() {
 }
 
 /* ----------------------------------------------------------------------------
- * ✅ OnboardingSwitch (hook-safe replacement for calling a hook component as a function)
+ * OnboardingSwitch
  * -------------------------------------------------------------------------- */
 function OnboardingSwitch({ children }: { children: React.ReactNode }) {
   const [checking, setChecking] = useState(true);
@@ -336,8 +343,8 @@ function OnboardingSwitch({ children }: { children: React.ReactNode }) {
         );
 
         if (!mounted) return;
-        setNeedsOnboarding(completed !== "true"); // Show questionnaire/results if not completed
-        setNeedsTutorial(tutorialDone !== "true"); // After results, show tutorial until done
+        setNeedsOnboarding(completed !== "true");
+        setNeedsTutorial(tutorialDone !== "true");
       } catch {
         if (!mounted) return;
         setNeedsOnboarding(true);
@@ -384,8 +391,6 @@ function OnboardingSwitch({ children }: { children: React.ReactNode }) {
           name="OnboardingResults"
           component={OnboardingResultsScreen}
         />
-        {/* ✅ Render function to pass onFinish down to the tutorial screen.
-            Add `onFinish?: () => void` to AppTutorialScreen and call it after storing flags. */}
         <OnboardingStack.Screen name="AppTutorial">
           {() => (
             <AppTutorialScreen
@@ -423,12 +428,11 @@ function OnboardingSwitch({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // ✅ Fall through to the main app once onboarding is done
   return <>{children}</>;
 }
 
 /* ----------------------------------------------------------------------------
- * Auth Gate (fixes hook order issue)
+ * Auth Gate
  * -------------------------------------------------------------------------- */
 function AuthGate() {
   const [ready, setReady] = useState(false);
@@ -437,7 +441,6 @@ function AuthGate() {
   const scheme = useColorScheme();
   const prevUidRef = useRef<string | null>(null);
 
-  // Guarded wrappers
   const SavedOutfitsWrapper = useCallback(
     () => <SavedOutfitsGuardedScreen currentUser={user} />,
     [user]
@@ -462,8 +465,19 @@ function AuthGate() {
             console.warn("[Push] logout cleanup failed:", e);
           }
         }
+
         prevUidRef.current = u?.uid ?? null;
         setUser(u ?? null);
+
+        // Ensure users/{uid}/profile exists
+        if (u?.uid) {
+          try {
+            await ensureProfile();
+          } catch (e) {
+            console.warn("[ensureProfile] failed:", e);
+          }
+        }
+
         setReady(true);
       })();
     });
@@ -520,7 +534,6 @@ function AuthGate() {
     return <AuthStack />;
   }
 
-  // ✅ Onboarding layer wrapped AROUND the main app stack (hook-safe)
   return (
     <>
       <EphemeralSessionGuard />
@@ -539,6 +552,7 @@ function AuthGate() {
         >
           <Stack.Screen name="Home" component={HomeScreen} />
           <Stack.Screen name="Settings" component={SettingsScreen} />
+          <Stack.Screen name="Profile" component={ProfileScreen} />
           <Stack.Screen name="AddItem" component={AddItemScreen} />
           <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
           <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
@@ -563,7 +577,6 @@ function AuthGate() {
             component={SubscriptionWrapper}
             options={{ headerShown: false, presentation: "modal" }}
           />
-          {/* ✅ Alias route so navigation.replace('Paywall') works (e.g., RC/legacy) */}
           <Stack.Screen
             name="Paywall"
             component={SubscriptionWrapper}
@@ -602,7 +615,7 @@ export default function App() {
     console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
   }, []);
 
-  // ✅ Analytics init once
+  // Analytics init once
   useEffect(() => {
     (async () => {
       try {
@@ -624,7 +637,6 @@ export default function App() {
       | undefined;
     const extra: any = (Constants as any)?.expoConfig?.extra ?? {};
 
-    // Keys from env or extra
     const ANDROID_ENV = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
     const IOS_ENV = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
     const WEB_ENV = process.env.EXPO_PUBLIC_REVENUECAT_WEB_API_KEY;
@@ -642,7 +654,6 @@ export default function App() {
         Purchases.setDebugLogsEnabled(true);
 
         if (appOwnership === "expo") {
-          // Expo Go — use WEB/BROWSER key (starts with rcb_).
           if (!webKey) {
             console.warn(
               "[RevenueCat] Expo Go detected but no WEB API key found (EXPO_PUBLIC_REVENUECAT_WEB_API_KEY). Skipping RC."
@@ -656,7 +667,6 @@ export default function App() {
           return;
         }
 
-        // Dev client / standalone
         if (Platform.OS === "android") {
           console.log("[RC] Android key:", androidKey ? "[present]" : "[missing]");
           if (!androidKey) throw new Error("Missing Android RC key");
@@ -682,7 +692,7 @@ export default function App() {
     })();
   }, []);
 
-  // ✅ Android system nav bar: inset + transparent + matching icon style
+  // Android system nav bar: inset + transparent + matching icon style
   useEffect(() => {
     if (Platform.OS === "android") {
       NavigationBar.setBehaviorAsync("inset-swipe").catch(() => {});
@@ -693,7 +703,7 @@ export default function App() {
     }
   }, [colorScheme]);
 
-  // ✅ Global listener: when a user taps a push notification, open its deep link
+  // When a user taps a push notification, open its deep link
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener(
       (response) => {
@@ -708,7 +718,7 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  // ✅ Cold-start handling: if app launched from a tapped notification
+  // Cold-start handling: if app launched from a tapped notification
   useEffect(() => {
     (async () => {
       try {
@@ -726,7 +736,7 @@ export default function App() {
     })();
   }, []);
 
-  // ✅ App-state sync: keep Firestore push token in sync with OS permission changes
+  // App-state sync: keep Firestore push token in sync with OS permission changes
   useEffect(() => {
     const sub = AppState.addEventListener("change", async (state) => {
       if (state !== "active") return;
@@ -739,7 +749,7 @@ export default function App() {
           await saveUserSettings(user.uid, { expoPushToken: null } as any);
         } else {
           await registerAndStorePushToken();
-          await initPushFlow(); // re-apply saved preferences (e.g., notifyDailyOutfit)
+          await initPushFlow();
         }
       } catch (e) {
         console.warn("[Push] app-state permission sync failed:", e);
@@ -748,7 +758,7 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  // ✅ Analytics screen tracking
+  // Analytics screen tracking
   const getActiveRouteName = () => navigationRef.getCurrentRoute()?.name;
   const handleOnReady = useCallback(() => {
     const routeName = getActiveRouteName();
@@ -767,27 +777,32 @@ export default function App() {
           translucent={false}
           animated
         />
-        <RCContext.Provider value={{ rcReady }}>
-          <AuthProvider>
-            <GamificationProvider>
-              <UserProvider>
-                <SnackbarProvider>
-                  <AppErrorBoundary>
-                    <NavigationContainer
-                      ref={navigationRef}
-                      theme={getNavTheme(colorScheme)}
-                      linking={linking}
-                      onReady={handleOnReady}
-                      onStateChange={handleOnStateChange}
-                    >
-                      <AuthGate />
-                    </NavigationContainer>
-                  </AppErrorBoundary>
-                </SnackbarProvider>
-              </UserProvider>
-            </GamificationProvider>
-          </AuthProvider>
-        </RCContext.Provider>
+        <PaperProvider>
+          <RCContext.Provider value={{ rcReady }}>
+            <AuthProvider>
+              <GamificationProvider>
+                <UserProvider>
+                  <SnackbarProvider>
+                    <AppErrorBoundary>
+                      <NavigationContainer
+                        ref={navigationRef}
+                        theme={getNavTheme(colorScheme)}
+                        linking={linking}
+                        onReady={() => {
+                          markNavReady(); // ensure deep links are safe to open
+                          handleOnReady(); // analytics
+                        }}
+                        onStateChange={handleOnStateChange}
+                      >
+                        <AuthGate />
+                      </NavigationContainer>
+                    </AppErrorBoundary>
+                  </SnackbarProvider>
+                </UserProvider>
+              </GamificationProvider>
+            </AuthProvider>
+          </RCContext.Provider>
+        </PaperProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

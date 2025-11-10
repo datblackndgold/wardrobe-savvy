@@ -26,7 +26,13 @@ export type RootStackParamList = {
 
   AddItem: undefined;
   Wardrobe: undefined;
+
+  /** Progress: Level, XP, Badges */
+  Profile: undefined; // ⬅️ NEW
+
+  /** Style preferences onboarding */
   ProfileSetup: undefined;
+
   OutfitSuggestions: undefined;
 
   /**

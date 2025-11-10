@@ -37,6 +37,10 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
+// ✅ Snackbar + XP
+import { useSnackbar } from "../components/SnackbarProvider.tsx";
+import { awardXp } from "../utils/awardXp.ts";
+
 // ---------- Responsive ----------
 const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
@@ -239,6 +243,7 @@ const WardrobeCard = memo(function WardrobeCard({
 export default function WardrobeScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const { showSnack } = useSnackbar();
 
   const user = auth.currentUser || null;
   const isGuest = !!user?.isAnonymous;
@@ -326,16 +331,35 @@ export default function WardrobeScreen() {
     );
   };
 
+  // ✅ XP + Snackbar: helper to show aggregated results after batch delete
+  const showDeleteSnackWithBadges = useCallback(
+    (count: number, badges: string[]) => {
+      const base = count === 1 ? "Deleted 1 item." : `Deleted ${count} items.`;
+      if (badges.length) {
+        // Show badges in one toast (compact)
+        showSnack(`${base} Badge${badges.length > 1 ? "s" : ""}: ${badges.join(", ")} 🎉`);
+      } else {
+        // XP value is server-capped; keep message generic
+        showSnack(`${base} XP updated.`);
+      }
+    },
+    [showSnack]
+  );
+
   const handleDeleteSelected = async () => {
+    const count = selectedIds.length;
+    if (!count) return;
+
     Alert.alert(
       "Delete Items",
-      `Are you sure you want to delete ${selectedIds.length} item(s)?`,
+      `Are you sure you want to delete ${count} item(s)?`,
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
+            // 1) Delete items & images
             try {
               const uid = auth.currentUser?.uid;
               if (!uid) throw new Error("User not logged in");
@@ -352,6 +376,26 @@ export default function WardrobeScreen() {
               );
             } catch (e) {
               Alert.alert("Error", e instanceof Error ? e.message : String(e));
+              return;
+            }
+
+            // 2) Award XP (one event per removed item), aggregate badges
+            try {
+              const newly = new Set<string>();
+              for (let i = 0; i < count; i++) {
+                // Server enforces daily cap; each call counts toward "Closet Curator"
+                const res = await awardXp("remove_item");
+                const badges = Array.isArray(res?.newlyEarned) ? res.newlyEarned : [];
+                badges.forEach((b: string) => newly.add(b));
+              }
+              showDeleteSnackWithBadges(count, Array.from(newly));
+            } catch {
+              // Even if XP call fails, items were deleted. Let user know.
+              showSnack(
+                count === 1
+                  ? "Deleted 1 item."
+                  : `Deleted ${count} items.`
+              );
             }
           },
         },

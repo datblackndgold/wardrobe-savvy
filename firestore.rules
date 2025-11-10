@@ -1,42 +1,416 @@
+// Firestore Security Rules
 rules_version = '2';
 
+// ---------- Helpers ----------
 function isSignedIn() {
   return request.auth != null;
 }
-
-function isOwner(uid) {
+function isOwnerUid(uid) {
   return isSignedIn() && request.auth.uid == uid;
 }
+function isString(v) {
+  return v is string && v.size() <= 1024;
+}
+function isNonEmptyString(v) {
+  return isString(v) && v.size() > 0;
+}
+function isTimestamp(v) {
+  return v is timestamp;
+}
+function isOptionalTimestamp(fieldName) {
+  return !(fieldName in request.resource.data) || isTimestamp(request.resource.data[fieldName]);
+}
+function isBool(v) {
+  return v is bool;
+}
+function isNumber(v) {
+  return v is number;
+}
+function isNumberBetweenInclusive(v, lo, hi) {
+  return isNumber(v) && v >= lo && v <= hi;
+}
+function isOptionalStringField(name, maxLen) {
+  return !(name in request.resource.data) ||
+         (request.resource.data[name] is string && request.resource.data[name].size() <= maxLen);
+}
+function isOptionalNumberBetween(name, lo, hi) {
+  return !(name in request.resource.data) ||
+         isNumberBetweenInclusive(request.resource.data[name], lo, hi);
+}
+function isValidUrl(s) {
+  return s is string && s.size() > 0 && s.size() <= 2048 && s.matches('^https?://');
+}
+function hasOnlyFields(data, allowed) {
+  // ensure no unexpected fields
+  return allowed.hasAll(data.keys()) && data.keys().hasOnly(allowed);
+}
 
+/**
+ * Require that the document has a `uid` equal to the caller for reads.
+ * (Used for some legacy top-level collections below.)
+ */
+function canReadOwnDoc() {
+  return isSignedIn() && resource.data.uid == request.auth.uid;
+}
+
+/** Create requires incoming `uid` to match caller (legacy top-level use) */
+function canCreateOwnDoc() {
+  return isSignedIn() && request.resource.data.uid == request.auth.uid;
+}
+
+/** Update requires existing owner == caller and `uid` is immutable (legacy top-level use) */
+function canUpdateOwnDoc() {
+  return isSignedIn()
+    && resource.data.uid == request.auth.uid
+    && request.resource.data.uid == resource.data.uid;
+}
+
+// ---------- Wardrobe-specific validators ----------
+function isValidCategory(cat) {
+  // non-empty and not a placeholder token
+  return isNonEmptyString(cat) && cat != '__select_category__';
+}
+function isValidColor(color) {
+  // allow "Custom" or any non-empty named color
+  return isNonEmptyString(color);
+}
+function isOptionalIdMatchesDoc(docId) {
+  return !('id' in request.resource.data) || request.resource.data.id == docId;
+}
+function isOptionalImageHash() {
+  return !('imageHash' in request.resource.data) ||
+         (request.resource.data.imageHash is string && request.resource.data.imageHash.size() <= 128);
+}
+
+// ---------- Saved Outfits 2.0 validators (arrow-function-free) ----------
+function isSeason(v) {
+  return v in ['all','spring','summer','fall','winter'];
+}
+
+// NOTE: Firestore Rules don't support per-element iteration with lambdas.
+// We keep conservative checks here; app code should enforce stricter validation.
+function isTagArray(a) {
+  return a is list && a.size() <= 25;
+}
+function isItemArray(a) {
+  return a is list && a.size() >= 1 && a.size() <= 10;
+}
+
+// ---------- Purchases validators ----------
+function isCurrencyCode(v) {
+  // 2–4 uppercase letters (USD, EUR, GBP, JPY…)
+  return v is string && v.size() >= 2 && v.size() <= 4 && v.matches('^[A-Z]{2,4}$');
+}
+function isOptionalItemRefPathFor(uid) {
+  // If provided, it must reference the caller's wardrobe item path
+  return !('itemRefPath' in request.resource.data)
+    || (
+      request.resource.data.itemRefPath is string
+      && request.resource.data.itemRefPath.size() <= 512
+      && request.resource.data.itemRefPath.matches('^users/' + uid + '/wardrobeItems/[A-Za-z0-9_-]+$')
+    );
+}
+
+// ---------- Server-owned fields protection (XP/levels/badges/streak) ----------
+function noServerFieldsOnCreate() {
+  return !request.resource.data.keys().hasAny(['xp','level','nextLevelXp','badges','streakCount','lastActive']);
+}
+function serverFieldsUnchangedOnUpdate() {
+  return !request.resource.data.diff(resource.data).changedKeys().hasAny(['xp','level','nextLevelXp','badges','streakCount','lastActive']);
+}
+function ownerUidImmutableOnUpdate() {
+  return !('ownerUid' in resource.data) || request.resource.data.ownerUid == resource.data.ownerUid;
+}
+
+// ---------- Rules ----------
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ----- Users collection (top-level) -----
-    // Each user can read/write their own user doc: /users/{uid}
+    // ===== Users root collection =====
     match /users/{uid} {
-      allow read: if isOwner(uid);
-      allow create: if isOwner(uid)
-        // (optional) ensure the new doc's owner field matches the auth user
-        && (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid);
+      // Create: caller owns, optional ownerUid must match, and client cannot set server-owned fields.
+      allow create: if isOwnerUid(uid)
+        && (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid)
+        && noServerFieldsOnCreate();
 
-      allow update: if isOwner(uid);
-      allow delete: if isOwner(uid);
+      // Read: owner only.
+      allow read: if isOwnerUid(uid);
+
+      // Update/Delete: owner only, but server-owned fields must be unchanged; ownerUid immutable.
+      allow update: if isOwnerUid(uid)
+        && ownerUidImmutableOnUpdate()
+        && serverFieldsUnchangedOnUpdate();
+
+      allow delete: if isOwnerUid(uid);
+
+      // ---- Wardrobe Items (owner-only, strict fields; no 'uid' field required) ----
+      match /wardrobeItems/{docId} {
+        allow get, list: if isOwnerUid(uid);
+
+        allow create: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'id','imageUrl','category','color',
+                'imageHash','aiRawColor','aiRawCategory','confidence',
+                'createdAt','updatedAt'
+              ]
+            )
+          && isOptionalIdMatchesDoc(docId)
+          && isValidUrl(request.resource.data.imageUrl)
+          && isValidCategory(request.resource.data.category)
+          && isValidColor(request.resource.data.color)
+          && isOptionalImageHash()
+          && isOptionalStringField('aiRawColor', 256)
+          && isOptionalStringField('aiRawCategory', 256)
+          && isOptionalNumberBetween('confidence', 0, 1)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow update: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'id','imageUrl','category','color',
+                'imageHash','aiRawColor','aiRawCategory','confidence',
+                'createdAt','updatedAt'
+              ]
+            )
+          && isOptionalIdMatchesDoc(docId)
+          && isValidUrl(request.resource.data.imageUrl)
+          && isValidCategory(request.resource.data.category)
+          && isValidColor(request.resource.data.color)
+          && isOptionalImageHash()
+          && isOptionalStringField('aiRawColor', 256)
+          && isOptionalStringField('aiRawCategory', 256)
+          && isOptionalNumberBetween('confidence', 0, 1)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow delete: if isOwnerUid(uid);
+      }
+
+      // ---- Purchases (owner-only, strict fields) ----
+      // Document shape:
+      // {
+      //   itemId: string,
+      //   itemRefPath?: "users/<uid>/wardrobeItems/<itemId>",
+      //   priceCents: number >= 0,
+      //   currency: 2–4 uppercase letters,
+      //   store?: string (<=128),
+      //   purchaseDate: timestamp,
+      //   notes?: string (<=1024),
+      //   category?: string (<=64),
+      //   createdAt?: timestamp,
+      //   updatedAt?: timestamp
+      // }
+      match /purchases/{docId} {
+        allow get, list: if isOwnerUid(uid);
+
+        allow create: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'itemId','itemRefPath','priceCents','currency',
+                'store','purchaseDate','notes','category',
+                'createdAt','updatedAt'
+              ]
+            )
+          && isNonEmptyString(request.resource.data.itemId)
+          && isOptionalItemRefPathFor(uid)
+          && isNumberBetweenInclusive(request.resource.data.priceCents, 0, 100000000)
+          && isCurrencyCode(request.resource.data.currency)
+          && isOptionalStringField('store', 128)
+          && isTimestamp(request.resource.data.purchaseDate)
+          && isOptionalStringField('notes', 1024)
+          && isOptionalStringField('category', 64)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow update: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'itemId','itemRefPath','priceCents','currency',
+                'store','purchaseDate','notes','category',
+                'createdAt','updatedAt'
+              ]
+            )
+          && isNonEmptyString(request.resource.data.itemId)
+          && isOptionalItemRefPathFor(uid)
+          && isNumberBetweenInclusive(request.resource.data.priceCents, 0, 100000000)
+          && isCurrencyCode(request.resource.data.currency)
+          && isOptionalStringField('store', 128)
+          && isTimestamp(request.resource.data.purchaseDate)
+          && isOptionalStringField('notes', 1024)
+          && isOptionalStringField('category', 64)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow delete: if isOwnerUid(uid);
+      }
+
+      // ---- Favorites (owner-only, strict fields; used by Wardrobe & Saved Outfits UIs) ----
+      // Each doc: { id, imageUrl, category, color, createdAt?, updatedAt? }
+      match /favorites/{docId} {
+        allow get, list: if isOwnerUid(uid);
+
+        allow create: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              ['id','imageUrl','category','color','createdAt','updatedAt']
+            )
+          && isOptionalIdMatchesDoc(docId)
+          && isValidUrl(request.resource.data.imageUrl)
+          && isValidCategory(request.resource.data.category)
+          && isValidColor(request.resource.data.color)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow update: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              ['id','imageUrl','category','color','createdAt','updatedAt']
+            )
+          && isOptionalIdMatchesDoc(docId)
+          && isValidUrl(request.resource.data.imageUrl)
+          && isValidCategory(request.resource.data.category)
+          && isValidColor(request.resource.data.color)
+          && isOptionalTimestamp('createdAt')
+          && isOptionalTimestamp('updatedAt');
+
+        allow delete: if isOwnerUid(uid);
+      }
+
+      // ---- Saved Outfits 2.0 (strict, owner-only) ----
+      // {
+      //   name: string
+      //   tags: string[] (<=25)
+      //   season: 'all'|'spring'|'summer'|'fall'|'winter'
+      //   items: WardrobeItem[]  (client-enforced shape)
+      //   confidence: number 0..100
+      //   createdAt: timestamp
+      //   createdAtISO?: string
+      //   hash: string (<=128)
+      //   schemaVersion: number
+      // }
+      match /savedOutfits/{docId} {
+        allow get, list: if isOwnerUid(uid);
+
+        allow create: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'name','tags','season','items','confidence',
+                'createdAt','createdAtISO','hash','schemaVersion'
+              ]
+            )
+          && isNonEmptyString(request.resource.data.name)
+          && isTagArray(request.resource.data.tags)
+          && isSeason(request.resource.data.season)
+          && isItemArray(request.resource.data.items)
+          && isNumberBetweenInclusive(request.resource.data.confidence, 0, 100)
+          && isTimestamp(request.resource.data.createdAt)
+          && isOptionalStringField('createdAtISO', 128)
+          && (request.resource.data.hash is string && request.resource.data.hash.size() > 0 && request.resource.data.hash.size() <= 128)
+          && (request.resource.data.schemaVersion is number && request.resource.data.schemaVersion >= 1);
+
+        // Only allow editing of name/tags/season (+ required hash refresh).
+        // All other fields must remain unchanged.
+        allow update: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              [
+                'name','tags','season','items','confidence',
+                'createdAt','createdAtISO','hash','schemaVersion'
+              ]
+            )
+          // Editable fields:
+          && isNonEmptyString(request.resource.data.name)
+          && isTagArray(request.resource.data.tags)
+          && isSeason(request.resource.data.season)
+          && (request.resource.data.hash is string && request.resource.data.hash.size() > 0 && request.resource.data.hash.size() <= 128)
+          // Immutable fields must not change:
+          && request.resource.data.items == resource.data.items
+          && request.resource.data.confidence == resource.data.confidence
+          && request.resource.data.createdAt == resource.data.createdAt
+          && (('createdAtISO' in resource.data) ? request.resource.data.createdAtISO == resource.data.createdAtISO : true)
+          && request.resource.data.schemaVersion == resource.data.schemaVersion;
+
+        allow delete: if isOwnerUid(uid);
+      }
+
+      // ---- Stats (server-only writes; owner can read) ----
+      // users/{uid}/stats/{counters | d_YYYY-MM-DD}
+      match /stats/{docId} {
+        allow read: if isOwnerUid(uid);
+        allow write: if false; // Admin SDK bypasses rules
+      }
+
+      // ---- Disallow writes to any other unknown subcollections under users ----
+      match /{coll}/{docId} {
+        allow read: if isOwnerUid(uid);
+        allow write: if false;
+      }
+      match /{coll}/{docId}/{deep=**} {
+        allow read: if isOwnerUid(uid);
+        allow write: if false;
+      }
     }
 
-    // ----- All subcollections under a user -----
-    // e.g. /users/{uid}/favorites/{doc}, /users/{uid}/favoritesOutfits/{doc}, etc.
-    match /users/{uid}/{document=**} {
-      allow read, write: if isOwner(uid);
+    // ===== Wardrobe items (legacy top-level, not recommended) =====
+    match /clothes/{docId} {
+      allow get, list: if canReadOwnDoc();
+
+      allow create: if canCreateOwnDoc()
+        && hasOnlyFields(request.resource.data, ['uid','category','color','createdAt','updatedAt'])
+        && isValidCategory(request.resource.data.category)
+        && isValidColor(request.resource.data.color)
+        && (!('createdAt' in request.resource.data) || isTimestamp(request.resource.data.createdAt))
+        && (!('updatedAt' in request.resource.data) || isTimestamp(request.resource.data.updatedAt));
+
+      allow update: if canUpdateOwnDoc()
+        && hasOnlyFields(request.resource.data, ['uid','category','color','createdAt','updatedAt'])
+        && isValidCategory(request.resource.data.category)
+        && isValidColor(request.resource.data.color)
+        && (!('createdAt' in request.resource.data) || isTimestamp(request.resource.data.createdAt))
+        && (!('updatedAt' in request.resource.data) || isTimestamp(request.resource.data.updatedAt));
+
+      allow delete: if canUpdateOwnDoc();
     }
 
-    // ----- Public collections (read-only to everyone, write by admin/service only) -----
-    // Uncomment & adapt if you have any public content, ex: /config, /catalog, etc.
-    // match /config/{doc} {
-    //   allow read: if true;
-    //   allow write: if false; // lock down unless you have an admin path
-    // }
+    // ===== Usage logs (top-level) =====
+    match /usageLogs/{docId} {
+      allow get, list: if canReadOwnDoc();
 
-    // ----- Deny everything else by default -----
+      allow create: if canCreateOwnDoc()
+        && hasOnlyFields(request.resource.data, ['uid','itemId','timestamp'])
+        && isNonEmptyString(request.resource.data.itemId)
+        && isTimestamp(request.resource.data.timestamp);
+
+      allow update: if canUpdateOwnDoc()
+        && hasOnlyFields(request.resource.data, ['uid','itemId','timestamp'])
+        && isNonEmptyString(request.resource.data.itemId)
+        && isTimestamp(request.resource.data.timestamp);
+
+      allow delete: if canUpdateOwnDoc();
+    }
+
+    // ===== Global config (read-only) =====
+    match /config/{doc} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ===== Fallback deny =====
     match /{document=**} {
       allow read, write: if false;
     }
