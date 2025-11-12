@@ -31,18 +31,28 @@ export default function HomeScreen() {
   const t = useTheme();
   const [loading, setLoading] = useState(false);
 
-  // Add a settings cog in the top-right of the header
+  // Header actions: trophy (Profile) + settings
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <TouchableOpacity
-          onPress={() => navigation.navigate("Settings")}
-          style={{ paddingHorizontal: 8, paddingVertical: 4 }}
-          accessibilityLabel="Open settings"
-          testID="header-settings-button"
-        >
-          <Ionicons name="settings-outline" size={22} color={t.colors.textPrimary} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <TouchableOpacity
+            onPress={() => navigation.navigate("Profile")}
+            style={{ paddingHorizontal: 8, paddingVertical: 4, marginRight: 2 }}
+            accessibilityLabel="Open Profile & Badges"
+            testID="header-profile-button"
+          >
+            <Ionicons name="trophy-outline" size={22} color={t.colors.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => navigation.navigate("Settings")}
+            style={{ paddingHorizontal: 8, paddingVertical: 4 }}
+            accessibilityLabel="Open settings"
+            testID="header-settings-button"
+          >
+            <Ionicons name="settings-outline" size={22} color={t.colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
       ),
     });
   }, [navigation, t.colors.textPrimary]);
@@ -140,7 +150,7 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("WardrobeInsights")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-        {/* ✅ NEW: Budget Tracker entry point */}
+        {/* ✅ Budget Tracker */}
         <SecondaryButton
           title="💸 Budget Tracker"
           onPress={() => navigation.navigate("BudgetTracker")}
@@ -149,6 +159,12 @@ export default function HomeScreen() {
         <SecondaryButton
           title="❤️ Favorites"
           onPress={() => navigation.navigate("Favorites")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
+        {/* ✅ NEW: Profile & Badges entry */}
+        <SecondaryButton
+          title="🏅 Profile & Badges"
+          onPress={() => navigation.navigate("Profile")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
         <SecondaryButton
