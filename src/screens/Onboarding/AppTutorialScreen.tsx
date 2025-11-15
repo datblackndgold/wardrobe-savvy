@@ -2,17 +2,8 @@
 /**
  * Wardrobe Savvy — AppTutorialScreen
  * ----------------------------------
- * A 5-slide, horizontal, swipeable tutorial shown after onboarding results.
- * Teaches users how to use the app (add items → get outfits → save & plan → insights → notifications).
- *
- * Persisted flags:
- *  - ONBOARDING_TUTORIAL_COMPLETED_KEY
- *  - ONBOARDING_COMPLETED_KEY
- *
- * Finish behavior:
- *  - Saves flags, fires analytics
- *  - Calls optional onFinish() so parent can collapse the onboarding stack
- *  - Deep-links to `subscribe` so the root navigator opens SubscriptionScreen
+ * A swipeable tutorial shown after onboarding results.
+ * Now includes an “XP & Badges” slide and creates users/{uid} on finish.
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
@@ -28,7 +19,7 @@ import {
   ViewToken,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Linking from "expo-linking"; // ✅ Deep-link to root stack after finish
+import * as Linking from "expo-linking";
 import { useNavigation } from "@react-navigation/native";
 import {
   SafeAreaView,
@@ -39,6 +30,10 @@ import {
   ONBOARDING_TUTORIAL_COMPLETED_KEY,
   ONBOARDING_COMPLETED_KEY,
 } from "../../utils/onboardingStorageKeys";
+
+// ✅ ensure profile exists + give a tiny welcome XP bump
+import { ensureProfile } from "../../utils/ensureProfile";
+import { awardXp } from "../../utils/awardXp";
 
 // ---- Branding ----
 const BRAND = {
@@ -107,6 +102,15 @@ const SLIDES: Array<{
     bullets: ["Open Insights to review usage", "Identify underused items", "Spot gaps before you shop"],
     emoji: "📊",
   },
+  // ✅ New slide about XP & Badges
+  {
+    key: "xp",
+    title: "Earn XP. Level up. Unlock badges.",
+    subtitle:
+      "Get XP for actions and daily streaks. Level up as you go and collect badges.",
+    bullets: ["Add items (+20 XP)", "Save outfits (+30 XP)", "Use tips (+15 XP)", "Keep your daily streak"],
+    emoji: "🏅",
+  },
   {
     key: "notify",
     title: "Turn on daily outfit reminders",
@@ -155,7 +159,7 @@ const AppTutorialScreen: React.FC<Props> = ({ onFinish }) => {
 
   const next = useCallback(() => {
     if (isLast) {
-      finish();
+      finishTo("subscribe");
     } else {
       goTo(Math.min(index + 1, total - 1));
     }
@@ -166,41 +170,62 @@ const AppTutorialScreen: React.FC<Props> = ({ onFinish }) => {
     goTo(Math.max(index - 1, 0));
   }, [index, isFirst, goTo]);
 
-  const deepLinkToSubscription = useCallback(() => {
-    // Use your linking config: "subscribe" -> Subscription screen
-    const url = Linking.createURL("subscribe");
+  const deepLinkTo = useCallback((routeKey: "subscribe" | "profile") => {
+    const url = Linking.createURL(routeKey);
     // Small delay lets the parent switch to the root stack before we open the link
     setTimeout(() => {
       Linking.openURL(url).catch(() => {
-        // Best-effort fallback: no-op (root will still land at Home)
+        // Best-effort fallback
       });
     }, 150);
   }, []);
 
-  const finish = useCallback(async () => {
+  const persistTutorialFlags = useCallback(async () => {
+    await AsyncStorage.multiSet([
+      [ONBOARDING_TUTORIAL_COMPLETED_KEY, "true"],
+      [ONBOARDING_COMPLETED_KEY, "true"],
+    ]);
+  }, []);
+
+  const createProfileAndWelcomeXp = useCallback(async () => {
     try {
-      await AsyncStorage.multiSet([
-        [ONBOARDING_TUTORIAL_COMPLETED_KEY, "true"],
-        [ONBOARDING_COMPLETED_KEY, "true"],
-      ]);
+      await ensureProfile();
+      // Use an existing XP type to grant a tiny welcome bump.
+      // If you later add an "onboarding" type server-side, swap it here.
+      await awardXp("feedback", { reason: "completed_tutorial" });
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const finishCore = useCallback(async () => {
+    try {
+      await persistTutorialFlags();
       analytics.tutorial_complete?.({});
     } catch {}
-
-    // Tell the parent we've finished (so it collapses the onboarding navigator)
     try {
-      onFinish?.();
+      // Ensure users/{uid} exists and give a tiny welcome XP bump
+      await createProfileAndWelcomeXp();
     } catch {}
+    try {
+      onFinish?.(); // collapse onboarding stack
+    } catch {}
+  }, [createProfileAndWelcomeXp, onFinish, persistTutorialFlags]);
 
-    // Then deep-link to Subscription on the root navigator.
-    deepLinkToSubscription();
-  }, [onFinish, deepLinkToSubscription]);
+  const finishTo = useCallback(
+    async (target: "subscribe" | "profile") => {
+      await finishCore();
+      deepLinkTo(target);
+    },
+    [deepLinkTo, finishCore]
+  );
 
-  const skip = finish;
+  const skip = useCallback(() => finishTo("subscribe"), [finishTo]);
 
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar
-        barStyle={Platform.select({ ios: "dark-content", android: "dark-content" })}
+        barStyle={Platform.select({ ios: "dark-content", android: "dark-content" }) as any}
       />
 
       {/* Top-right Skip anchored inside the safe area */}
@@ -265,7 +290,7 @@ const AppTutorialScreen: React.FC<Props> = ({ onFinish }) => {
         <View style={{ width: 12 }} />
 
         <Pressable
-          onPress={next}
+          onPress={() => (isLast ? finishTo("subscribe") : next())}
           hitSlop={HIT}
           style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -274,6 +299,20 @@ const AppTutorialScreen: React.FC<Props> = ({ onFinish }) => {
           <Text style={styles.primaryText}>{isLast ? "Finish" : "Next"}</Text>
         </Pressable>
       </View>
+
+      {/* Extra last-step shortcut: go straight to Profile & Badges */}
+      {isLast ? (
+        <View style={styles.profileShortcutWrap}>
+          <Pressable
+            onPress={() => finishTo("profile")}
+            hitSlop={HIT}
+            accessibilityRole="button"
+            accessibilityLabel="See my Profile & Badges"
+          >
+            <Text style={styles.profileShortcutText}>See my Profile & Badges</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Progress hint */}
       <View style={styles.progressHint}>
@@ -493,6 +532,17 @@ const styles = StyleSheet.create({
 
   pressed: {
     opacity: 0.9,
+  },
+
+  profileShortcutWrap: {
+    alignItems: "center",
+    paddingTop: 8,
+  },
+  profileShortcutText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: BRAND.primary,
+    textDecorationLine: "underline",
   },
 
   progressHint: {

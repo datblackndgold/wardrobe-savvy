@@ -145,8 +145,13 @@ const linking = {
       Settings: "settings",
       AddItem: "add-item",
       Wardrobe: "wardrobe",
-      ProfileSetup: "profile",
-      Profile: "profile-center",
+
+      // ✅ Map "profile" to the Profile screen (used by tutorial)
+      Profile: "profile",
+
+      // ✅ Move ProfileSetup off "profile" to avoid collision
+      ProfileSetup: "profile-setup",
+
       OutfitSuggestions: "suggestions",
       Favorites: "favorites",
       EditItem: "edit-item",
@@ -469,7 +474,7 @@ function AuthGate() {
         prevUidRef.current = u?.uid ?? null;
         setUser(u ?? null);
 
-        // Ensure users/{uid}/profile exists
+        // Ensure users/{uid} root doc exists
         if (u?.uid) {
           try {
             await ensureProfile();
@@ -739,9 +744,8 @@ export default function App() {
   // App-state sync: keep Firestore push token in sync with OS permission changes
   useEffect(() => {
     const sub = AppState.addEventListener("change", async (state) => {
-      if (state !== "active") return;
       const user = auth.currentUser;
-      if (!user) return;
+      if (state !== "active" || !user) return;
 
       try {
         const status = await getPermissionStatus();

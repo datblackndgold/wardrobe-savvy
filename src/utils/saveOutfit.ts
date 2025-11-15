@@ -12,31 +12,32 @@ import {
   limit as fsLimit,
   Timestamp,
 } from "firebase/firestore";
-import Purchases from "react-native-purchases";
 import { FREE_LIMITS } from "./proLimits.ts";
+import { awardXpSaveOutfit } from "./awardXp.ts";
 
 /**
  * Minimal, Firestore-serializable shape for a wardrobe item.
+ * (Rules only check array size; app enforces shape.)
  */
 export type WardrobeItem = {
   id: string;
   imageUrl: string;
   category: string;
   color: string;
-  confidence?: number; // number(0..1 or 0..100) — optional
+  confidence?: number; // 0..1 or 0..100 (we normalize later)
 };
 
 export type Season = "all" | "spring" | "summer" | "fall" | "winter";
 
 export type SaveOutfitOptions = {
-  name?: string;                 // Display name (defaults to "Saved outfit")
-  tags?: string[];               // e.g. ["streetwear","date-night"]
-  season?: Season;               // default "all"
-  confidenceOverride?: number;   // if provided, bypass avg(items[].confidence)
+  name?: string;               // defaults to "Saved outfit"
+  tags?: string[];             // trimmed, deduped, max 25
+  season?: Season | string;    // normalized to allowed, lowercase
+  confidenceOverride?: number; // overrides averaged item confidence
 };
 
 /* ──────────────────────────────────────────────────────────────────────────
-   Internal helpers
+   Helpers
    ────────────────────────────────────────────────────────────────────────── */
 
 /** Fast deterministic hash (not cryptographic) for duplicate prevention. */
@@ -50,10 +51,10 @@ function simpleHash(str: string): string {
   }
   h1 = (h1 ^ (h1 >>> 16)) >>> 0;
   h2 = (h2 ^ (h2 >>> 16)) >>> 0;
-  return (h1.toString(16) + h2.toString(16)).padStart(16, "0");
+  return (h1.toString(16) + h2.toString(16)).padStart(16, "0"); // <= 32 chars
 }
 
-/** Build the 2.0 duplicate-prevention hash from items + tags + season. */
+/** Normalize + cap inputs for building a stable duplicate-prevention hash. */
 function buildOutfitHash(
   items: WardrobeItem[],
   tags: string[] = [],
@@ -61,10 +62,7 @@ function buildOutfitHash(
 ): string {
   const payload = {
     itemIds: [...new Set(items.map((i) => String(i.id)))].sort(),
-    tags: tags
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean)
-      .sort(),
+    tags: [...new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))].sort(),
     season: (season ?? "all").toLowerCase(),
   };
   return simpleHash(JSON.stringify(payload));
@@ -72,31 +70,37 @@ function buildOutfitHash(
 
 /** Normalize confidence to 0..100 if caller passed 0..1. */
 function normalizeConfidence(conf: number): number {
-  if (conf <= 1) return Math.round(conf * 100);
-  return Math.round(conf);
+  if (!Number.isFinite(conf)) return 0;
+  if (conf <= 1) return Math.round(Math.max(0, Math.min(1, conf)) * 100);
+  return Math.round(Math.max(0, Math.min(100, conf)));
 }
 
-/** Compute average confidence from items (safe if some items lack it). */
+/** Average item confidence (safe if some items lack it). */
 function averageItemConfidence(items: WardrobeItem[]): number {
   if (!items.length) return 0;
-  const sum = items.reduce((acc, it) => acc + (typeof it.confidence === "number" ? it.confidence : 0), 0);
-  return sum / items.length;
+  const present = items
+    .map((it) => (typeof it.confidence === "number" ? it.confidence : undefined))
+    .filter((v): v is number => typeof v === "number");
+  if (!present.length) return 0;
+  return present.reduce((a, b) => a + b, 0) / present.length;
 }
 
-/** Checks RevenueCat for Pro status. Falls back to "not pro" on any failure. */
+/** Dynamic RevenueCat check; falls back to "not pro" on any failure. */
 async function isUserPro(): Promise<boolean> {
   try {
-    // @ts-ignore — Purchases typing can vary by SDK version
+    // Dynamic import so web / Expo Go doesn't crash if native module is missing
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const lib = await import("react-native-purchases");
+    const Purchases = (lib as any)?.default ?? (lib as any);
     const customerInfo = await Purchases.getCustomerInfo();
     const active = customerInfo?.entitlements?.active || {};
     return Boolean(active["pro"]);
-  } catch (err) {
-    console.warn("[saveOutfit] Purchases.getCustomerInfo() failed", err);
+  } catch {
     return false;
   }
 }
 
-/** Validate outfit payload (throws with clear, user-friendly errors). */
+/** Validate input items. Throws with user-friendly messages. */
 function validateOutfit(outfit: WardrobeItem[]) {
   if (!Array.isArray(outfit) || outfit.length === 0) {
     throw new Error("No outfit items provided.");
@@ -110,74 +114,90 @@ function validateOutfit(outfit: WardrobeItem[]) {
   }
 }
 
+/** Normalize + validate season against allowed set (lowercase only). */
+function normalizeSeason(input?: string): Season {
+  const s = String(input || "all").toLowerCase();
+  const allowed: Season[] = ["all", "spring", "summer", "fall", "winter"];
+  return (allowed.includes(s as Season) ? s : "all") as Season;
+}
+
 /* ──────────────────────────────────────────────────────────────────────────
    Public API
    ────────────────────────────────────────────────────────────────────────── */
 
 /**
- * Save an outfit into users/{uid}/savedOutfits with Saved Outfits 2.0 fields.
- * - Duplicate prevention by (items + tags + season) hash
- * - Deterministic Firestore document ID: "outfit_<hash>"
- * - Free tier limits via RevenueCat
- * - Returns the saved (or existing) document ID
+ * Save an outfit to users/{uid}/savedOutfits with fields that exactly match
+ * your Firestore rules:
+ * {
+ *   name, tags, season, items, confidence, createdAt, createdAtISO, hash, schemaVersion
+ * }
+ * - Caps tags at 25 and items at 10.
+ * - Normalizes confidence to 0..100, season to allowed lowercase.
+ * - Duplicate prevention by (items + tags + season) hash.
+ * - Deterministic id "outfit_<hash>" (falls back to addDoc if a race occurs).
+ * - Enforces free-tier cap for non-Pro users (RevenueCat).
+ * - Returns the saved (or existing) document id.
+ * - Awards XP on success (best-effort).
  */
 export async function saveOutfitToFavorites(
   outfit: WardrobeItem[],
   opts: SaveOutfitOptions = {}
 ): Promise<string> {
-  // 1) Validate
+  // 1) Validate outfit items
   validateOutfit(outfit);
 
   // 2) Require auth
   const user = auth.currentUser;
-  if (!user || !user.uid) {
-    throw new Error("You must be signed in to save outfits.");
-  }
+  if (!user?.uid) throw new Error("You must be signed in to save outfits.");
   const uid = user.uid;
 
   // 3) RevenueCat Pro check + free-tier cap
   const pro = await isUserPro();
   if (!pro) {
     try {
-      const snap = await getDocs(collection(db, "users", uid, "savedOutfits"));
+      const existing = await getDocs(collection(db, "users", uid, "savedOutfits"));
       const freeCap =
         typeof FREE_LIMITS?.savedOutfits === "number" ? FREE_LIMITS.savedOutfits : 1;
-      if (snap.size >= freeCap) {
+      if (existing.size >= freeCap) {
         throw new Error(
           `Free users can save up to ${freeCap} outfits. Upgrade to Pro for unlimited saves.`
         );
       }
     } catch (err) {
-      console.error("[saveOutfit] Failed to count existing savedOutfits:", err);
+      console.warn("[saveOutfit] Failed to check save limits:", err);
       throw new Error("Unable to check save limits. Please try again.");
     }
   }
 
-  // 4) Normalize items to a Firestore-safe array (strip unknown props)
-  const items = outfit.map((i) => ({
-    id: String(i.id),
-    imageUrl: String(i.imageUrl),
-    category: String(i.category),
-    color: String(i.color),
-    ...(typeof i.confidence === "number" ? { confidence: i.confidence } : {}),
-  }));
+  // 4) Normalize inputs to match Firestore rules exactly
+  const safeItems = outfit
+    .slice(0, 10) // <= 10 items
+    .map((i) => ({
+      id: String(i.id),
+      imageUrl: String(i.imageUrl),
+      category: String(i.category),
+      color: String(i.color),
+      ...(typeof i.confidence === "number" ? { confidence: i.confidence } : {}),
+    }));
 
-  // 5) Prepare 2.0 fields
-  const name = (opts.name?.trim() || "Saved outfit");
-  const tags = (opts.tags || []).map((t) => t.trim()).filter(Boolean);
-  const season: Season = opts.season ?? "all";
+  const name = (opts.name?.trim() || "Saved outfit"); // non-empty
+  const tags = [...new Set((opts.tags || []).map((t) => t.trim()).filter(Boolean))].slice(
+    0,
+    25
+  ); // <= 25
+  const season = normalizeSeason(opts.season as string);
 
-  // Confidence: use override if provided, otherwise average from items.
+  // Confidence: override or average of items, normalized to 0..100
   const rawConfidence =
     typeof opts.confidenceOverride === "number"
       ? opts.confidenceOverride
-      : averageItemConfidence(items);
+      : averageItemConfidence(safeItems);
   const confidence = normalizeConfidence(rawConfidence);
 
-  // 6) Duplicate-prevention hash (items + tags + season)
-  const hash = buildOutfitHash(items, tags, season);
+  // 5) Duplicate-prevention hash (items + tags + season)
+  const hash = buildOutfitHash(safeItems, tags, season);
 
-  // 7) If a doc already exists with the same hash, return its id (works with any doc id)
+  // 6) Fast duplicate check by hash
   try {
     const qDup = query(
       collection(db, "users", uid, "savedOutfits"),
@@ -186,57 +206,66 @@ export async function saveOutfitToFavorites(
     );
     const dupSnap = await getDocs(qDup);
     if (!dupSnap.empty) {
-      // Found an existing outfit with identical (items,tags,season)
+      // Already saved; optionally award XP anyway (idempotent/capped server-side).
+      try {
+        await awardXpSaveOutfit({ dedupHit: true });
+      } catch {}
       return dupSnap.docs[0].id;
     }
   } catch (err) {
-    // Non-fatal: inability to query shouldn't block saves; we'll still write deterministically below
-    console.warn("[saveOutfit] duplicate query failed; continuing with deterministic ID", err);
+    console.warn("[saveOutfit] duplicate query failed; continuing deterministically", err);
   }
 
-  // 8) Deterministic document id derived from the hash
+  // 7) Deterministic document id derived from the hash
   const docId = `outfit_${hash}`;
   const ref = doc(db, "users", uid, "savedOutfits", docId);
 
-  // 9) Build final 2.0 payload
-  const nowTs = Timestamp.now();
+  // 8) Build final payload — EXACTLY the fields your rules allow
   const payload = {
-    // 2.0 shape
-    name,
-    tags,
-    season,
-    items,
-    confidence,       // 0..100
-    createdAt: nowTs, // server-friendly ordering
-    createdAtISO: new Date().toISOString(),
-
-    // de-dup
-    hash,
-
-    // optional schema marker for future migrations
-    schemaVersion: 2,
+    name,                // string (non-empty)
+    tags,                // string[] (<=25)
+    season,              // 'all'|'spring'|'summer'|'fall'|'winter'
+    items: safeItems,    // any[] (1..10); app enforces element shape
+    confidence,          // number 0..100
+    createdAt: Timestamp.now(),          // timestamp (not serverTimestamp)
+    createdAtISO: new Date().toISOString(), // optional string <= 128
+    hash,                // string 1..128
+    schemaVersion: 2,    // number >= 1
   };
 
-  // 10) Write (idempotent across identical outfits)
+  // 9) Write (idempotent across identical outfits)
   try {
     const existing = await getDoc(ref);
     if (existing.exists()) {
-      // Someone else might have written it after our duplicate query step; just return the id.
+      try {
+        await awardXpSaveOutfit({ deterministicHit: true });
+      } catch {}
       return docId;
     }
 
     await setDoc(ref, payload, { merge: false });
+
+    // 🎉 Best-effort XP award (server caps per day)
+    try {
+      await awardXpSaveOutfit({ deterministicWrite: true });
+    } catch {}
+
     return docId;
   } catch (err: any) {
-    console.error("[saveOutfit] setDoc failed; attempting random addDoc fallback", {
+    console.error("[saveOutfit] setDoc failed; attempting addDoc fallback", {
       uid,
       docId,
       error: String(err?.message || err),
     });
 
-    // 11) Extremely rare: deterministic ID collision write failure — try addDoc just to avoid blocking the user.
+    // 10) Rare race: fallback to random addDoc to avoid blocking user
     try {
       const added = await addDoc(collection(db, "users", uid, "savedOutfits"), payload);
+
+      try {
+        await awardXpSaveOutfit({ addDocFallback: true });
+      } catch {}
+
       return added.id;
     } catch (fallbackErr) {
       console.error("[saveOutfit] addDoc fallback failed:", fallbackErr);
@@ -247,7 +276,8 @@ export async function saveOutfitToFavorites(
   }
 }
 
-/* ──────────────────────────────────────────────────────────────────────────
-   Named export (optional) if you need the hash elsewhere (e.g., unit tests)
-   ────────────────────────────────────────────────────────────────────────── */
-export const __internal = { buildOutfitHash, simpleHash, normalizeConfidence };
+/** Optional alias for convenience if other files call saveOutfit() */
+export const saveOutfit = saveOutfitToFavorites;
+
+// For unit tests / debugging
+export const __internal = { buildOutfitHash, simpleHash, normalizeConfidence, normalizeSeason };

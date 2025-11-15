@@ -141,6 +141,11 @@ export default function HomeScreen() {
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
         <SecondaryButton
+          title="🧩 Saved Outfits"
+          onPress={() => navigation.navigate("SavedOutfits")}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
+        <SecondaryButton
           title="🗓️ Outfit Calendar"
           onPress={() => navigation.navigate("CalendarPlanner")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
@@ -161,7 +166,7 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("Favorites")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-        {/* ✅ NEW: Profile & Badges entry */}
+        {/* ✅ Profile routes */}
         <SecondaryButton
           title="🏅 Profile & Badges"
           onPress={() => navigation.navigate("Profile")}

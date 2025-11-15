@@ -42,26 +42,15 @@ import {
   searchCityWorldwide, // disambiguation search
   GeoResult,
 } from "../utils/weather.ts";
-import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { useUser } from "../context/UserContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
+import { saveOutfitToFavorites } from "../utils/saveOutfit.ts";
 
 const Toast = require("react-native-toast-message").default;
 const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
-
-// Small helper to compare outfits (by item IDs)
-const isSameOutfit = (a: { id?: string }[], b: { id?: string }[]) => {
-  const norm = (arr: { id?: string }[]) =>
-    arr
-      .map((i) => i.id)
-      .filter(Boolean)
-      .sort()
-      .join(",");
-  return norm(a) === norm(b);
-};
 
 type OccValue = "" | "Casual" | "Formal" | "Business" | "Athletic" | "Party";
 
@@ -80,7 +69,6 @@ export default function OutfitSuggestionsScreen() {
   const [weather, setWeather] = useState<string | undefined>();
   const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(true);
   const [isPro, setIsPro] = useState(false);
-  const [savedCount, setSavedCount] = useState(0);
 
   // City text input; blank = use GPS path
   const [city, setCity] = useState("");
@@ -98,17 +86,14 @@ export default function OutfitSuggestionsScreen() {
 
   // ----- Occasion dropdown (DropDownPicker) -----
   const [occOpen, setOccOpen] = useState(false);
-  const occItems = useMemo<ItemType<string>[]>(
-    () => [
-      { label: "Any Occasion", value: "" },
-      { label: "Casual", value: "Casual" },
-      { label: "Formal", value: "Formal" },
-      { label: "Business", value: "Business" },
-      { label: "Athletic", value: "Athletic" },
-      { label: "Party", value: "Party" },
-    ],
-    []
-  );
+  const occItems = useMemo<ItemType<string>[]>(() => [
+    { label: "Any Occasion", value: "" },
+    { label: "Casual", value: "Casual" },
+    { label: "Formal", value: "Formal" },
+    { label: "Business", value: "Business" },
+    { label: "Athletic", value: "Athletic" },
+    { label: "Party", value: "Party" },
+  ], []);
 
   // ---------- one-time debug log (dev only) ----------
   useEffect(() => {
@@ -143,19 +128,16 @@ export default function OutfitSuggestionsScreen() {
     }
   }, []);
 
-  const fetchProAndSavedCount = useCallback(async () => {
+  const fetchProStatus = useCallback(async () => {
     try {
-      const customerInfo = await Purchases.getCustomerInfo();
-      setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
+      const info = await Purchases.getCustomerInfo();
+      const active = (info as any)?.entitlements?.active || {};
+      const hasPro = Object.keys(active).some((k) => k.toLowerCase() === "pro");
+      setIsPro(hasPro);
     } catch {
       setIsPro(false);
     }
-    if (userId) {
-      const favRef = collection(doc(db, "users", userId), "favoritesOutfits");
-      const snap = await getDocs(favRef);
-      setSavedCount(snap.size);
-    }
-  }, [userId]);
+  }, []);
 
   const fetchFeedbackHistory = useCallback(async () => {
     if (!userId) {
@@ -206,14 +188,14 @@ export default function OutfitSuggestionsScreen() {
   // Pro status refresh on focus
   useFocusEffect(
     useCallback(() => {
-      fetchProAndSavedCount();
-    }, [fetchProAndSavedCount])
+      fetchProStatus();
+    }, [fetchProStatus])
   );
 
   // Also fetch Pro on initial mount
   useEffect(() => {
-    fetchProAndSavedCount();
-  }, [fetchProAndSavedCount]);
+    fetchProStatus();
+  }, [fetchProStatus]);
 
   // First-run explanation
   useEffect(() => {
@@ -284,44 +266,46 @@ export default function OutfitSuggestionsScreen() {
 
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
     if (!userId) return;
-    if (!isPro && savedCount >= FREE_LIMITS.savedOutfits) {
-      Toast.show({
-        type: "info",
-        text1: `You can save up to ${FREE_LIMITS.savedOutfits} outfits for free.`,
-        text2: "Upgrade to Pro for unlimited saved outfits.",
-      });
-      return;
-    }
-    const validItems = outfit.filter(
-      (item) =>
-        item.id && item.category && item.color && item.imageUrl && typeof item.score === "number"
-    );
-    if (validItems.length === 0) {
+
+    // Normalize to WardrobeItem[], optionally pass a confidence override
+    const items: WardrobeItem[] = outfit
+      .filter((i) => i.id && i.category && i.color && i.imageUrl)
+      .map((i) => ({
+        id: i.id!,
+        imageUrl: i.imageUrl!,
+        category: i.category!,
+        color: i.color!,
+        // If you prefer per-item, you can map score (0..1) -> confidence here:
+        confidence: typeof i.score === "number" ? i.score : undefined,
+      }));
+
+    if (items.length === 0) {
       Toast.show({ type: "error", text1: "Cannot save outfit", text2: "Missing fields." });
       return;
     }
 
-    try {
-      // Client-side duplicate guard
-      const favRef = collection(doc(db, "users", userId), "favoritesOutfits");
-      const existingSnap = await getDocs(favRef);
-      const duplicate = existingSnap.docs.some((d) =>
-        isSameOutfit(validItems, (d.data().items || []) as any[])
-      );
-      if (duplicate) {
-        Toast.show({
-          type: "info",
-          text1: "Already saved",
-          text2: "This outfit is already in your favorites.",
-        });
-        return;
-      }
+    // Optional: include occasion/weather as tags to improve de-dup signal
+    const tags = [
+      occasion ? occasion.toLowerCase() : "",
+      weather ? weather.toLowerCase() : "",
+    ].filter(Boolean);
 
-      await addDoc(favRef, { items: validItems, createdAt: serverTimestamp() });
-      setSavedCount((count) => count + 1);
-      Toast.show({ type: "success", text1: "Outfit saved to favorites!" });
-    } catch (err) {
-      Toast.show({ type: "error", text1: "Error saving outfit", text2: String(err) });
+    const override = averageScore(outfit); // 0..100
+
+    try {
+      const docId = await saveOutfitToFavorites(items, {
+        name: "Saved outfit",
+        tags,
+        season: "all",
+        confidenceOverride: override,
+      });
+      Toast.show({ type: "success", text1: "Outfit saved!", text2: `ID: ${docId}` });
+    } catch (err: any) {
+      Toast.show({
+        type: "error",
+        text1: "Error saving outfit",
+        text2: String(err?.message || err),
+      });
     }
   };
 
@@ -819,8 +803,7 @@ export default function OutfitSuggestionsScreen() {
                     Match Quality: {matchPct}%
                   </Text>
 
-                  {/* For free users, always show explanation text (your current pattern).
-                     If you want explanation gated for Pro, change the ternary below to `isPro ? explainOpen : false`. */}
+                  {/* Explanation toggle */}
                   <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
                     <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
                       {explainOpen ? "Hide" : "Why this outfit?"}

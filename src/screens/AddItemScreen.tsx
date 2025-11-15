@@ -15,9 +15,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  Modal,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Picker } from "@react-native-picker/picker";
+// ⛔️ Picker no longer used for category, so removed
+// import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system";
@@ -50,7 +52,7 @@ import PurchaseFields, {
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
-const CAT_PLACEHOLDER = "__select_category__";
+// const CAT_PLACEHOLDER = "__select_category__"; // no longer needed
 
 // For picker media type (SDK compat)
 const MEDIA_IMAGES =
@@ -261,6 +263,9 @@ export default function AddItemScreen() {
     notes: "",
   });
 
+  // ▼▼▼ NEW: controls custom category sheet
+  const [categorySheetVisible, setCategorySheetVisible] = useState(false);
+
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -339,6 +344,7 @@ export default function AddItemScreen() {
     setAddSuccess(false);
     setShowGrid(false);
     setHexInput("");
+    setCategorySheetVisible(false);
     // reset purchase fields too
     setPurchase({
       price: "",
@@ -719,7 +725,10 @@ export default function AddItemScreen() {
   const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      edges={["top", "left", "right"]}
+    >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -751,9 +760,15 @@ export default function AddItemScreen() {
                   marginBottom: t.spacing(2),
                 }}
               >
-                <Ionicons name="lock-closed" size={20} color={t.colors.primary} style={{ marginRight: t.spacing(1) }} />
+                <Ionicons
+                  name="lock-closed"
+                  size={20}
+                  color={t.colors.primary}
+                  style={{ marginRight: t.spacing(1) }}
+                />
                 <Text style={[t.textStyles.body, { color: t.colors.textPrimary, flex: 1 }]}>
-                  You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}). Upgrade to add more items.
+                  You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}).
+                  Upgrade to add more items.
                 </Text>
                 <PrimaryButton
                   title="Go Pro"
@@ -767,15 +782,25 @@ export default function AddItemScreen() {
 
             {/* Image actions */}
             <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
-              <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
-              <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
+              <PrimaryButton
+                title="📁 Pick from Gallery"
+                onPress={pickImage}
+                disabled={uploading || analyzing}
+              />
+              <PrimaryButton
+                title="📷 Take a Photo"
+                onPress={takePhoto}
+                disabled={uploading || analyzing}
+              />
             </View>
 
             {/* Validation tips (top-level) */}
             {!isValid && (
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!image && (
-                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>Add a photo to continue.</Text>
+                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
+                    Add a photo to continue.
+                  </Text>
                 )}
                 {!!image && (!category || !color) && (
                   <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
@@ -787,9 +812,20 @@ export default function AddItemScreen() {
 
             {/* AI activity inline */}
             {analyzing && (
-              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  marginBottom: t.spacing(2),
+                }}
+              >
                 <ActivityIndicator />
-                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
+                <Text
+                  style={[
+                    t.textStyles.small,
+                    { color: t.colors.textSecondary, marginLeft: t.spacing(1) },
+                  ]}
+                >
                   Analyzing image…
                 </Text>
               </View>
@@ -810,31 +846,90 @@ export default function AddItemScreen() {
                 <View style={{ position: "relative" }}>
                   <Image
                     source={{ uri: image }}
-                    style={{ width: "100%", height: 260, borderRadius: t.radius.md, backgroundColor: withAlpha("#000", 0.05) }}
+                    style={{
+                      width: "100%",
+                      height: 260,
+                      borderRadius: t.radius.md,
+                      backgroundColor: withAlpha("#000", 0.05),
+                    }}
                   />
                   {/* Rule-of-thirds grid overlay */}
                   {showGrid && (
-                    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                      }}
+                    >
                       {/* Vertical lines */}
                       <View style={[gridLineStyle(), { left: "33.33%" }]} />
                       <View style={[gridLineStyle(), { left: "66.66%" }]} />
                       {/* Horizontal lines */}
-                      <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "33.33%" }]} />
-                      <View style={[{ position: "absolute", left: 0, right: 0, height: 1, backgroundColor: withAlpha("#FFFFFF", 0.65), top: "66.66%" }]} />
+                      <View
+                        style={[
+                          {
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            height: 1,
+                            backgroundColor: withAlpha("#FFFFFF", 0.65),
+                            top: "33.33%",
+                          },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          {
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            height: 1,
+                            backgroundColor: withAlpha("#FFFFFF", 0.65),
+                            top: "66.66%",
+                          },
+                        ]}
+                      />
                       {/* Center guide */}
-                      <View style={[gridDotStyle(), { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] }]} />
+                      <View
+                        style={[
+                          gridDotStyle(),
+                          {
+                            left: "50%",
+                            top: "50%",
+                            transform: [{ translateX: -2 }, { translateY: -2 }],
+                          },
+                        ]}
+                      />
                     </View>
                   )}
                 </View>
 
-                <View style={{ flexDirection: "row", alignItems: "center", marginTop: t.spacing(1) }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    marginTop: t.spacing(1),
+                  }}
+                >
                   <Switch
                     value={showGrid}
                     onValueChange={setShowGrid}
-                    trackColor={{ true: withAlpha(t.colors.primary, 0.4), false: withAlpha(t.colors.muted, 0.2) }}
+                    trackColor={{
+                      true: withAlpha(t.colors.primary, 0.4),
+                      false: withAlpha(t.colors.muted, 0.2),
+                    }}
                     thumbColor={showGrid ? t.colors.primary : "#f4f3f4"}
                   />
-                  <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
+                  <Text
+                    style={[
+                      t.textStyles.small,
+                      { color: t.colors.textSecondary, marginLeft: 8 },
+                    ]}
+                  >
                     Show alignment grid
                   </Text>
                   <View style={{ flex: 1 }} />
@@ -846,7 +941,12 @@ export default function AddItemScreen() {
                 </View>
 
                 {confidence !== null && (
-                  <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
+                  <Text
+                    style={[
+                      t.textStyles.small,
+                      { marginTop: t.spacing(1), color: t.colors.textSecondary },
+                    ]}
+                  >
                     AI confidence: {(confidence * 100).toFixed(1)}%
                   </Text>
                 )}
@@ -858,12 +958,18 @@ export default function AddItemScreen() {
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!!aiRawColor && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
+                    AI color:{" "}
+                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>
+                      {aiRawColor}
+                    </Text>
                   </Text>
                 )}
                 {!!aiRawCategory && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
+                    AI category:{" "}
+                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>
+                      {aiRawCategory}
+                    </Text>
                   </Text>
                 )}
               </View>
@@ -872,7 +978,16 @@ export default function AddItemScreen() {
             {/* Dominant Palette (from AI or fallback) */}
             {aiPalette.length > 0 && (
               <View style={{ marginBottom: t.spacing(2) }}>
-                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                <Text
+                  style={[
+                    t.textStyles.h3,
+                    {
+                      color: t.colors.textPrimary,
+                      fontWeight: "600",
+                      marginBottom: 6,
+                    },
+                  ]}
+                >
                   Suggested Palette
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -883,7 +998,8 @@ export default function AddItemScreen() {
                       onPress={() => {
                         const knownName =
                           Object.keys(colorSwatchHex).find(
-                            (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
+                            (k) =>
+                              colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
                           ) || "";
                         if (knownName) {
                           setColor(knownName);
@@ -899,7 +1015,10 @@ export default function AddItemScreen() {
                         marginBottom: t.spacing(1),
                         borderColor: "transparent",
                       }}
-                      textStyle={{ color: contrastText(p.hex), fontWeight: "700" }}
+                      textStyle={{
+                        color: contrastText(p.hex),
+                        fontWeight: "700",
+                      }}
                     />
                   ))}
                 </View>
@@ -909,7 +1028,16 @@ export default function AddItemScreen() {
             {/* Extra suggestions (name-based) */}
             {suggestedCol.length > 0 && (
               <View style={{ marginBottom: t.spacing(1) }}>
-                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                <Text
+                  style={[
+                    t.textStyles.h3,
+                    {
+                      color: t.colors.textPrimary,
+                      fontWeight: "600",
+                      marginBottom: 6,
+                    },
+                  ]}
+                >
                   Quick Picks
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -927,61 +1055,77 @@ export default function AddItemScreen() {
                         marginBottom: t.spacing(1),
                         borderColor: "transparent",
                       }}
-                      textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
+                      textStyle={{
+                        color: contrastText(colorSwatchHex[col]),
+                        fontWeight: "700",
+                      }}
                     />
                   ))}
                 </View>
               </View>
             )}
 
-            {/* Category Picker */}
+            {/* Category Picker (custom sheet) */}
             <Text
               style={[
                 t.textStyles.h3,
-                { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+                {
+                  color: t.colors.textPrimary,
+                  fontWeight: "600",
+                  marginTop: t.spacing(2),
+                  marginBottom: 6,
+                },
               ]}
             >
               Category
             </Text>
-            <View
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                if (!image) {
+                  Alert.alert(
+                    "Add a photo first",
+                    "Snap or pick a photo so we can match the category."
+                  );
+                  return;
+                }
+                setCategorySheetVisible(true);
+              }}
               style={{
                 backgroundColor: t.colors.cardBackground,
                 borderRadius: t.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: withAlpha(t.colors.muted, 0.25),
-                overflow: "hidden",
+                paddingHorizontal: 12,
+                paddingVertical: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                opacity: image ? 1 : 0.6,
               }}
             >
-              <Picker
-                selectedValue={category ? category : CAT_PLACEHOLDER}
-                onValueChange={(val) => {
-                  if (val === CAT_PLACEHOLDER) return;
-                  setCategory(val);
-                }}
-                enabled={!!image}
-                mode="dropdown"
-                dropdownIconColor={t.colors.textPrimary}
+              <Text
                 style={{
-                  color: t.colors.textPrimary,
-                  backgroundColor: t.colors.white,
-                  height: 48,
-                }}
-                itemStyle={{
-                  color: t.colors.textPrimary,
+                  flex: 1,
+                  color: category
+                    ? t.colors.textPrimary
+                    : withAlpha(t.colors.textSecondary, 0.75),
                 }}
               >
-                <Picker.Item
-                  label="Select Category"
-                  value={CAT_PLACEHOLDER}
-                  color={withAlpha(t.colors.textSecondary, 0.75)}
-                />
-                {categories.map((cat) => (
-                  <Picker.Item key={cat} label={cat} value={cat} color={t.colors.textPrimary} />
-                ))}
-              </Picker>
-            </View>
+                {category || "Select Category"}
+              </Text>
+              <Ionicons
+                name="chevron-down"
+                size={18}
+                color={t.colors.textPrimary}
+              />
+            </TouchableOpacity>
             {!category && !!image && (
-              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+              <Text
+                style={[
+                  t.textStyles.small,
+                  { color: t.colors.danger, marginTop: 6 },
+                ]}
+              >
                 {validationErrors.category}
               </Text>
             )}
@@ -990,12 +1134,23 @@ export default function AddItemScreen() {
             <Text
               style={[
                 t.textStyles.h3,
-                { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 },
+                {
+                  color: t.colors.textPrimary,
+                  fontWeight: "600",
+                  marginTop: t.spacing(2),
+                  marginBottom: 6,
+                },
               ]}
             >
               Color
             </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                marginBottom: t.spacing(1),
+              }}
+            >
               {colorList.map((col) => {
                 const selected = color === col;
                 const bg = colorSwatchHex[col];
@@ -1019,7 +1174,12 @@ export default function AddItemScreen() {
               })}
             </View>
             {!color && !!image && (
-              <Text style={[t.textStyles.small, { color: t.colors.danger, marginBottom: t.spacing(1) }]}>
+              <Text
+                style={[
+                  t.textStyles.small,
+                  { color: t.colors.danger, marginBottom: t.spacing(1) },
+                ]}
+              >
                 {validationErrors.color}
               </Text>
             )}
@@ -1035,7 +1195,12 @@ export default function AddItemScreen() {
                 padding: t.spacing(1.5),
               }}
             >
-              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
+              <Text
+                style={[
+                  t.textStyles.body,
+                  { color: t.colors.textPrimary, marginBottom: 6 },
+                ]}
+              >
                 Or enter a HEX color
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -1044,7 +1209,9 @@ export default function AddItemScreen() {
                     width: 36,
                     height: 36,
                     borderRadius: 6,
-                    backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
+                    backgroundColor: hexIsValid
+                      ? (normalizeHex(hexInput) as string)
+                      : withAlpha("#000", 0.06),
                     borderWidth: StyleSheet.hairlineWidth,
                     borderColor: withAlpha(t.colors.muted, 0.3),
                     marginRight: 8,
@@ -1075,17 +1242,30 @@ export default function AddItemScreen() {
                   onPress={() => {
                     const norm = normalizeHex(hexInput);
                     if (!norm) {
-                      Alert.alert("Invalid HEX", "Enter a color like #112233 or #123.");
+                      Alert.alert(
+                        "Invalid HEX",
+                        "Enter a color like #112233 or #123."
+                      );
                       return;
                     }
                     setColor("Custom");
                     setHexInput(norm);
                   }}
-                  style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
+                  style={{
+                    marginLeft: 8,
+                    height: 44,
+                    paddingHorizontal: 12,
+                    borderRadius: 10,
+                  }}
                 />
               </View>
               {!hexIsValid && hexInput.length > 0 && (
-                <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                <Text
+                  style={[
+                    t.textStyles.small,
+                    { color: t.colors.danger, marginTop: 6 },
+                  ]}
+                >
                   Invalid HEX — try formats like #1A2B3C or #ABC
                 </Text>
               )}
@@ -1097,7 +1277,11 @@ export default function AddItemScreen() {
             {/* Save */}
             <PrimaryButton
               title={
-                uploading ? "Saving..." : canSave ? "💾 Save Item" : "Select photo, category & color"
+                uploading
+                  ? "Saving..."
+                  : canSave
+                  ? "💾 Save Item"
+                  : "Select photo, category & color"
               }
               onPress={handleSave}
               disabled={!canSave}
@@ -1106,14 +1290,180 @@ export default function AddItemScreen() {
 
             {/* Success message */}
             {addSuccess && (
-              <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
-                <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
+              <Animated.View
+                style={{
+                  opacity: fadeAnim,
+                  alignItems: "center",
+                  marginTop: t.spacing(2),
+                }}
+              >
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    { color: t.colors.success, marginBottom: t.spacing(1) },
+                  ]}
+                >
                   Item added!
                 </Text>
                 <SecondaryButton title="Add Another" onPress={resetForm} />
               </Animated.View>
             )}
           </ScrollView>
+
+          {/* Category sheet modal */}
+          <Modal
+            visible={categorySheetVisible}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setCategorySheetVisible(false)}
+          >
+            <TouchableOpacity
+              activeOpacity={1}
+              onPressOut={() => setCategorySheetVisible(false)}
+              style={{
+                flex: 1,
+                backgroundColor: withAlpha("#000000", 0.4),
+                justifyContent: "flex-end",
+              }}
+            >
+              <View
+                style={{
+                  maxHeight: "70%",
+                  backgroundColor: t.colors.white,
+                  borderTopLeftRadius: t.radius.lg,
+                  borderTopRightRadius: t.radius.lg,
+                  paddingHorizontal: t.spacing(2),
+                  paddingTop: t.spacing(1.5),
+                  paddingBottom: t.spacing(3),
+                }}
+              >
+                {/* Handle bar */}
+                <View
+                  style={{
+                    alignSelf: "center",
+                    width: 40,
+                    height: 4,
+                    borderRadius: 2,
+                    backgroundColor: withAlpha(t.colors.muted, 0.6),
+                    marginBottom: t.spacing(1),
+                  }}
+                />
+
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    marginBottom: t.spacing(1),
+                  }}
+                >
+                  <Text
+                    style={[
+                      t.textStyles.h3,
+                      { flex: 1, color: t.colors.textPrimary, fontWeight: "700" },
+                    ]}
+                  >
+                    Choose a category
+                  </Text>
+                  {category ? (
+                    <TouchableOpacity
+                      onPress={() => setCategory("")}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text
+                        style={[
+                          t.textStyles.small,
+                          { color: t.colors.accent, fontWeight: "600" },
+                        ]}
+                      >
+                        Clear
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                {/* Smart suggestions */}
+                {suggestedCat.length > 0 && (
+                  <View style={{ marginBottom: t.spacing(1.5) }}>
+                    <Text
+                      style={[
+                        t.textStyles.small,
+                        {
+                          color: t.colors.textSecondary,
+                          marginBottom: 6,
+                        },
+                      ]}
+                    >
+                      Smart picks based on the photo
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                      {suggestedCat.slice(0, 4).map((catName) => (
+                        <SecondaryButton
+                          key={`sugg-${catName}`}
+                          title={catName}
+                          onPress={() => {
+                            setCategory(catName);
+                            setCategorySheetVisible(false);
+                          }}
+                          style={{
+                            marginRight: t.spacing(1),
+                            marginBottom: t.spacing(1),
+                            borderColor: withAlpha(t.colors.accent, 0.6),
+                          }}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                <ScrollView
+                  showsVerticalScrollIndicator
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {categories.map((catName) => {
+                    const selected = catName === category;
+                    return (
+                      <TouchableOpacity
+                        key={catName}
+                        onPress={() => {
+                          setCategory(catName);
+                          setCategorySheetVisible(false);
+                        }}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          paddingVertical: 10,
+                          borderBottomWidth: StyleSheet.hairlineWidth,
+                          borderBottomColor: withAlpha(t.colors.muted, 0.2),
+                        }}
+                      >
+                        <Text
+                          style={[
+                            t.textStyles.body,
+                            {
+                              flex: 1,
+                              color: selected
+                                ? t.colors.accent
+                                : t.colors.textPrimary,
+                              fontWeight: selected ? "700" : "400",
+                            },
+                          ]}
+                        >
+                          {catName}
+                        </Text>
+                        {selected && (
+                          <Ionicons
+                            name="checkmark"
+                            size={18}
+                            color={t.colors.accent}
+                          />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            </TouchableOpacity>
+          </Modal>
 
           {/* Upload overlay */}
           {uploading && (

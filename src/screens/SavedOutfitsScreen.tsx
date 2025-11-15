@@ -37,14 +37,13 @@ import {
   limit,
   startAfter,
   where,
-  Timestamp,
   updateDoc,
 } from "firebase/firestore";
 import { auth, db } from "../firebase.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system"; // <- namespace import (works across SDK 53 variants)
+import * as FileSystem from "expo-file-system";
 
 // ---------- Types ----------
 type WardrobeItem = {
@@ -52,6 +51,7 @@ type WardrobeItem = {
   imageUrl: string;
   category?: string;
   color?: string;
+  confidence?: number; // optional per-item conf if present
 };
 
 type Season = "all" | "spring" | "summer" | "fall" | "winter";
@@ -59,17 +59,20 @@ type SortKey = "createdAt" | "confidence" | "name";
 
 type SavedOutfit = {
   id: string;
+
   // 2.0 fields:
   name?: string;
   items?: WardrobeItem[];
   tags?: string[];
   season?: Season;
   confidence?: number; // 0..1 or 0..100
-  createdAt?: any; // Timestamp
+  createdAt?: any; // Firestore Timestamp
+  createdAtISO?: string;
   hash?: string;
+  schemaVersion?: number;
 
   // Legacy/fallback fields:
-  imageUrl?: string;
+  imageUrl?: string; // older single-image saves
   title?: string;
 };
 
@@ -89,7 +92,7 @@ function withAlpha(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// fast deterministic hash (good enough for duplicate prevention)
+// Fast deterministic hash (for duplicate prevention)
 function simpleHash(str: string): string {
   let h1 = 0xdeadbeef ^ str.length;
   let h2 = 0x41c6ce57 ^ str.length;
@@ -103,13 +106,14 @@ function simpleHash(str: string): string {
   return (h1.toString(16) + h2.toString(16)).padStart(16, "0");
 }
 
+// Must mirror saveOutfit.ts to keep hashes identical
 function buildOutfitHash(
   items: WardrobeItem[] | undefined,
   tags: string[] | undefined,
   season: Season | undefined
 ) {
   const payload = {
-    itemIds: [...new Set((items ?? []).map((i) => i.id))].sort(),
+    itemIds: [...new Set((items ?? []).map((i) => String(i.id)))].sort(),
     tags: (tags ?? [])
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean)
@@ -193,9 +197,7 @@ function DangerButton({
       accessibilityLabel={label}
       hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
     >
-      <Text
-        style={[theme.textStyles.button, { color: theme.colors.white }]}
-      >
+      <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -323,9 +325,7 @@ const OutfitCard = memo(function OutfitCard({
 
   // choose a visual: 2.0 items grid > legacy single image
   const primaryImage =
-    item.imageUrl ||
-    item.items?.[0]?.imageUrl ||
-    undefined;
+    item.imageUrl || item.items?.[0]?.imageUrl || undefined;
 
   const confPct = toPct(item.confidence);
 
@@ -387,11 +387,7 @@ const OutfitCard = memo(function OutfitCard({
               justifyContent: "center",
             }}
           >
-            <Ionicons
-              name="image"
-              size={28}
-              color={theme.colors.textSecondary}
-            />
+            <Ionicons name="image" size={28} color={theme.colors.textSecondary} />
           </View>
         )}
 
@@ -417,7 +413,7 @@ const OutfitCard = memo(function OutfitCard({
             ) : null}
             {confPct != null ? (
               <Text style={[theme.textStyles.small, { color: theme.colors.white }]}>
-                {confPct}% AI
+                {confPct}% match
               </Text>
             ) : null}
           </View>
@@ -659,8 +655,7 @@ export default function SavedOutfitsScreen() {
 
       // search (name/title/tags)
       if (!s) return true;
-      const nameHit =
-        (o.name ?? o.title ?? "").toLowerCase().includes(s);
+      const nameHit = (o.name ?? o.title ?? "").toLowerCase().includes(s);
       const tagHit = (o.tags ?? []).some((t) => t.toLowerCase().includes(s));
       return nameHit || tagHit;
     });
@@ -819,9 +814,6 @@ export default function SavedOutfitsScreen() {
           UTI: "public.png",
         });
       } else {
-        // Fallback: save into a writable directory
-        // Some older @types for expo-file-system don't expose these at type-level,
-        // so we extract them via a safe cast to keep TS happy while working at runtime.
         const FS = FileSystem as unknown as {
           documentDirectory?: string | null;
           cacheDirectory?: string | null;
@@ -1133,6 +1125,9 @@ export default function SavedOutfitsScreen() {
             />
           }
           ListFooterComponent={Footer}
+          onEndReached={fetchMore}
+          onEndReachedThreshold={0.4}
+          showsVerticalScrollIndicator={false}
         />
 
         {/* Bottom bulk action bar */}
@@ -1203,9 +1198,7 @@ export default function SavedOutfitsScreen() {
               Edit Outfit
             </Text>
 
-            <Text
-              style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}
-            >
+            <Text style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}>
               Name
             </Text>
             <TextInput
@@ -1224,9 +1217,7 @@ export default function SavedOutfitsScreen() {
               }}
             />
 
-            <Text
-              style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}
-            >
+            <Text style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}>
               Tags (comma separated)
             </Text>
             <TextInput
@@ -1246,9 +1237,7 @@ export default function SavedOutfitsScreen() {
               }}
             />
 
-            <Text
-              style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}
-            >
+            <Text style={{ ...theme.textStyles.small, color: theme.colors.textSecondary }}>
               Season
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
