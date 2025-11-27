@@ -43,7 +43,7 @@ import { auth, db } from "../firebase.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 
 // ---------- Types ----------
 type WardrobeItem = {

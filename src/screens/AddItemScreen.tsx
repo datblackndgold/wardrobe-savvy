@@ -18,11 +18,9 @@ import {
   Modal,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-// ⛔️ Picker no longer used for category, so removed
-// import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import NetInfo from "@react-native-community/netinfo";
 import { auth, db, storage } from "../firebase.ts";
 import {
@@ -45,14 +43,13 @@ import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 
-// ▼▼▼ NEW: Budget Tracker fields UI
+// ▼▼▼ Budget Tracker fields UI
 import PurchaseFields, {
   PurchaseFieldsValue,
 } from "../components/PurchaseFields.tsx";
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
-// const CAT_PLACEHOLDER = "__select_category__"; // no longer needed
 
 // For picker media type (SDK compat)
 const MEDIA_IMAGES =
@@ -254,7 +251,7 @@ export default function AddItemScreen() {
 
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
 
-  // ▼▼▼ NEW: purchase capture state
+  // ▼▼▼ purchase capture state
   const [purchase, setPurchase] = useState<PurchaseFieldsValue>({
     price: "",
     currency: "USD",
@@ -263,7 +260,7 @@ export default function AddItemScreen() {
     notes: "",
   });
 
-  // ▼▼▼ NEW: controls custom category sheet
+  // ▼▼▼ custom category sheet
   const [categorySheetVisible, setCategorySheetVisible] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -544,7 +541,7 @@ export default function AddItemScreen() {
     return isValid && !atCap && !uploading && !analyzing;
   }, [isValid, atCap, uploading, analyzing]);
 
-  // ▼▼▼ NEW: helper to save initial purchase if user entered a valid price
+  // ▼▼▼ helper to save initial purchase if user entered a valid price
   const maybeSaveInitialPurchase = useCallback(
     async (uid: string, itemId: string, itemCategory: string) => {
       const priceNum = parseFloat(purchase.price);
@@ -675,12 +672,13 @@ export default function AddItemScreen() {
         confidence,
         aiRawColor,
         aiRawCategory,
-        createdAt: new Date(),
+        createdAt: serverTimestamp(), // ✅ use server time
+        updatedAt: serverTimestamp(),
       });
 
       await setDoc(docRef, { id: docRef.id }, { merge: true });
 
-      // ▼▼▼ NEW: create initial purchase if price entered
+      // ▼▼▼ initial purchase if price entered
       await maybeSaveInitialPurchase(uid, docRef.id, ready.finalCategory);
 
       if (!mountedRef.current) return;
@@ -1271,7 +1269,7 @@ export default function AddItemScreen() {
               )}
             </View>
 
-            {/* ▼▼▼ NEW: Purchase fields (Budget Tracker) */}
+            {/* ▼▼▼ Purchase fields (Budget Tracker) */}
             <PurchaseFields value={purchase} onChange={setPurchase} showErrors />
 
             {/* Save */}
