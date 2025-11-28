@@ -61,7 +61,7 @@ function fuzzyMap(val: string, map: Record<string, string>): string {
   const key = val.replace(/[\s\-]/g, "").toLowerCase();
   if ((map as any)[key]) return (map as any)[key];
   for (const k in map) if (key.includes(k)) return map[k];
-  for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v;
+  for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v as string;
   return "";
 }
 function getEditDistance(a: string, b: string): number {
@@ -120,7 +120,7 @@ function normalizeHex(input: string): string | null {
   if (short.test(v)) {
     const s = v.slice(1);
     return `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
-  }
+    }
   if (long.test(v)) return v.toUpperCase();
   return null;
 }
@@ -171,6 +171,18 @@ function gridDotStyle() {
     borderRadius: 2,
     backgroundColor: withAlpha("#FFFFFF", 0.9),
   };
+}
+
+// Try to infer a safe image contentType based on URI (for Storage rule allow-list)
+function inferImageContentType(uri: string, fallback = "image/jpeg"): string {
+  const u = uri.toLowerCase();
+  if (u.endsWith(".jpg") || u.endsWith(".jpeg")) return "image/jpeg";
+  if (u.endsWith(".png")) return "image/png";
+  if (u.endsWith(".webp")) return "image/webp";
+  if (u.endsWith(".heic")) return "image/heic";
+  if (u.endsWith(".heif")) return "image/heif";
+  if (u.endsWith(".avif")) return "image/avif";
+  return fallback;
 }
 
 // ---------- Header ----------
@@ -650,29 +662,34 @@ export default function AddItemScreen() {
       if (!proceed) return;
 
       // ---- Upload to Storage ----
+      // Prefer a safe filename (rules enforce ^[A-Za-z0-9._~\-]{1,200}$)
+      const fileId = `${Date.now()}.jpg`;
+      const storagePath = `wardrobeItems/${uid}/${fileId}`;
+      const refPath = storageRef(storage, storagePath);
+
+      // Fetch -> Blob and set an allowed image contentType for rules
       const response = await fetch(finalUri);
       const blob: any = await response.blob();
-
-      const storagePath = `wardrobeItems/${uid}/${Date.now()}.jpg`;
-      const refPath = storageRef(storage, storagePath);
+      const typeFromUri = inferImageContentType(finalUri, "image/jpeg");
       const contentType =
-        blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
+        (blob?.type && String(blob.type).startsWith("image/") ? blob.type : typeFromUri) ||
+        "image/jpeg";
 
       console.log("[Upload] path=", storagePath, " bytes=", blob?.size, " type=", contentType);
 
       await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
-      // ---- Create Firestore doc (includes imageHash) ----
+      // ---- Create Firestore doc (includes imageHash; confidence may be null) ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
         category: ready.finalCategory,
         color: ready.finalColor,
         imageUrl,
         imageHash: imageHash || "",
-        confidence,
+        confidence: confidence ?? null,
         aiRawColor,
         aiRawCategory,
-        createdAt: serverTimestamp(), // ✅ use server time
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 

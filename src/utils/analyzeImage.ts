@@ -1,5 +1,5 @@
 // src/utils/analyzeImage.ts
-// Expo SDK 54: keep using readAsStringAsync via the legacy shim.
+// Expo SDK 54: use the legacy shim so readAsStringAsync is supported without warnings.
 import * as FileSystem from "expo-file-system/legacy";
 import Constants from "expo-constants";
 import { askOpenAIVision } from "./openaiVisionFallback.ts";
@@ -25,8 +25,10 @@ export type AnalyzeResult = {
   category: string;
   color: string;
   confidence: number; // 0..1
+  palette?: Array<{ name?: string; hex: string }>;
 };
 
+// --- Clothing label normalization ---
 const clothingKeywords = [
   "shirt",
   "tshirt",
@@ -65,6 +67,12 @@ const normalizationMap: Record<string, string> = {
   "hooded jacket": "hoodie",
 };
 
+function normalizeCategory(raw: string): string {
+  const lower = raw?.toLowerCase?.() || "";
+  return normalizationMap[lower] || lower;
+}
+
+// --- Color helpers (map RGB to nearest CSS color name) ---
 const CSS_COLOR_HEX: Record<string, string> = {
   AliceBlue: "#F0F8FF",
   AntiqueWhite: "#FAEBD7",
@@ -212,9 +220,20 @@ function hexToRgb(hex: string): [number, number, number] {
   const int = parseInt(parsed[1], 16);
   return [(int >> 16) & 255, (int >> 8) & 255, int & 255];
 }
+
+function toHex(n?: number) {
+  const v = Math.max(0, Math.min(255, n ?? 0));
+  return v.toString(16).padStart(2, "0").toUpperCase();
+}
+
+function rgbToHex(rgb: { red?: number; green?: number; blue?: number }) {
+  return `#${toHex(rgb.red)}${toHex(rgb.green)}${toHex(rgb.blue)}`;
+}
+
 function colorDistance(a: [number, number, number], b: [number, number, number]) {
   return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 }
+
 function rgbToColorName(rgb: { red: number; green: number; blue: number }): string {
   const input: [number, number, number] = [rgb.red, rgb.green, rgb.blue];
   let closestName = "Unknown";
@@ -229,25 +248,20 @@ function rgbToColorName(rgb: { red: number; green: number; blue: number }): stri
   }
   return closestName;
 }
-function normalizeCategory(raw: string): string {
-  const lower = raw.toLowerCase();
-  return normalizationMap[lower] || lower;
-}
 
+// --- Main ---
 export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
   try {
-    // Read image → base64 (legacy API kept for SDK 54)
-    const base64 = await FileSystem.readAsStringAsync(uri, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
+    // Read image → base64 (keep literal to avoid enum typing issues)
+    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: "base64" });
 
-    // Get Google Vision key from app config
+    // Resolve Google Vision key from app config
     const constantsAny = Constants as any;
     const expoCfg = constantsAny.expoConfig ?? constantsAny.manifest;
     const apiKey: string | undefined = expoCfg?.extra?.GOOGLE_VISION_API_KEY;
     if (!apiKey) throw new Error("Google Vision API key not found in Constants.extra.");
 
-    // Request body
+    // Build request
     const body = {
       requests: [
         {
@@ -260,7 +274,7 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
       ],
     };
 
-    // Call Google Vision
+    // Call Vision
     const resp = await fetch(
       `https://vision.googleapis.com/v1/images:annotate?key=${apiKey}`,
       {
@@ -289,7 +303,7 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
     );
     let confidence = clothingLabel?.score ?? fallbackLabel?.score ?? 0;
 
-    // Fallback to OpenAI if low/unclear
+    // If low/unclear, ask OpenAI vision to guess a clothing category
     const isKnown = clothingKeywords.includes(category);
     if (!isKnown || confidence < 0.5) {
       try {
@@ -299,14 +313,14 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
           confidence = Math.max(confidence, 0.9);
         }
       } catch (e) {
-        // non-fatal; keep Google result
+        // Non-fatal; keep Google result
         console.warn("[analyzeImage] OpenAI fallback failed:", e);
       }
     }
 
-    // Dominant color → nearest CSS color name
-    const colors = first.imagePropertiesAnnotation?.dominantColors?.colors ?? [];
-    const top = colors.length > 0 ? colors[0].color : undefined;
+    // Dominant color + a small palette
+    const dom = first.imagePropertiesAnnotation?.dominantColors?.colors ?? [];
+    const top = dom.length > 0 ? dom[0].color : undefined;
     const color = top
       ? rgbToColorName({
           red: top.red ?? 0,
@@ -315,9 +329,18 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
         })
       : "Unknown";
 
-    return { category, color, confidence };
+    const palette =
+      dom.slice(0, 8).map((c) => {
+        const rgb = {
+          red: c.color.red ?? 0,
+          green: c.color.green ?? 0,
+          blue: c.color.blue ?? 0,
+        };
+        return { name: rgbToColorName(rgb), hex: rgbToHex(rgb) };
+      }) ?? [];
+
+    return { category, color, confidence, palette };
   } catch (err: any) {
-    // Make the error friendly for the UI toast/alert
     const msg =
       typeof err?.message === "string"
         ? err.message
