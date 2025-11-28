@@ -275,7 +275,6 @@ export default function OutfitSuggestionsScreen() {
         imageUrl: i.imageUrl!,
         category: i.category!,
         color: i.color!,
-        // If you prefer per-item, you can map score (0..1) -> confidence here:
         confidence: typeof i.score === "number" ? i.score : undefined,
       }));
 
@@ -463,17 +462,18 @@ export default function OutfitSuggestionsScreen() {
     />
   );
 
-  const OutfitImage: React.FC<{ uri: string }> = ({ uri }) => {
+  const OutfitImage: React.FC<{ uri: string; score?: number; label?: string }> = ({ uri, score, label }) => {
     const [imgLoading, setImgLoading] = useState(true);
     const [imgError, setImgError] = useState(false);
+    const pct = typeof score === "number" ? Math.round(score * 100) : undefined;
     return (
-      <View style={{ marginRight: t.spacing(2), justifyContent: "center", alignItems: "center" }}>
+      <View style={{ position: "relative", marginRight: t.spacing(2), justifyContent: "center", alignItems: "center" }}>
         {imgLoading && !imgError && <ActivityIndicator size="small" style={{ position: "absolute" }} />}
         {imgError ? (
           <View
             style={{
-              width: 90,
-              height: 90,
+              width:  ninetyWidth(),
+              height: ninetyWidth(),
               borderRadius: t.radius.sm,
               backgroundColor: t.colors.muted,
               justifyContent: "center",
@@ -491,16 +491,54 @@ export default function OutfitSuggestionsScreen() {
               setImgLoading(false);
             }}
             style={{
-              width: 90,
-              height: 90,
+              width: ninetyWidth(),
+              height: ninetyWidth(),
               borderRadius: t.radius.sm,
               backgroundColor: t.colors.background,
             }}
           />
         )}
+
+        {typeof pct === "number" && (
+          <View
+            style={{
+              position: "absolute",
+              top: 6,
+              right: 6,
+              backgroundColor: "rgba(0,0,0,0.55)",
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+              borderRadius: 8,
+            }}
+          >
+            <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>{pct}%</Text>
+          </View>
+        )}
+
+        {!!label && (
+          <View
+            style={{
+              position: "absolute",
+              left: 6,
+              right: 6,
+              bottom: 6,
+              backgroundColor: "rgba(0,0,0,0.4)",
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+              borderRadius: 6,
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 11 }} numberOfLines={1}>
+              {label}
+            </Text>
+          </View>
+        )}
       </View>
     );
   };
+
+  // helper to ensure consistent 90px box even on different densities
+  const ninetyWidth = () => 90;
 
   // ------------ early exits / gates ------------
 
@@ -701,7 +739,6 @@ export default function OutfitSuggestionsScreen() {
                   value={occasion}
                   items={occItems}
                   setOpen={setOccOpen}
-                  // Make setValue compatible with DropDownPicker callback or direct value
                   setValue={(val) => {
                     if (typeof val === "function") {
                       setOccasion((prev) => (val(prev) as OccValue) ?? "");
@@ -820,7 +857,13 @@ export default function OutfitSuggestionsScreen() {
                 <FlatList
                   data={outfit}
                   horizontal
-                  renderItem={({ item }) => <OutfitImage uri={item.imageUrl} />}
+                  renderItem={({ item }) => (
+                    <OutfitImage
+                      uri={item.imageUrl}
+                      score={item.score}
+                      label={`${item.category} • ${item.color}`}
+                    />
+                  )}
                   keyExtractor={(item, idx) => `${item.id || "noid"}-${idx}`}
                   showsHorizontalScrollIndicator={false}
                 />

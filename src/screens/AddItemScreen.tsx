@@ -44,9 +44,7 @@ import SecondaryButton from "../components/SecondaryButton.tsx";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 
 // ▼▼▼ Budget Tracker fields UI
-import PurchaseFields, {
-  PurchaseFieldsValue,
-} from "../components/PurchaseFields.tsx";
+import PurchaseFields, { PurchaseFieldsValue } from "../components/PurchaseFields.tsx";
 
 // ---------- Constants ----------
 const categories: string[] = Object.values(categoryMap);
@@ -120,7 +118,7 @@ function normalizeHex(input: string): string | null {
   if (short.test(v)) {
     const s = v.slice(1);
     return `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
-    }
+  }
   if (long.test(v)) return v.toUpperCase();
   return null;
 }
@@ -307,10 +305,10 @@ export default function AddItemScreen() {
 
       // Cache for duplicate checks
       const items: ExistingItem[] = [];
-      snap.forEach((doc) => {
-        const d = doc.data() as any;
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as any;
         items.push({
-          id: doc.id,
+          id: docSnap.id,
           category: d?.category || "",
           color: d?.color || "",
           imageUrl: d?.imageUrl || "",
@@ -566,6 +564,7 @@ export default function AddItemScreen() {
       const when = Timestamp.fromDate(new Date(`${dateISO}T00:00:00`));
 
       await addDoc(collection(db, "users", uid, "purchases"), {
+        ownerId: uid, // helps satisfy common security rules
         itemId,
         itemRefPath: `users/${uid}/wardrobeItems/${itemId}`,
         priceCents,
@@ -662,12 +661,10 @@ export default function AddItemScreen() {
       if (!proceed) return;
 
       // ---- Upload to Storage ----
-      // Prefer a safe filename (rules enforce ^[A-Za-z0-9._~\-]{1,200}$)
-      const fileId = `${Date.now()}.jpg`;
+      const fileId = `${Date.now()}.jpg`; // safe filename
       const storagePath = `wardrobeItems/${uid}/${fileId}`;
       const refPath = storageRef(storage, storagePath);
 
-      // Fetch -> Blob and set an allowed image contentType for rules
       const response = await fetch(finalUri);
       const blob: any = await response.blob();
       const typeFromUri = inferImageContentType(finalUri, "image/jpeg");
@@ -682,6 +679,7 @@ export default function AddItemScreen() {
 
       // ---- Create Firestore doc (includes imageHash; confidence may be null) ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
+        ownerId: uid, // helps satisfy common security rules
         category: ready.finalCategory,
         color: ready.finalColor,
         imageUrl,
