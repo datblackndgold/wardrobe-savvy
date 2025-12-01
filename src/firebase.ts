@@ -3,7 +3,6 @@ import { initializeApp, getApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   initializeAuth,
   getAuth,
-  connectAuthEmulator,
   signInAnonymously,
   onAuthStateChanged,
   linkWithCredential,
@@ -15,12 +14,11 @@ import {
   type Auth,
   type AuthCredential,
 } from "firebase/auth";
-// ⬇️ Pull the RN helper laxly (it exists at runtime in v11, but TS may not see it)
+// RN helper (typings don’t expose it cleanly)
 import * as AuthNS from "firebase/auth";
 
 import {
-  initializeFirestore,
-  connectFirestoreEmulator,
+  getFirestore,
   collection,
   doc,
   getDoc,
@@ -31,19 +29,14 @@ import {
   type Firestore,
   type FieldValue,
 } from "firebase/firestore";
-import { getStorage, connectStorageEmulator } from "firebase/storage";
+import { getStorage } from "firebase/storage";
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 /* ============================================================================
- * Runtime flags
+ * Firebase config – DIRECT from console
  * ========================================================================== */
-const RUNTIME_ENV = String(process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
-const USE_EMULATOR = RUNTIME_ENV === "development";
-
-/* ============================================================================
- * Firebase config
- * ========================================================================== */
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
   apiKey: "AIzaSyBhNl-9eAIZKQhKiqLpD3f7foBlxR8LQCU",
   authDomain: "wardrobe-savvy.firebaseapp.com",
@@ -51,20 +44,18 @@ const firebaseConfig = {
   storageBucket: "wardrobe-savvy.firebasestorage.app",
   messagingSenderId: "259921065417",
   appId: "1:259921065417:web:7ad3d6b6372a5a3288a418",
+  measurementId: "G-YZS55RJZGE",
 };
 
 /** Single app instance */
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 /* ============================================================================
- * Auth initialization (RN-safe, TS-safe)
+ * Auth (React Native-safe)
  * ========================================================================== */
-// At runtime (Firebase v11 on RN/Expo), this function is present.
-// TS often doesn't have it in the type defs, so we reach for it via `any`.
-const getRNPersistence: undefined | ((storage: any) => any) = (AuthNS as any)
-  ?.getReactNativePersistence;
+const getRNPersistence: undefined | ((storage: any) => any) =
+  (AuthNS as any)?.getReactNativePersistence;
 
-// Build options only if we actually have the helper (and we’re not on web)
 const authInitOptions =
   Platform.OS !== "web" && typeof getRNPersistence === "function"
     ? { persistence: getRNPersistence(AsyncStorage) }
@@ -74,16 +65,13 @@ let authInstance: Auth;
 try {
   if (authInitOptions) {
     authInstance = initializeAuth(app, authInitOptions);
-    console.log("[Auth] Initialized with React-Native persistence (AsyncStorage)");
+    console.log("[Auth] Initialized with RN persistence (AsyncStorage)");
   } else if (Platform.OS === "web") {
     authInstance = getAuth(app);
     console.log("[Auth] Web: using default browser persistence");
   } else {
-    // RN without helper -> memory persistence (Firebase will warn once)
     authInstance = initializeAuth(app);
-    console.warn(
-      "[Auth] RN: getReactNativePersistence not found in typings; using memory persistence."
-    );
+    console.warn("[Auth] RN: using in-memory persistence");
   }
 } catch (e: any) {
   const msg = e?.message || String(e);
@@ -98,69 +86,16 @@ try {
 export const auth: Auth = authInstance;
 
 /* ============================================================================
- * Firestore
+ * Firestore & Storage – REAL backends (no emulators at all)
  * ========================================================================== */
-export const db: Firestore = initializeFirestore(app, {
-  experimentalAutoDetectLongPolling: true,
-});
+export const db: Firestore = getFirestore(app);
 
-/* ============================================================================
- * Storage (explicit bucket binding)
- * ========================================================================== */
-export const storage = getStorage(app, "gs://wardrobe-savvy.firebasestorage.app");
+// Bind Storage to the default bucket from firebaseConfig.storageBucket
+export const storage = getStorage(app);
 
-/* ============================================================================
- * Emulators (development only)
- * ========================================================================== */
-if (USE_EMULATOR) {
-  const HOST =
-    process.env.EXPO_PUBLIC_EMULATOR_HOST ||
-    (Platform.OS === "ios" ? "localhost" : "10.0.2.2");
-
-  const FS_PORT = Number(process.env.EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080);
-  const ST_PORT = Number(process.env.EXPO_PUBLIC_STORAGE_EMULATOR_PORT || 9199);
-  const AU_PORT = Number(process.env.EXPO_PUBLIC_AUTH_EMULATOR_PORT || 9099);
-
-  try {
-    const anyDb = db as any;
-    if (!anyDb.__emu_connected__) {
-      connectFirestoreEmulator(db, HOST, FS_PORT);
-      anyDb.__emu_connected__ = true;
-    }
-  } catch (e) {
-    console.warn("[Firebase] Firestore emulator connect skipped/failed:", e);
-  }
-
-  try {
-    const anyStorage = storage as any;
-    if (!anyStorage.__emu_connected__) {
-      connectStorageEmulator(storage, HOST, ST_PORT);
-      anyStorage.__emu_connected__ = true;
-    }
-  } catch (e) {
-    console.warn("[Firebase] Storage emulator connect skipped/failed:", e);
-  }
-
-  try {
-    const anyAuth = auth as any;
-    if (!anyAuth.__emu_connected__) {
-      connectAuthEmulator(auth, `http://${HOST}:${AU_PORT}`, { disableWarnings: true });
-      anyAuth.__emu_connected__ = true;
-    }
-  } catch (e) {
-    console.warn("[Firebase] Auth emulator connect skipped/failed:", e);
-  }
-
-  console.log("[Firebase] Connected to emulators", { HOST, FS_PORT, ST_PORT, AU_PORT });
-}
-
-/* ============================================================================
- * Debug logs (remove when stable)
- * ========================================================================== */
 setTimeout(() => {
-  console.log("[BOOT] EXPO_PUBLIC_ENV =", RUNTIME_ENV);
-  console.log("[BOOT] Firebase projectId =", app.options.projectId);
-  console.log("[BOOT] Using emulators =", USE_EMULATOR);
+  console.log("[BOOT] projectId =", app.options.projectId);
+  console.log("[BOOT] storageBucket =", app.options.storageBucket);
   console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
 }, 800);
 
@@ -328,6 +263,8 @@ export type WardrobeItemDoc = {
   imageUrl?: string;
   wearCount?: number;
 };
+
+// Legacy helper (old collection)
 export const wardrobeItemDocRef = (itemId: string) => doc(db, "wardrobeItems", itemId);
 
 /* ============================================================================

@@ -22,7 +22,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system/legacy";
 import NetInfo from "@react-native-community/netinfo";
-import { auth, db, storage } from "../firebase.ts";
+import app, { auth, db, storage } from "../firebase.ts";
 import {
   collection,
   addDoc,
@@ -284,6 +284,14 @@ export default function AddItemScreen() {
 
   useEffect(() => {
     mountedRef.current = true;
+    console.log("[AddItemScreen] mounted");
+    console.log(
+      "[AuthDebug] initial currentUser uid =",
+      auth.currentUser?.uid || null,
+      "isAnonymous=",
+      (auth.currentUser as any)?.isAnonymous
+    );
+    console.log("[StorageDebug] app.options.storageBucket =", app.options.storageBucket);
     return () => {
       mountedRef.current = false;
     };
@@ -292,6 +300,7 @@ export default function AddItemScreen() {
   const fetchWardrobeCountAndPro = useCallback(async () => {
     try {
       const uid = auth.currentUser?.uid;
+      console.log("[AuthDebug] fetchWardrobeCountAndPro uid =", uid || null);
       if (!uid) {
         if (!mountedRef.current) return;
         setWardrobeCount(0);
@@ -320,7 +329,8 @@ export default function AddItemScreen() {
       const customerInfo = await Purchases.getCustomerInfo().catch(() => null);
       if (!mountedRef.current) return;
       setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
-    } catch {
+    } catch (err) {
+      console.log("[AddItemScreen] fetchWardrobeCountAndPro error:", err);
       if (!mountedRef.current) return;
       setIsPro(false);
     }
@@ -563,19 +573,22 @@ export default function AddItemScreen() {
       const dateISO = isoOK ? purchase.dateISO : new Date().toISOString().slice(0, 10);
       const when = Timestamp.fromDate(new Date(`${dateISO}T00:00:00`));
 
-      await addDoc(collection(db, "users", uid, "purchases"), {
-        ownerId: uid, // helps satisfy common security rules
-        itemId,
-        itemRefPath: `users/${uid}/wardrobeItems/${itemId}`,
-        priceCents,
-        currency: purchase.currency || "USD",
-        store: purchase.store || "",
-        notes: purchase.notes || "",
-        purchaseDate: when,
-        category: itemCategory || "",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await addDoc(collection(db, "users", uid, "purchases"), {
+          itemId,
+          itemRefPath: `users/${uid}/wardrobeItems/${itemId}`,
+          priceCents,
+          currency: purchase.currency || "USD",
+          store: purchase.store || "",
+          notes: purchase.notes || "",
+          purchaseDate: when,
+          category: itemCategory || "",
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.log("[Purchases] error creating initial purchase:", err);
+      }
     },
     [purchase]
   );
@@ -629,7 +642,14 @@ export default function AddItemScreen() {
       Keyboard.dismiss();
 
       const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error("User not authenticated.");
+      console.log(
+        "[AuthDebug] handleSave uid =",
+        uid || null,
+        "isAnonymous=",
+        (auth.currentUser as any)?.isAnonymous
+      );
+
+      if (!uid) throw new Error("User not authenticated. Please sign in and try again.");
 
       const net = await NetInfo.fetch();
       if (!net.isConnected) throw new Error("No network connection.");
@@ -672,14 +692,26 @@ export default function AddItemScreen() {
         (blob?.type && String(blob.type).startsWith("image/") ? blob.type : typeFromUri) ||
         "image/jpeg";
 
-      console.log("[Upload] path=", storagePath, " bytes=", blob?.size, " type=", contentType);
+      console.log(
+        "[UploadDebug] uid=",
+        uid,
+        " bucket=",
+        app.options.storageBucket,
+        " path=",
+        storagePath,
+        " gs://",
+        `${app.options.storageBucket}/${storagePath}`,
+        " bytes=",
+        blob?.size,
+        " type=",
+        contentType
+      );
 
       await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
       // ---- Create Firestore doc (includes imageHash; confidence may be null) ----
       const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
-        ownerId: uid, // helps satisfy common security rules
         category: ready.finalCategory,
         color: ready.finalColor,
         imageUrl,
@@ -972,9 +1004,7 @@ export default function AddItemScreen() {
                 {!!aiRawColor && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
                     AI color:{" "}
-                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>
-                      {aiRawColor}
-                    </Text>
+                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
                   </Text>
                 )}
                 {!!aiRawCategory && (
@@ -1011,8 +1041,7 @@ export default function AddItemScreen() {
                       onPress={() => {
                         const knownName =
                           Object.keys(colorSwatchHex).find(
-                            (k) =>
-                              colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
+                            (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
                           ) || "";
                         if (knownName) {
                           setColor(knownName);
@@ -1126,11 +1155,7 @@ export default function AddItemScreen() {
               >
                 {category || "Select Category"}
               </Text>
-              <Ionicons
-                name="chevron-down"
-                size={18}
-                color={t.colors.textPrimary}
-              />
+              <Ionicons name="chevron-down" size={18} color={t.colors.textPrimary} />
             </TouchableOpacity>
             {!category && !!image && (
               <Text
@@ -1255,10 +1280,7 @@ export default function AddItemScreen() {
                   onPress={() => {
                     const norm = normalizeHex(hexInput);
                     if (!norm) {
-                      Alert.alert(
-                        "Invalid HEX",
-                        "Enter a color like #112233 or #123."
-                      );
+                      Alert.alert("Invalid HEX", "Enter a color like #112233 or #123.");
                       return;
                     }
                     setColor("Custom");

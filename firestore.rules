@@ -29,10 +29,17 @@ function isNumber(v) {
 function isNumberBetweenInclusive(v, lo, hi) {
   return isNumber(v) && v >= lo && v <= hi;
 }
+
+// Allow: field missing, string <= maxLen, OR null
 function isOptionalStringField(name, maxLen) {
   return !(name in request.resource.data) ||
-         (request.resource.data[name] is string && request.resource.data[name].size() <= maxLen);
+         (
+           (request.resource.data[name] is string &&
+            request.resource.data[name].size() <= maxLen) ||
+           (request.resource.data[name] == null)
+         );
 }
+
 function isOptionalNumberBetween(name, lo, hi) {
   return !(name in request.resource.data) ||
          isNumberBetweenInclusive(request.resource.data[name], lo, hi);
@@ -193,7 +200,6 @@ service cloud.firestore {
       }
 
       // ---- Purchases (owner-only, strict fields) ----
-      // Document shape:
       // {
       //   itemId: string,
       //   itemRefPath?: "users/<uid>/wardrobeItems/<itemId>",
@@ -344,6 +350,41 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt
           && (('createdAtISO' in resource.data) ? request.resource.data.createdAtISO == resource.data.createdAtISO : true)
           && request.resource.data.schemaVersion == resource.data.schemaVersion;
+
+        allow delete: if isOwnerUid(uid);
+      }
+
+      // ---- Outfit Feedback (owner-only; like/dislike history for suggestions) ----
+      // {
+      //   items: list (each element: { id, category, color } – enforced client-side),
+      //   liked: bool,
+      //   occasion: string | null,
+      //   createdAt: timestamp
+      // }
+      match /outfitFeedback/{docId} {
+        allow get, list: if isOwnerUid(uid);
+
+        allow create: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              ['items','liked','occasion','createdAt']
+            )
+          && isItemArray(request.resource.data.items)
+          && isBool(request.resource.data.liked)
+          && isOptionalStringField('occasion', 64)
+          && isTimestamp(request.resource.data.createdAt);
+
+        allow update: if
+          isOwnerUid(uid)
+          && hasOnlyFields(
+              request.resource.data,
+              ['items','liked','occasion','createdAt']
+            )
+          && isItemArray(request.resource.data.items)
+          && isBool(request.resource.data.liked)
+          && isOptionalStringField('occasion', 64)
+          && isTimestamp(request.resource.data.createdAt);
 
         allow delete: if isOwnerUid(uid);
       }

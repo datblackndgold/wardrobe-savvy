@@ -73,7 +73,11 @@ export default function OutfitSuggestionsScreen() {
   // City text input; blank = use GPS path
   const [city, setCity] = useState("");
   const [fetchingWeather, setFetchingWeather] = useState(false);
-  const [weatherInfo, setWeatherInfo] = useState<{ condition: string; tempF: number; tempC: number } | null>(null);
+  const [weatherInfo, setWeatherInfo] = useState<{
+    condition: string;
+    tempF: number;
+    tempC: number;
+  } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
 
   // Worldwide search/disambiguation UI
@@ -85,15 +89,18 @@ export default function OutfitSuggestionsScreen() {
   const [explainOpen, setExplainOpen] = useState<boolean>(false);
 
   // ----- Occasion dropdown (DropDownPicker) -----
+  const occItems = useMemo<ItemType<string>[]>(
+    () => [
+      { label: "Any Occasion", value: "" },
+      { label: "Casual", value: "Casual" },
+      { label: "Formal", value: "Formal" },
+      { label: "Business", value: "Business" },
+      { label: "Athletic", value: "Athletic" },
+      { label: "Party", value: "Party" },
+    ],
+    []
+  );
   const [occOpen, setOccOpen] = useState(false);
-  const occItems = useMemo<ItemType<string>[]>(() => [
-    { label: "Any Occasion", value: "" },
-    { label: "Casual", value: "Casual" },
-    { label: "Formal", value: "Formal" },
-    { label: "Business", value: "Business" },
-    { label: "Athletic", value: "Athletic" },
-    { label: "Party", value: "Party" },
-  ], []);
 
   // ---------- one-time debug log (dev only) ----------
   useEffect(() => {
@@ -209,7 +216,10 @@ export default function OutfitSuggestionsScreen() {
       setFirstLoad(false);
       return;
     }
-    const q = query(collection(db, "users", userId, "wardrobeItems"), orderBy("createdAt", "desc"));
+    const q = query(
+      collection(db, "users", userId, "wardrobeItems"),
+      orderBy("createdAt", "desc")
+    );
     const unsub = onSnapshot(
       q,
       (snapshot) => {
@@ -255,12 +265,37 @@ export default function OutfitSuggestionsScreen() {
         );
         setSuggestions(results);
       } catch (err) {
-        Toast.show({ type: "error", text1: "Error generating suggestions", text2: String(err) });
+        Toast.show({
+          type: "error",
+          text1: "Error generating suggestions",
+          text2: String(err),
+        });
       } finally {
         setLoadingSuggestions(false);
       }
     })();
   }, [userId, skinTone, bodyType, wardrobe, occasion, weather, outfitHistory, refreshTick]);
+
+  // ------------ helpers for keys / data gating (HOOKS – must be before any returns) ------------
+
+  const mainData: WardrobeItemWithScore[][] = useMemo(
+    () =>
+      loadingSuggestions || suggestions.length === 0
+        ? []
+        : isPro
+        ? suggestions
+        : suggestions.slice(0, 1),
+    [loadingSuggestions, suggestions, isPro]
+  );
+
+  const keyForOutfit = useCallback((outfit: WardrobeItemWithScore[], idx: number) => {
+    const seed = outfit
+      .map((i) => i?.id)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join("-");
+    return seed.length ? `of-${seed}` : `of-idx-${idx}`;
+  }, []);
 
   // ------------ actions ------------
 
@@ -318,7 +353,11 @@ export default function OutfitSuggestionsScreen() {
         color: item.color,
       }));
     if (validItems.length === 0) {
-      Toast.show({ type: "error", text1: "Cannot submit feedback", text2: "Missing fields." });
+      Toast.show({
+        type: "error",
+        text1: "Cannot submit feedback",
+        text2: "Missing fields.",
+      });
       return;
     }
     try {
@@ -336,7 +375,11 @@ export default function OutfitSuggestionsScreen() {
         text2: liked ? "You liked this outfit." : "You disliked this outfit.",
       });
     } catch (err) {
-      Toast.show({ type: "error", text1: "Error submitting feedback", text2: String(err) });
+      Toast.show({
+        type: "error",
+        text1: "Error submitting feedback",
+        text2: String(err),
+      });
     }
   };
 
@@ -414,9 +457,15 @@ export default function OutfitSuggestionsScreen() {
         lon: item.lon,
       });
       // Label text like "Paris, Île-de-France — FR"
-      const label = `${item.name}${item.state ? `, ${item.state}` : ""} — ${item.country}`;
+      const label = `${item.name}${item.state ? `, ${item.state}` : ""} — ${
+        item.country
+      }`;
       setCity(label);
-      setWeatherInfo({ condition: data.main, tempF: data.tempF, tempC: data.tempC });
+      setWeatherInfo({
+        condition: data.main,
+        tempF: data.tempF,
+        tempC: data.tempC,
+      });
       setWeather(data.main);
     } catch (e: any) {
       setWeatherError(e?.message || "Weather unavailable for that city.");
@@ -452,6 +501,9 @@ export default function OutfitSuggestionsScreen() {
     }
   };
 
+  // helper to ensure consistent 90px box even on different densities
+  const ninetyWidth = () => 90;
+
   // ------------ subcomponents ------------
 
   const BackButton = () => (
@@ -462,17 +514,30 @@ export default function OutfitSuggestionsScreen() {
     />
   );
 
-  const OutfitImage: React.FC<{ uri: string; score?: number; label?: string }> = ({ uri, score, label }) => {
+  const OutfitImage: React.FC<{ uri: string; score?: number; label?: string }> = ({
+    uri,
+    score,
+    label,
+  }) => {
     const [imgLoading, setImgLoading] = useState(true);
     const [imgError, setImgError] = useState(false);
     const pct = typeof score === "number" ? Math.round(score * 100) : undefined;
     return (
-      <View style={{ position: "relative", marginRight: t.spacing(2), justifyContent: "center", alignItems: "center" }}>
-        {imgLoading && !imgError && <ActivityIndicator size="small" style={{ position: "absolute" }} />}
+      <View
+        style={{
+          position: "relative",
+          marginRight: t.spacing(2),
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        {imgLoading && !imgError && (
+          <ActivityIndicator size="small" style={{ position: "absolute" }} />
+        )}
         {imgError ? (
           <View
             style={{
-              width:  ninetyWidth(),
+              width: ninetyWidth(),
               height: ninetyWidth(),
               borderRadius: t.radius.sm,
               backgroundColor: t.colors.muted,
@@ -511,7 +576,9 @@ export default function OutfitSuggestionsScreen() {
               borderRadius: 8,
             }}
           >
-            <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>{pct}%</Text>
+            <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>
+              {pct}%
+            </Text>
           </View>
         )}
 
@@ -537,15 +604,17 @@ export default function OutfitSuggestionsScreen() {
     );
   };
 
-  // helper to ensure consistent 90px box even on different densities
-  const ninetyWidth = () => 90;
-
-  // ------------ early exits / gates ------------
+  // ------------ early exits / gates (NO HOOKS BELOW THIS) ------------
 
   if (loadingProfile || firstLoad) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
+        style={{
+          flex: 1,
+          backgroundColor: t.colors.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
         edges={["top", "left", "right", "bottom"]}
       >
         <ActivityIndicator size="large" color={t.colors.primary} />
@@ -555,7 +624,10 @@ export default function OutfitSuggestionsScreen() {
 
   if (!profile?.skinTone || !profile?.bodyType) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: t.colors.background }}
+        edges={["top", "left", "right", "bottom"]}
+      >
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -563,8 +635,14 @@ export default function OutfitSuggestionsScreen() {
         >
           <View style={{ flex: 1, padding: t.spacing(6) }}>
             <BackButton />
-            <Text style={[t.textStyles.h2, { marginTop: t.spacing(10), color: t.colors.textPrimary }]}>
-              Please complete your profile (skin tone and body type) to get outfit suggestions.
+            <Text
+              style={[
+                t.textStyles.h2,
+                { marginTop: t.spacing(10), color: t.colors.textPrimary },
+              ]}
+            >
+              Please complete your profile (skin tone and body type) to get
+              outfit suggestions.
             </Text>
           </View>
         </KeyboardAvoidingView>
@@ -572,28 +650,13 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
-  // ------------ helpers for keys / data gating ------------
-  const mainData: WardrobeItemWithScore[][] = useMemo(
-    () =>
-      loadingSuggestions || suggestions.length === 0
-        ? []
-        : isPro
-        ? suggestions
-        : suggestions.slice(0, 1),
-    [loadingSuggestions, suggestions, isPro]
-  );
-
-  const keyForOutfit = useCallback((outfit: WardrobeItemWithScore[], idx: number) => {
-    const seed = outfit
-      .map((i) => i?.id)
-      .filter(Boolean)
-      .slice(0, 3)
-      .join("-");
-    return seed.length ? `of-${seed}` : `of-idx-${idx}`;
-  }, []);
+  // ------------ render ------------
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      edges={["top", "left", "right", "bottom"]}
+    >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -607,7 +670,8 @@ export default function OutfitSuggestionsScreen() {
           contentContainerStyle={{
             flexGrow: 1,
             padding: t.spacing(6),
-            paddingBottom: (t.spacing(10) ?? 0) + insets.bottom + t.spacing(4),
+            paddingBottom:
+              (t.spacing(10) ?? 0) + insets.bottom + t.spacing(4),
             backgroundColor: t.colors.background,
           }}
           ListHeaderComponent={
@@ -615,11 +679,23 @@ export default function OutfitSuggestionsScreen() {
               <BackButton />
 
               {/* Weather */}
-              <Text style={[t.textStyles.h2, { marginTop: t.spacing(6), color: t.colors.textPrimary }]}>
+              <Text
+                style={[
+                  t.textStyles.h2,
+                  { marginTop: t.spacing(6), color: t.colors.textPrimary },
+                ]}
+              >
                 🌤️ Weather-based suggestions (optional)
               </Text>
 
-              <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: t.spacing(2) }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  gap: 8,
+                  alignItems: "center",
+                  marginTop: t.spacing(2),
+                }}
+              >
                 <TextInput
                   value={city}
                   onChangeText={(v) => {
@@ -659,7 +735,11 @@ export default function OutfitSuggestionsScreen() {
                   {searchingCities ? (
                     <ActivityIndicator />
                   ) : (
-                    <Ionicons name="search" size={18} color={t.colors.textPrimary} />
+                    <Ionicons
+                      name="search"
+                      size={18}
+                      color={t.colors.textPrimary}
+                    />
                   )}
                 </TouchableOpacity>
               </View>
@@ -678,23 +758,45 @@ export default function OutfitSuggestionsScreen() {
                 >
                   <FlatList
                     data={cityResults}
-                    keyExtractor={(item, i) => `${item.name}-${item.lat}-${item.lon}-${i}`}
+                    keyExtractor={(item, i) =>
+                      `${item.name}-${item.lat}-${item.lon}-${i}`
+                    }
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         onPress={() => onPickCity(item)}
-                        style={{ paddingVertical: 10, paddingHorizontal: 12 }}
+                        style={{
+                          paddingVertical: 10,
+                          paddingHorizontal: 12,
+                        }}
                       >
-                        <Text style={{ color: t.colors.textPrimary, fontSize: 16 }}>
+                        <Text
+                          style={{
+                            color: t.colors.textPrimary,
+                            fontSize: 16,
+                          }}
+                        >
                           {item.name}
-                          {item.state ? `, ${item.state}` : ""} — {item.country}
+                          {item.state ? `, ${item.state}` : ""} —{" "}
+                          {item.country}
                         </Text>
-                        <Text style={{ color: t.colors.textSecondary, fontSize: 12 }}>
-                          lat {item.lat.toFixed(3)}, lon {item.lon.toFixed(3)}
+                        <Text
+                          style={{
+                            color: t.colors.textSecondary,
+                            fontSize: 12,
+                          }}
+                        >
+                          lat {item.lat.toFixed(3)}, lon{" "}
+                          {item.lon.toFixed(3)}
                         </Text>
                       </TouchableOpacity>
                     )}
                     ItemSeparatorComponent={() => (
-                      <View style={{ height: 1, backgroundColor: t.colors.muted }} />
+                      <View
+                        style={{
+                          height: 1,
+                          backgroundColor: t.colors.muted,
+                        }}
+                      />
                     )}
                   />
                 </View>
@@ -710,23 +812,44 @@ export default function OutfitSuggestionsScreen() {
                 }
                 onPress={handleFetchWeather}
                 disabled={fetchingWeather}
-                style={{ marginTop: t.spacing(3), marginBottom: t.spacing(2) }}
+                style={{
+                  marginTop: t.spacing(3),
+                  marginBottom: t.spacing(2),
+                }}
               />
 
               {weatherInfo && (
-                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                  {weatherInfo.condition} – {Math.round(weatherInfo.tempF)}°F / {Math.round(weatherInfo.tempC)}°C
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    { color: t.colors.textPrimary },
+                  ]}
+                >
+                  {weatherInfo.condition} –{" "}
+                  {Math.round(weatherInfo.tempF)}°F /{" "}
+                  {Math.round(weatherInfo.tempC)}°C
                 </Text>
               )}
               {!!weatherError && (
-                <Text style={[t.textStyles.body, { color: t.colors.danger }]}>{weatherError}</Text>
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    { color: t.colors.danger },
+                  ]}
+                >
+                  {weatherError}
+                </Text>
               )}
 
               {/* Occasion */}
               <Text
                 style={[
                   t.textStyles.small,
-                  { marginTop: t.spacing(4), marginBottom: t.spacing(1), color: t.colors.textSecondary },
+                  {
+                    marginTop: t.spacing(4),
+                    marginBottom: t.spacing(1),
+                    color: t.colors.textSecondary,
+                  },
                 ]}
               >
                 Occasion
@@ -749,7 +872,9 @@ export default function OutfitSuggestionsScreen() {
                   setItems={() => {
                     /* items are memoized and static */
                   }}
-                  onChangeValue={(val) => setOccasion(((val as string) ?? "") as OccValue)}
+                  onChangeValue={(val) =>
+                    setOccasion(((val as string) ?? "") as OccValue)
+                  }
                   placeholder="Any Occasion"
                   listMode="MODAL"
                   modalTitle="Select occasion"
@@ -767,13 +892,33 @@ export default function OutfitSuggestionsScreen() {
                   textStyle={{ color: t.colors.textPrimary }}
                   placeholderStyle={{ color: t.colors.textSecondary }}
                   ArrowDownIconComponent={() => (
-                    <Ionicons name="chevron-down" size={18} color={t.colors.textPrimary} />
+                    <Ionicons
+                      name="chevron-down"
+                      size={18}
+                      color={t.colors.textPrimary}
+                    />
                   )}
                   ArrowUpIconComponent={() => (
-                    <Ionicons name="chevron-up" size={18} color={t.colors.textPrimary} />
+                    <Ionicons
+                      name="chevron-up"
+                      size={18}
+                      color={t.colors.textPrimary}
+                    />
                   )}
-                  TickIconComponent={() => <Ionicons name="checkmark" size={16} color={t.colors.primary} />}
-                  CloseIconComponent={() => <Ionicons name="close" size={18} color={t.colors.textPrimary} />}
+                  TickIconComponent={() => (
+                    <Ionicons
+                      name="checkmark"
+                      size={16}
+                      color={t.colors.primary}
+                    />
+                  )}
+                  CloseIconComponent={() => (
+                    <Ionicons
+                      name="close"
+                      size={18}
+                      color={t.colors.textPrimary}
+                    />
+                  )}
                 />
               </View>
 
@@ -791,18 +936,39 @@ export default function OutfitSuggestionsScreen() {
 
               {/* Loading / empty states */}
               {loadingSuggestions && (
-                <ActivityIndicator size="large" style={{ marginTop: t.spacing(4) }} color={t.colors.primary} />
+                <ActivityIndicator
+                  size="large"
+                  style={{ marginTop: t.spacing(4) }}
+                  color={t.colors.primary}
+                />
               )}
 
               {!loadingSuggestions && suggestions.length === 0 && (
-                <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginTop: t.spacing(2) }]}>
-                  No suggestions available. Try adding at least a top, bottom, and accessory.
+                <Text
+                  style={[
+                    t.textStyles.body,
+                    {
+                      color: t.colors.textPrimary,
+                      marginTop: t.spacing(2),
+                    },
+                  ]}
+                >
+                  No suggestions available. Try adding at least a top,
+                  bottom, and accessory.
                 </Text>
               )}
 
               {/* Free banner */}
               {!isPro && !loadingSuggestions && suggestions.length > 0 && (
-                <Text style={[t.textStyles.h3, { marginVertical: t.spacing(4), color: t.colors.textPrimary }]}>
+                <Text
+                  style={[
+                    t.textStyles.h3,
+                    {
+                      marginVertical: t.spacing(4),
+                      color: t.colors.textPrimary,
+                    },
+                  ]}
+                >
                   Free Preview: Example Suggestion
                 </Text>
               )}
@@ -835,21 +1001,47 @@ export default function OutfitSuggestionsScreen() {
                   borderColor: t.colors.muted,
                 }}
               >
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                  <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={[
+                      t.textStyles.body,
+                      { color: t.colors.textPrimary },
+                    ]}
+                  >
                     Match Quality: {matchPct}%
                   </Text>
 
                   {/* Explanation toggle */}
-                  <TouchableOpacity onPress={() => setExplainOpen((v) => !v)}>
-                    <Text style={[t.textStyles.button, { color: t.colors.accent }]}>
+                  <TouchableOpacity
+                    onPress={() => setExplainOpen((v) => !v)}
+                  >
+                    <Text
+                      style={[
+                        t.textStyles.button,
+                        { color: t.colors.accent },
+                      ]}
+                    >
                       {explainOpen ? "Hide" : "Why this outfit?"}
                     </Text>
                   </TouchableOpacity>
                 </View>
 
                 {(explainOpen || !isPro) && (
-                  <Text style={[t.textStyles.body, { marginVertical: t.spacing(2), color: t.colors.textPrimary }]}>
+                  <Text
+                    style={[
+                      t.textStyles.body,
+                      {
+                        marginVertical: t.spacing(2),
+                        color: t.colors.textPrimary,
+                      },
+                    ]}
+                  >
                     {explanation}
                   </Text>
                 )}
@@ -864,7 +1056,9 @@ export default function OutfitSuggestionsScreen() {
                       label={`${item.category} • ${item.color}`}
                     />
                   )}
-                  keyExtractor={(item, idx) => `${item.id || "noid"}-${idx}`}
+                  keyExtractor={(item, idx) =>
+                    `${item.id || "noid"}-${idx}`
+                  }
                   showsHorizontalScrollIndicator={false}
                 />
 
@@ -875,16 +1069,29 @@ export default function OutfitSuggestionsScreen() {
                     justifyContent: "space-between",
                   }}
                 >
-                  <SecondaryButton title="👍 Like" onPress={() => submitFeedback(outfit, true)} />
-                  <SecondaryButton title="👎 Dislike" onPress={() => submitFeedback(outfit, false)} />
-                  <PrimaryButton title="💾 Save" onPress={() => saveOutfit(outfit)} />
+                  <SecondaryButton
+                    title="👍 Like"
+                    onPress={() => submitFeedback(outfit, true)}
+                  />
+                  <SecondaryButton
+                    title="👎 Dislike"
+                    onPress={() => submitFeedback(outfit, false)}
+                  />
+                  <PrimaryButton
+                    title="💾 Save"
+                    onPress={() => saveOutfit(outfit)}
+                  />
                 </View>
               </View>
             );
           }}
           ListFooterComponent={
             !isPro && !loadingSuggestions && suggestions.length > 0 ? (
-              <View style={{ paddingBottom: insets.bottom + t.spacing(4) }}>
+              <View
+                style={{
+                  paddingBottom: insets.bottom + t.spacing(4),
+                }}
+              >
                 <PrimaryButton
                   title="✨ Go Pro"
                   onPress={() => navigation.navigate("Subscription")}
