@@ -11,10 +11,10 @@ interface VisionResponse {
       score: number;
     }>;
     imagePropertiesAnnotation?: {
-      dominantColors: {
-        colors: Array<{
-          color: { red?: number; green?: number; blue?: number };
-          score: number;
+      dominantColors?: {
+        colors?: Array<{
+          color?: { red?: number; green?: number; blue?: number };
+          score?: number;
         }>;
       };
     };
@@ -29,6 +29,7 @@ export type AnalyzeResult = {
 };
 
 // --- Clothing label normalization ---
+
 const clothingKeywords = [
   "shirt",
   "tshirt",
@@ -45,6 +46,9 @@ const clothingKeywords = [
   "jeans",
   "shorts",
   "skirt",
+  "leggings",
+  "sweatpants",
+  "tank top",
 ];
 
 const normalizationMap: Record<string, string> = {
@@ -68,11 +72,13 @@ const normalizationMap: Record<string, string> = {
 };
 
 function normalizeCategory(raw: string): string {
-  const lower = raw?.toLowerCase?.() || "";
+  const lower = (raw || "").toLowerCase().trim();
+  if (!lower) return "unknown";
   return normalizationMap[lower] || lower;
 }
 
 // --- Color helpers (map RGB to nearest CSS color name) ---
+
 const CSS_COLOR_HEX: Record<string, string> = {
   AliceBlue: "#F0F8FF",
   AntiqueWhite: "#FAEBD7",
@@ -221,13 +227,25 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(int >> 16) & 255, (int >> 8) & 255, int & 255];
 }
 
-function toHex(n?: number) {
-  const v = Math.max(0, Math.min(255, n ?? 0));
-  return v.toString(16).padStart(2, "0").toUpperCase();
+function clampByte(n?: number): number {
+  if (!Number.isFinite(n as number)) return 0;
+  const v = n as number;
+  if (v < 0) return 0;
+  if (v > 255) return 255;
+  return v;
 }
 
-function rgbToHex(rgb: { red?: number; green?: number; blue?: number }) {
-  return `#${toHex(rgb.red)}${toHex(rgb.green)}${toHex(rgb.blue)}`;
+function rgbToHex(rgb: { red?: number; green?: number; blue?: number }): string {
+  const r = clampByte(rgb.red);
+  const g = clampByte(rgb.green);
+  const b = clampByte(rgb.blue);
+
+  const rh = r.toString(16).padStart(2, "0");
+  const gh = g.toString(16).padStart(2, "0");
+  const bh = b.toString(16).padStart(2, "0");
+
+  // Always returns a valid 7-char hex like "#112233"
+  return `#${rh}${gh}${bh}`;
 }
 
 function colorDistance(a: [number, number, number], b: [number, number, number]) {
@@ -238,6 +256,7 @@ function rgbToColorName(rgb: { red: number; green: number; blue: number }): stri
   const input: [number, number, number] = [rgb.red, rgb.green, rgb.blue];
   let closestName = "Unknown";
   let minDist = Infinity;
+
   for (const [name, hex] of Object.entries(CSS_COLOR_HEX)) {
     const candidate = hexToRgb(hex);
     const dist = colorDistance(input, candidate);
@@ -250,16 +269,22 @@ function rgbToColorName(rgb: { red: number; green: number; blue: number }): stri
 }
 
 // --- Main ---
+
 export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
   try {
     // Read image → base64 (keep literal to avoid enum typing issues)
-    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: "base64" });
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: "base64" as any,
+    });
 
     // Resolve Google Vision key from app config
     const constantsAny = Constants as any;
     const expoCfg = constantsAny.expoConfig ?? constantsAny.manifest;
     const apiKey: string | undefined = expoCfg?.extra?.GOOGLE_VISION_API_KEY;
-    if (!apiKey) throw new Error("Google Vision API key not found in Constants.extra.");
+
+    if (!apiKey) {
+      throw new Error("Google Vision API key not found in Constants.extra.");
+    }
 
     // Build request
     const body = {
@@ -293,11 +318,12 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
     const first = data.responses?.[0] ?? {};
     const labelAnn = first.labelAnnotations ?? [];
 
-    // Category from labels (normalized)
+    // --- Category from labels (normalized) ---
     const clothingLabel = labelAnn.find((l) =>
       clothingKeywords.includes(normalizeCategory(l.description))
     );
     const fallbackLabel = labelAnn[0];
+
     let category = normalizeCategory(
       clothingLabel?.description || fallbackLabel?.description || "unknown"
     );
@@ -318,28 +344,47 @@ export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
       }
     }
 
-    // Dominant color + a small palette
-    const dom = first.imagePropertiesAnnotation?.dominantColors?.colors ?? [];
-    const top = dom.length > 0 ? dom[0].color : undefined;
-    const color = top
-      ? rgbToColorName({
+    // --- Dominant color + palette ---
+    const dom =
+      first.imagePropertiesAnnotation?.dominantColors?.colors ?? [];
+
+    let color = "Unknown";
+    const palette: Array<{ name?: string; hex: string }> = [];
+
+    if (dom && dom.length > 0) {
+      // Make sure each entry is safe
+      for (const c of dom.slice(0, 8)) {
+        const rgb = {
+          red: c?.color?.red ?? 0,
+          green: c?.color?.green ?? 0,
+          blue: c?.color?.blue ?? 0,
+        };
+        const hex = rgbToHex(rgb); // always returns a valid hex string
+        const name = rgbToColorName({
+          red: rgb.red,
+          green: rgb.green,
+          blue: rgb.blue,
+        });
+        palette.push({ name, hex });
+      }
+
+      const top = dom[0]?.color;
+      if (top) {
+        const topRgb = {
           red: top.red ?? 0,
           green: top.green ?? 0,
           blue: top.blue ?? 0,
-        })
-      : "Unknown";
-
-    const palette =
-      dom.slice(0, 8).map((c) => {
-        const rgb = {
-          red: c.color.red ?? 0,
-          green: c.color.green ?? 0,
-          blue: c.color.blue ?? 0,
         };
-        return { name: rgbToColorName(rgb), hex: rgbToHex(rgb) };
-      }) ?? [];
+        color = rgbToColorName(topRgb);
+      }
+    }
 
-    return { category, color, confidence, palette };
+    return {
+      category,
+      color,
+      confidence,
+      palette,
+    };
   } catch (err: any) {
     const msg =
       typeof err?.message === "string"

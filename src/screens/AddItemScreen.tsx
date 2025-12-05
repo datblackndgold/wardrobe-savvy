@@ -30,6 +30,8 @@ import {
   getDocs,
   Timestamp,
   serverTimestamp,
+  doc,          // 👈 NEW: needed for XP write
+  increment,    // 👈 NEW: needed for XP write
 } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
@@ -379,7 +381,7 @@ export default function AddItemScreen() {
       try {
         const ai: any = await analyzeImage(uri);
         const rawCat = ai.category || "";
-        const rawCol = ai.color || "";
+               const rawCol = ai.color || "";
         const conf = ai.confidence ?? null;
 
         setAiRawCategory(rawCat);
@@ -407,6 +409,7 @@ export default function AddItemScreen() {
         if (mappedColor) {
           setColor(mappedColor);
           if (colorSwatchHex[mappedColor]) {
+            setHexInput(colorSwatchHex[mappedCategory].toUpperCase?.() ?? hexInput);
             setHexInput(colorSwatchHex[mappedColor].toUpperCase());
           }
         }
@@ -727,6 +730,23 @@ export default function AddItemScreen() {
 
       // ▼▼▼ initial purchase if price entered
       await maybeSaveInitialPurchase(uid, docRef.id, ready.finalCategory);
+
+      // ---- Award XP for adding an item ----
+      try {
+        const userRef = doc(db, "users", uid);
+        await setDoc(
+          userRef,
+          {
+            xp: increment(10),          // tweak XP value as you like
+            lastXpAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+        console.log("[XP] Awarded 10 XP for adding wardrobe item");
+      } catch (xpErr) {
+        console.log("[XP] Failed to award XP on add item:", xpErr);
+        // don't block the user just because XP write failed
+      }
 
       if (!mountedRef.current) return;
       setAddSuccess(true);

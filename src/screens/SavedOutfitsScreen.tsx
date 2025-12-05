@@ -44,6 +44,9 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
+import { awardXpRemoveItem } from "../utils/awardXp.ts";
+
+const Toast = require("react-native-toast-message").default;
 
 // ---------- Types ----------
 type WardrobeItem = {
@@ -680,6 +683,38 @@ export default function SavedOutfitsScreen() {
       await deleteDoc(doc(db, "users", uid, "savedOutfits", id));
       setRows((prev) => prev.filter((p) => p.id !== id));
       setSelectedIds((prev) => prev.filter((x) => x !== id));
+
+      Toast.show({
+        type: "success",
+        text1: "Outfit removed",
+        text2: "This outfit has been removed from your saved list.",
+      });
+
+      // 🔥 XP for removing a saved outfit (cleanup behavior)
+      try {
+        const xpRes = await awardXpRemoveItem({
+          screen: "SavedOutfitsScreen",
+          mode: "single",
+          outfitId: id,
+        });
+        const gained = (xpRes as any)?.newXp ?? 0;
+        if (gained > 0) {
+          Toast.show({
+            type: "success",
+            text1: `+${gained} XP`,
+            text2: "You earned XP for cleaning up saved outfits.",
+          });
+        }
+      } catch (xpErr: any) {
+        console.log("[XP] remove_item(single) error:", xpErr);
+        const msg =
+          xpErr?.message || "Could not update XP for this action.";
+        Toast.show({
+          type: "info",
+          text1: "XP not added",
+          text2: msg,
+        });
+      }
     } catch (e: any) {
       Alert.alert("Error", e?.message || "Unable to unsave outfit.");
     }
@@ -703,8 +738,41 @@ export default function SavedOutfitsScreen() {
                   deleteDoc(doc(db, "users", uid, "savedOutfits", id))
                 )
               );
+              const removedCount = selectedIds.length;
               setRows((prev) => prev.filter((p) => !selectedIds.includes(p.id)));
               setSelectedIds([]);
+
+              Toast.show({
+                type: "success",
+                text1: "Outfits removed",
+                text2: `Removed ${removedCount} saved outfit${removedCount > 1 ? "s" : ""}.`,
+              });
+
+              // 🔥 XP for bulk remove cleanup
+              try {
+                const xpRes = await awardXpRemoveItem({
+                  screen: "SavedOutfitsScreen",
+                  mode: "bulk",
+                  count: removedCount,
+                });
+                const gained = (xpRes as any)?.newXp ?? 0;
+                if (gained > 0) {
+                  Toast.show({
+                    type: "success",
+                    text1: `+${gained} XP`,
+                    text2: "You earned XP for cleaning up saved outfits.",
+                  });
+                }
+              } catch (xpErr: any) {
+                console.log("[XP] remove_item(bulk) error:", xpErr);
+                const msg =
+                  xpErr?.message || "Could not update XP for this action.";
+                Toast.show({
+                  type: "info",
+                  text1: "XP not added",
+                  text2: msg,
+                });
+              }
             } catch (e: any) {
               Alert.alert(
                 "Error",
@@ -790,7 +858,11 @@ export default function SavedOutfitsScreen() {
       );
 
       closeEdit();
-      Alert.alert("Updated", "Outfit updated successfully.");
+      Toast.show({
+        type: "success",
+        text1: "Outfit updated",
+        text2: "Your outfit details were updated.",
+      });
     } catch (e: any) {
       Alert.alert("Error", e?.message ?? "Failed to update outfit.");
     } finally {

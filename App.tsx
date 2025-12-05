@@ -47,6 +47,9 @@ WebBrowser.maybeCompleteAuthSession();
 import app, { auth } from "./src/firebase.ts";
 import { onAuthStateChanged, type User } from "firebase/auth";
 
+// Toast (global)
+import Toast from "react-native-toast-message";
+
 // Contexts
 import { AuthProvider } from "./src/context/AuthContext.tsx";
 import { GamificationProvider } from "./src/context/GamificationContext.tsx";
@@ -801,6 +804,9 @@ export default function App() {
                         <AuthGate />
                       </NavigationContainer>
                     </AppErrorBoundary>
+
+                    {/* Global toast host for XP, save, feedback, etc. */}
+                    <Toast />
                   </SnackbarProvider>
                 </UserProvider>
               </GamificationProvider>

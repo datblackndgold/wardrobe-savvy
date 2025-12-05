@@ -48,6 +48,10 @@ import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
 import { saveOutfitToFavorites } from "../utils/saveOutfit.ts";
+import {
+  awardXpSaveOutfit,
+  awardXpFeedback,
+} from "../utils/awardXp.ts";
 
 const Toast = require("react-native-toast-message").default;
 const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
@@ -115,7 +119,8 @@ export default function OutfitSuggestionsScreen() {
   const averageScore = useCallback(
     (outfit: WardrobeItemWithScore[]) =>
       Math.round(
-        (outfit.reduce((s, i) => s + (i.score ?? 0), 0) / Math.max(1, outfit.length)) * 100
+        (outfit.reduce((s, i) => s + (i.score ?? 0), 0) / Math.max(1, outfit.length)) *
+          100
       ),
     []
   );
@@ -300,7 +305,14 @@ export default function OutfitSuggestionsScreen() {
   // ------------ actions ------------
 
   const saveOutfit = async (outfit: WardrobeItemWithScore[]) => {
-    if (!userId) return;
+    if (!userId) {
+      Toast.show({
+        type: "info",
+        text1: "Sign in to save outfits",
+        text2: "Create an account or use Guest Mode to keep your outfits.",
+      });
+      return;
+    }
 
     // Normalize to WardrobeItem[], optionally pass a confidence override
     const items: WardrobeItem[] = outfit
@@ -333,7 +345,38 @@ export default function OutfitSuggestionsScreen() {
         season: "all",
         confidenceOverride: override,
       });
-      Toast.show({ type: "success", text1: "Outfit saved!", text2: `ID: ${docId}` });
+
+      Toast.show({
+        type: "success",
+        text1: "Outfit saved!",
+        text2: "Check it in your Saved Outfits.",
+      });
+
+      // 🔥 XP for saving an outfit
+      try {
+        const xpRes = await awardXpSaveOutfit({
+          screen: "OutfitSuggestionsScreen",
+          outfitSize: items.length,
+          docId,
+        });
+        const gained = (xpRes as any)?.newXp ?? 0;
+        if (gained > 0) {
+          Toast.show({
+            type: "success",
+            text1: `+${gained} XP`,
+            text2: "You earned XP for saving an outfit.",
+          });
+        }
+      } catch (xpErr: any) {
+        console.log("[XP] save_outfit error:", xpErr);
+        const msg =
+          xpErr?.message || "Could not update XP for this action.";
+        Toast.show({
+          type: "info",
+          text1: "XP not added",
+          text2: msg,
+        });
+      }
     } catch (err: any) {
       Toast.show({
         type: "error",
@@ -344,7 +387,15 @@ export default function OutfitSuggestionsScreen() {
   };
 
   const submitFeedback = async (outfit: WardrobeItemWithScore[], liked: boolean) => {
-    if (!userId) return;
+    if (!userId) {
+      Toast.show({
+        type: "info",
+        text1: "Sign in to give feedback",
+        text2: "Create an account or use Guest Mode to track your style.",
+      });
+      return;
+    }
+
     const validItems = outfit
       .filter((item) => item.id && item.category && item.color)
       .map((item) => ({
@@ -360,6 +411,7 @@ export default function OutfitSuggestionsScreen() {
       });
       return;
     }
+
     try {
       const feedbackRef = collection(doc(db, "users", userId), "outfitFeedback");
       await addDoc(feedbackRef, {
@@ -374,6 +426,31 @@ export default function OutfitSuggestionsScreen() {
         text1: "Thanks for your feedback!",
         text2: liked ? "You liked this outfit." : "You disliked this outfit.",
       });
+
+      // 🔥 XP for feedback
+      try {
+        const xpRes = await awardXpFeedback({
+          source: "OutfitSuggestionsScreen",
+          liked,
+        });
+        const gained = (xpRes as any)?.newXp ?? 0;
+        if (gained > 0) {
+          Toast.show({
+            type: "success",
+            text1: `+${gained} XP`,
+            text2: "You earned XP for giving feedback.",
+          });
+        }
+      } catch (xpErr: any) {
+        console.log("[XP] feedback error:", xpErr);
+        const msg =
+          xpErr?.message || "Could not update XP for this action.";
+        Toast.show({
+          type: "info",
+          text1: "XP not added",
+          text2: msg,
+        });
+      }
     } catch (err) {
       Toast.show({
         type: "error",

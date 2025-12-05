@@ -9,15 +9,26 @@ import {
   TouchableOpacity,
   StatusBar,
   Image,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { doc, onSnapshot, Timestamp } from "firebase/firestore";
-import { auth, db } from "../firebase.ts";
+import {
+  doc,
+  onSnapshot,
+  Timestamp,
+  updateDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
+import * as ImagePicker from "expo-image-picker";
+
+import { auth, db, storage } from "../firebase.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import { useNavigation } from "@react-navigation/native";
 import { ensureProfile } from "../utils/ensureProfile.ts";
-import { awardXp, type XpEventType } from "../utils/awardXp";
+
+/* ---------- Types ---------- */
 
 type GProfile = {
   displayName?: string;
@@ -25,13 +36,15 @@ type GProfile = {
   level?: number;
   xp?: number;
   badges?: string[];
-  joinDate?: Timestamp;
+  joinDate?: Timestamp; // explicit join date
+  createdAt?: Timestamp; // fallback if joinDate missing
   counters?: Record<string, number>;
   streakCount?: number;
   lastActionDate?: string | null;
   updatedAt?: Timestamp;
-  createdAt?: Timestamp;
 };
+
+/* ---------- Screen ---------- */
 
 export default function ProfileScreen() {
   const theme = useTheme();
@@ -39,17 +52,19 @@ export default function ProfileScreen() {
   const [gProfile, setGProfile] = useState<GProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [ensuring, setEnsuring] = useState(false);
-  const [awarding, setAwarding] = useState<XpEventType | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
 
   const H_PAD = useMemo(() => 16, []);
   const uid = auth.currentUser?.uid ?? null;
+
+  /* ----- Subscribe to user doc ----- */
 
   useEffect(() => {
     if (!uid) {
       setLoading(false);
       return;
     }
-    // ✅ Listen to root user doc: users/{uid}
+    console.log("[ProfileScreen] listening to users/", uid);
     const ref = doc(db, "users", uid);
     const unsub = onSnapshot(
       ref,
@@ -57,31 +72,105 @@ export default function ProfileScreen() {
         setGProfile(snap.exists() ? (snap.data() as GProfile) : null);
         setLoading(false);
       },
-      () => setLoading(false)
+      (err) => {
+        console.log("[ProfileScreen] onSnapshot error:", err);
+        setLoading(false);
+      }
     );
     return () => unsub();
   }, [uid]);
+
+  /* ----- Ensure profile doc exists ----- */
 
   const handleEnsure = async () => {
     if (!uid) return;
     try {
       setEnsuring(true);
-      await ensureProfile();
+      await ensureProfile(); // will create /users/{uid} with joinDate, level, xp, etc.
+      Alert.alert("Profile ready", "Your profile, XP and badges are now set up.");
+    } catch (e: any) {
+      console.log("[ProfileScreen] ensureProfile error:", e);
+      Alert.alert(
+        "Error",
+        e?.message || "Could not create your profile. Please try again."
+      );
     } finally {
       setEnsuring(false);
     }
   };
 
-  const giveTestXp = async (type: XpEventType) => {
+  /* ----- Avatar change (pick photo + upload) ----- */
+
+  const handleChangePhoto = async () => {
+    if (!uid) {
+      Alert.alert("Profile", "Please sign in to change your photo.");
+      return;
+    }
+
     try {
-      setAwarding(type);
-      await awardXp(type, { from: "ProfileScreen" });
-    } catch {
-      // optionally toast/snackbar here
+      setAvatarUploading(true);
+
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission required",
+          "Please allow access to your photos to set a profile picture."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.9,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const uri = result.assets[0].uri;
+      const response = await fetch(uri);
+      const blob: any = await response.blob();
+
+      const path = `profilePhotos/${uid}.jpg`;
+      const ref = storageRef(storage, path);
+
+      await uploadBytes(ref, blob, { contentType: "image/jpeg" });
+      const photoURL = await getDownloadURL(ref);
+
+      // Update Firestore user document
+      await updateDoc(doc(db, "users", uid), {
+        photoURL,
+        updatedAt: serverTimestamp(),
+      }).catch((e) => {
+        console.log("[ProfileScreen] updateDoc photoURL error:", e);
+      });
+
+      // Best-effort: update Auth profile if available
+      try {
+        const currentUser = auth.currentUser as any;
+        if (currentUser?.updateProfile) {
+          await currentUser.updateProfile({ photoURL });
+        }
+      } catch (e) {
+        console.log("[ProfileScreen] auth.updateProfile error:", e);
+      }
+
+      Alert.alert("Profile photo updated", "Your profile picture has been changed.");
+    } catch (e: any) {
+      console.log("[ProfileScreen] handleChangePhoto error:", e);
+      Alert.alert(
+        "Error",
+        e?.message || "Could not update your profile picture. Please try again."
+      );
     } finally {
-      setAwarding(null);
+      setAvatarUploading(false);
     }
   };
+
+  /* ----- Header ----- */
 
   const Header = () => (
     <View
@@ -137,6 +226,8 @@ export default function ProfileScreen() {
     </View>
   );
 
+  /* ----- No user (not signed in) ----- */
+
   if (!uid) {
     return (
       <SafeAreaView
@@ -165,6 +256,8 @@ export default function ProfileScreen() {
       </SafeAreaView>
     );
   }
+
+  /* ----- Main render ----- */
 
   return (
     <SafeAreaView
@@ -202,7 +295,11 @@ export default function ProfileScreen() {
               <Text
                 style={[
                   theme.textStyles.h3,
-                  { fontWeight: "700", color: theme.colors.textPrimary, marginBottom: 6 },
+                  {
+                    fontWeight: "700",
+                    color: theme.colors.textPrimary,
+                    marginBottom: 6,
+                  },
                 ]}
               >
                 Create Profile
@@ -237,26 +334,47 @@ export default function ProfileScreen() {
                   gap: 12,
                 }}
               >
-                <View
+                <TouchableOpacity
+                  onPress={handleChangePhoto}
+                  activeOpacity={0.85}
                   style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: 28,
+                    width: 64,
+                    height: 64,
+                    borderRadius: 32,
                     backgroundColor: withAlpha(theme.colors.muted, 0.2),
                     alignItems: "center",
                     justifyContent: "center",
                     overflow: "hidden",
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: withAlpha(theme.colors.muted, 0.35),
                   }}
                 >
                   {gProfile.photoURL ? (
                     <Image
                       source={{ uri: gProfile.photoURL }}
-                      style={{ width: 56, height: 56 }}
+                      style={{ width: 64, height: 64 }}
                     />
                   ) : (
-                    <Ionicons name="person" size={24} color={theme.colors.textSecondary} />
+                    <Ionicons
+                      name="person"
+                      size={28}
+                      color={theme.colors.textSecondary}
+                    />
                   )}
-                </View>
+                  {avatarUploading && (
+                    <View
+                      style={{
+                        ...StyleSheet.absoluteFillObject,
+                        backgroundColor: "rgba(0,0,0,0.35)",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <ActivityIndicator color="#fff" />
+                    </View>
+                  )}
+                </TouchableOpacity>
+
                 <View style={{ flex: 1 }}>
                   <Text
                     style={[
@@ -266,6 +384,7 @@ export default function ProfileScreen() {
                   >
                     {gProfile.displayName || "My Profile"}
                   </Text>
+
                   <Text
                     style={[
                       theme.textStyles.small,
@@ -274,10 +393,30 @@ export default function ProfileScreen() {
                     numberOfLines={1}
                   >
                     Member since{" "}
-                    {gProfile.joinDate
-                      ? gProfile.joinDate.toDate().toLocaleDateString()
-                      : "—"}
+                    {(() => {
+                      const joinTs = gProfile.joinDate ?? gProfile.createdAt;
+                      return joinTs
+                        ? joinTs.toDate().toLocaleDateString()
+                        : "—";
+                    })()}
                   </Text>
+
+                  <TouchableOpacity
+                    onPress={handleChangePhoto}
+                    style={{ marginTop: 4 }}
+                  >
+                    <Text
+                      style={[
+                        theme.textStyles.small,
+                        {
+                          color: theme.colors.accent,
+                          textDecorationLine: "underline",
+                        },
+                      ]}
+                    >
+                      Change photo
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -313,9 +452,19 @@ export default function ProfileScreen() {
                   <ProgressBar value={xpToProgress(gProfile.xp ?? 0)} />
                 </View>
 
-                <View style={{ marginTop: 14, flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+                <View
+                  style={{
+                    marginTop: 14,
+                    flexDirection: "row",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
                   <StatPill label="Streak" value={`${gProfile.streakCount ?? 0}d`} />
-                  <StatPill label="Badges" value={`${(gProfile.badges ?? []).length}`} />
+                  <StatPill
+                    label="Badges"
+                    value={`${(gProfile.badges ?? []).length}`}
+                  />
                 </View>
               </View>
 
@@ -333,7 +482,11 @@ export default function ProfileScreen() {
                 <Text
                   style={[
                     theme.textStyles.h3,
-                    { fontWeight: "700", color: theme.colors.textPrimary, marginBottom: 10 },
+                    {
+                      fontWeight: "700",
+                      color: theme.colors.textPrimary,
+                      marginBottom: 10,
+                    },
                   ]}
                 >
                   Badges
@@ -356,7 +509,11 @@ export default function ProfileScreen() {
                   <Text
                     style={[
                       theme.textStyles.h3,
-                      { fontWeight: "700", color: theme.colors.textPrimary, marginBottom: 6 },
+                      {
+                        fontWeight: "700",
+                        color: theme.colors.textPrimary,
+                        marginBottom: 6,
+                      },
                     ]}
                   >
                     Activity
@@ -368,45 +525,6 @@ export default function ProfileScreen() {
                   </View>
                 </View>
               )}
-
-              {/* Dev quick actions */}
-              <View
-                style={{
-                  padding: 12,
-                  borderRadius: theme.radius.md,
-                  backgroundColor: withAlpha(theme.colors.muted, 0.08),
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: withAlpha(theme.colors.muted, 0.25),
-                }}
-              >
-                <Text
-                  style={[
-                    theme.textStyles.small,
-                    { color: theme.colors.textSecondary, marginBottom: 8 },
-                  ]}
-                >
-                  Dev quick actions (remove in production):
-                </Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {(
-                    [
-                      "add_item",
-                      "save_outfit",
-                      "feedback",
-                      "use_tip",
-                      "remove_item",
-                      "mark_unused",
-                    ] as XpEventType[]
-                  ).map((t) => (
-                    <MiniButton
-                      key={t}
-                      label={labelize(t)}
-                      onPress={() => giveTestXp(t)}
-                      disabled={awarding !== null}
-                    />
-                  ))}
-                </View>
-              </View>
             </>
           )}
         </ScrollView>
@@ -415,7 +533,7 @@ export default function ProfileScreen() {
   );
 }
 
-/* -------------------- Small components & helpers -------------------- */
+/* ---------- Small components & helpers ---------- */
 
 function StatPill({ label, value }: { label: string; value: string }) {
   const theme = useTheme();
@@ -472,7 +590,7 @@ function BadgesGrid({ badges }: { badges: string[] }) {
         No badges yet — keep using the app to earn some!
       </Text>
     );
-    }
+  }
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {badges.map((b) => (
@@ -494,39 +612,6 @@ function BadgesGrid({ badges }: { badges: string[] }) {
         </View>
       ))}
     </View>
-  );
-}
-
-function MiniButton({
-  label,
-  onPress,
-  disabled,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      disabled={disabled}
-      style={{
-        paddingHorizontal: 12,
-        height: 36,
-        borderRadius: 10,
-        backgroundColor: theme.colors.white,
-        alignItems: "center",
-        justifyContent: "center",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: withAlpha(theme.colors.muted, 0.25),
-        opacity: disabled ? 0.6 : 1,
-      }}
-    >
-      <Text style={[theme.textStyles.small, { color: theme.colors.textPrimary }]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
   );
 }
 
