@@ -30,9 +30,9 @@ export type WardrobeItem = {
 export type Season = "all" | "spring" | "summer" | "fall" | "winter";
 
 export type SaveOutfitOptions = {
-  name?: string;               // defaults to "Saved outfit"
-  tags?: string[];             // trimmed, deduped, max 25
-  season?: Season | string;    // normalized to allowed, lowercase
+  name?: string; // defaults to "Saved outfit"
+  tags?: string[]; // trimmed, deduped, max 25
+  season?: Season | string; // normalized to allowed, lowercase
   confidenceOverride?: number; // overrides averaged item confidence
 };
 
@@ -135,7 +135,7 @@ function normalizeSeason(input?: string): Season {
  * - Normalizes confidence to 0..100, season to allowed lowercase.
  * - Duplicate prevention by (items + tags + season) hash.
  * - Deterministic id "outfit_<hash>" (falls back to addDoc if a race occurs).
- * - Enforces free-tier cap for non-Pro users (RevenueCat).
+ * - Enforces free-tier cap for non-Pro users (RevenueCat), **best-effort only**.
  * - Returns the saved (or existing) document id.
  * - Awards XP on success (best-effort).
  */
@@ -151,21 +151,24 @@ export async function saveOutfitToFavorites(
   if (!user?.uid) throw new Error("You must be signed in to save outfits.");
   const uid = user.uid;
 
-  // 3) RevenueCat Pro check + free-tier cap
+  // 3) RevenueCat Pro check + free-tier cap (best effort: NEVER blocks on error)
   const pro = await isUserPro();
   if (!pro) {
     try {
       const existing = await getDocs(collection(db, "users", uid, "savedOutfits"));
       const freeCap =
         typeof FREE_LIMITS?.savedOutfits === "number" ? FREE_LIMITS.savedOutfits : 1;
+
       if (existing.size >= freeCap) {
         throw new Error(
           `Free users can save up to ${freeCap} outfits. Upgrade to Pro for unlimited saves.`
         );
       }
     } catch (err) {
-      console.warn("[saveOutfit] Failed to check save limits:", err);
-      throw new Error("Unable to check save limits. Please try again.");
+      // If the limit-check query itself fails (rules/network/etc), we do NOT
+      // block the save. We just log and continue so the user never sees a
+      // mysterious "Unable to check save limits" error.
+      console.warn("[saveOutfit] Failed to check save limits; allowing save anyway:", err);
     }
   }
 
@@ -180,7 +183,7 @@ export async function saveOutfitToFavorites(
       ...(typeof i.confidence === "number" ? { confidence: i.confidence } : {}),
     }));
 
-  const name = (opts.name?.trim() || "Saved outfit"); // non-empty
+  const name = opts.name?.trim() || "Saved outfit"; // non-empty
   const tags = [...new Set((opts.tags || []).map((t) => t.trim()).filter(Boolean))].slice(
     0,
     25
@@ -222,15 +225,15 @@ export async function saveOutfitToFavorites(
 
   // 8) Build final payload — EXACTLY the fields your rules allow
   const payload = {
-    name,                // string (non-empty)
-    tags,                // string[] (<=25)
-    season,              // 'all'|'spring'|'summer'|'fall'|'winter'
-    items: safeItems,    // any[] (1..10); app enforces element shape
-    confidence,          // number 0..100
-    createdAt: Timestamp.now(),          // timestamp (not serverTimestamp)
+    name, // string (non-empty)
+    tags, // string[] (<=25)
+    season, // 'all'|'spring'|'summer'|'fall'|'winter'
+    items: safeItems, // any[] (1..10); app enforces element shape
+    confidence, // number 0..100
+    createdAt: Timestamp.now(), // timestamp (not serverTimestamp)
     createdAtISO: new Date().toISOString(), // optional string <= 128
-    hash,                // string 1..128
-    schemaVersion: 2,    // number >= 1
+    hash, // string 1..128
+    schemaVersion: 2, // number >= 1
   };
 
   // 9) Write (idempotent across identical outfits)
@@ -280,4 +283,9 @@ export async function saveOutfitToFavorites(
 export const saveOutfit = saveOutfitToFavorites;
 
 // For unit tests / debugging
-export const __internal = { buildOutfitHash, simpleHash, normalizeConfidence, normalizeSeason };
+export const __internal = {
+  buildOutfitHash,
+  simpleHash,
+  normalizeConfidence,
+  normalizeSeason,
+};
