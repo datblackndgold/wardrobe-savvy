@@ -12,10 +12,7 @@ import {
   Dimensions,
   RefreshControl,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   collection,
   onSnapshot,
@@ -41,6 +38,9 @@ import SecondaryButton from "../components/SecondaryButton.tsx";
 import { useSnackbar } from "../components/SnackbarProvider.tsx";
 import { awardXp } from "../utils/awardXp.ts";
 
+// ✅ Suggested Changes Panel (Phase 1)
+import SuggestedChangesPanel from "../components/SuggestedChangesPanel.tsx";
+
 // ---------- Responsive ----------
 const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
@@ -60,26 +60,19 @@ function withAlpha(hex: string, alpha: number) {
 async function deleteImageIfOwned(imageUrl?: string) {
   if (!imageUrl) return;
   try {
-    // Firebase Storage download URLs look like:
     // https://firebasestorage.googleapis.com/v0/b/<bucket>/o/<ENCODED_PATH>?alt=media&token=...
     const pathEncoded = imageUrl.split("/o/")[1]?.split("?")[0];
-    if (!pathEncoded) return; // may be external or malformed
+    if (!pathEncoded) return;
     const pathDecoded = decodeURIComponent(pathEncoded);
     const imgRef = storageRef(storage, pathDecoded);
     await deleteObject(imgRef);
   } catch {
-    // Non-fatal: image may already be gone or not ours
+    // non-fatal
   }
 }
 
 // ---------- Header ----------
-function Header({
-  count,
-  onBack,
-}: {
-  count: number;
-  onBack: () => void;
-}) {
+function Header({ count, onBack }: { count: number; onBack: () => void }) {
   const t = useTheme();
   return (
     <View
@@ -111,6 +104,7 @@ function Header({
       >
         <Ionicons name="arrow-back" size={22} color={t.colors.textPrimary} />
       </TouchableOpacity>
+
       <View style={{ flex: 1 }}>
         <Text
           style={[
@@ -129,6 +123,7 @@ function Header({
           {count} item{count === 1 ? "" : "s"}
         </Text>
       </View>
+
       <View style={{ width: 24 }} />
     </View>
   );
@@ -156,6 +151,7 @@ const WardrobeCard = memo(function WardrobeCard({
 }) {
   const t = useTheme();
   const CARD_IMAGE_HEIGHT = isTablet ? 200 : 160;
+
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -194,20 +190,17 @@ const WardrobeCard = memo(function WardrobeCard({
           source={
             item.imageUrl
               ? { uri: item.imageUrl }
-              : // @ts-ignore - provide a local placeholder if present
+              : // @ts-ignore
                 require("../../assets/placeholder.png")
           }
           style={{ width: "100%", height: "100%", resizeMode: "cover" }}
           onLoadStart={onImageLoadStart}
           onLoadEnd={onImageLoadEnd}
         />
+
         {loading && (
           <ActivityIndicator
-            style={{
-              position: "absolute",
-              top: "45%",
-              left: "45%",
-            }}
+            style={{ position: "absolute", top: "45%", left: "45%" }}
             size="small"
             color={t.colors.textSecondary}
           />
@@ -231,7 +224,10 @@ const WardrobeCard = memo(function WardrobeCard({
 
       <Text
         numberOfLines={1}
-        style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 2 }]}
+        style={[
+          t.textStyles.small,
+          { color: t.colors.textSecondary, marginTop: 2 },
+        ]}
       >
         {item.color}
       </Text>
@@ -249,10 +245,12 @@ export default function WardrobeScreen() {
   const isGuest = !!user?.isAnonymous;
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [firstLoad, setFirstLoad] = useState(true); // replaces separate global spinner
-  const [refreshing, setRefreshing] = useState(false); // for pull-to-refresh UI only
+  const [firstLoad, setFirstLoad] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [imgLoadingMap, setImgLoadingMap] = useState<Record<string, boolean>>({});
+  const [imgLoadingMap, setImgLoadingMap] = useState<Record<string, boolean>>(
+    {}
+  );
   const [isPro, setIsPro] = useState(false);
 
   const navigation =
@@ -268,13 +266,19 @@ export default function WardrobeScreen() {
     );
   }, [gap, horizontalPadding]);
 
-  // Keep Pro status reasonably fresh when screen is focused
+  // ✅ Robust Pro check:
+  // - Handles "pro" vs "Pro"
+  // - Prevents stale state across devices
   useFocusEffect(
     useCallback(() => {
       const fetchProStatus = async () => {
         try {
           const customerInfo = await Purchases.getCustomerInfo();
-          setIsPro(!!customerInfo?.entitlements?.active?.["Pro"]);
+          const active = (customerInfo as any)?.entitlements?.active || {};
+          const hasPro = Object.keys(active).some(
+            (k) => k.toLowerCase() === "pro"
+          );
+          setIsPro(hasPro);
         } catch {
           setIsPro(false);
         }
@@ -283,7 +287,7 @@ export default function WardrobeScreen() {
     }, [])
   );
 
-  // Live wardrobe subscription — removes the need to “refetch” and avoids double loaders
+  // Live wardrobe subscription
   useEffect(() => {
     const uid = auth.currentUser?.uid;
     if (!uid) {
@@ -292,13 +296,13 @@ export default function WardrobeScreen() {
       return;
     }
 
-    const q = query(
+    const qRef = query(
       collection(db, "users", uid, "wardrobeItems"),
       orderBy("createdAt", "desc")
     );
 
     const unsub = onSnapshot(
-      q,
+      qRef,
       (snapshot) => {
         const items: WardrobeItem[] = snapshot.docs.map((docSnap) => {
           const data = docSnap.data() as any;
@@ -309,8 +313,9 @@ export default function WardrobeScreen() {
             imageUrl: data.imageUrl,
           };
         });
+
         setWardrobe(items);
-        setSelectedIds([]); // clear selection on data changes
+        setSelectedIds([]);
         setImgLoadingMap({});
         setFirstLoad(false);
         setRefreshing(false);
@@ -331,15 +336,18 @@ export default function WardrobeScreen() {
     );
   };
 
-  // ✅ XP + Snackbar: helper to show aggregated results after batch delete
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+  }, []);
+
   const showDeleteSnackWithBadges = useCallback(
     (count: number, badges: string[]) => {
       const base = count === 1 ? "Deleted 1 item." : `Deleted ${count} items.`;
       if (badges.length) {
-        // Show badges in one toast (compact)
-        showSnack(`${base} Badge${badges.length > 1 ? "s" : ""}: ${badges.join(", ")} 🎉`);
+        showSnack(
+          `${base} Badge${badges.length > 1 ? "s" : ""}: ${badges.join(", ")} 🎉`
+        );
       } else {
-        // XP value is server-capped; keep message generic
         showSnack(`${base} XP updated.`);
       }
     },
@@ -350,71 +358,68 @@ export default function WardrobeScreen() {
     const count = selectedIds.length;
     if (!count) return;
 
-    Alert.alert(
-      "Delete Items",
-      `Are you sure you want to delete ${count} item(s)?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: async () => {
-            // 1) Delete items & images
-            try {
-              const uid = auth.currentUser?.uid;
-              if (!uid) throw new Error("User not logged in");
+    Alert.alert("Delete Items", `Are you sure you want to delete ${count} item(s)?`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          // 1) Delete items & images
+          try {
+            const uid = auth.currentUser?.uid;
+            if (!uid) throw new Error("User not logged in");
 
-              const selectedItems = wardrobe.filter((w) =>
-                selectedIds.includes(w.id)
-              );
+            const selectedItems = wardrobe.filter((w) =>
+              selectedIds.includes(w.id)
+            );
 
-              await Promise.all(
-                selectedItems.map(async (w) => {
-                  await deleteImageIfOwned(w.imageUrl);
-                  await deleteDoc(doc(db, "users", uid, "wardrobeItems", w.id));
-                })
-              );
-            } catch (e) {
-              Alert.alert("Error", e instanceof Error ? e.message : String(e));
-              return;
+            await Promise.all(
+              selectedItems.map(async (w) => {
+                await deleteImageIfOwned(w.imageUrl);
+                await deleteDoc(doc(db, "users", uid, "wardrobeItems", w.id));
+              })
+            );
+          } catch (e) {
+            Alert.alert("Error", e instanceof Error ? e.message : String(e));
+            return;
+          }
+
+          // 2) Award XP and aggregate badges
+          try {
+            const newly = new Set<string>();
+            for (let i = 0; i < count; i++) {
+              const res = await awardXp("remove_item");
+              const badges = Array.isArray((res as any)?.newlyEarned)
+                ? (res as any).newlyEarned
+                : [];
+              badges.forEach((b: string) => newly.add(b));
             }
-
-            // 2) Award XP (one event per removed item), aggregate badges
-            try {
-              const newly = new Set<string>();
-              for (let i = 0; i < count; i++) {
-                // Server enforces daily cap; each call counts toward "Closet Curator"
-                const res = await awardXp("remove_item");
-                const badges = Array.isArray(res?.newlyEarned) ? res.newlyEarned : [];
-                badges.forEach((b: string) => newly.add(b));
-              }
-              showDeleteSnackWithBadges(count, Array.from(newly));
-            } catch {
-              // Even if XP call fails, items were deleted. Let user know.
-              showSnack(
-                count === 1
-                  ? "Deleted 1 item."
-                  : `Deleted ${count} items.`
-              );
-            }
-          },
+            showDeleteSnackWithBadges(count, Array.from(newly));
+          } catch {
+            showSnack(count === 1 ? "Deleted 1 item." : `Deleted ${count} items.`);
+          } finally {
+            clearSelection();
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
-  const atCap = !isPro && wardrobe.length >= FREE_LIMITS.wardrobeItems;
+  // ✅ Safe cap logic (doesn't crash if FREE_LIMITS missing)
+  const freeCap =
+    typeof (FREE_LIMITS as any)?.wardrobeItems === "number"
+      ? (FREE_LIMITS as any).wardrobeItems
+      : 25;
+
+  const atCap = !isPro && wardrobe.length >= freeCap;
 
   const handleAddItem = () => {
     if (atCap) {
       Alert.alert(
         "Upgrade Required",
-        `Free accounts can add up to ${FREE_LIMITS.wardrobeItems} wardrobe items. Upgrade to Pro for unlimited items.`,
+        `Free accounts can add up to ${freeCap} wardrobe items. Upgrade to Pro for unlimited items.`,
         [
-          {
-            text: "Go Pro",
-            onPress: () => navigation.navigate("Subscription"),
-          },
+          { text: "Go Pro", onPress: () => navigation.navigate("Subscription") },
           { text: "Cancel", style: "cancel" },
         ]
       );
@@ -423,13 +428,16 @@ export default function WardrobeScreen() {
     navigation.navigate("AddItem");
   };
 
-  // Only one bottom bar is visible at a time. Adjust List bottom padding accordingly.
+  // Only one bottom bar is visible at a time.
   const selectionActive = selectedIds.length > 0;
-  const baseBottomBarHeight = selectionActive ? 76 : 88; // approximate visible height without insets
-  const bottomBarTotalHeight = baseBottomBarHeight + insets.bottom; // include safe-area
+  const baseBottomBarHeight = selectionActive ? 76 : 92;
+  const bottomBarTotalHeight = baseBottomBarHeight + insets.bottom;
 
+  // ✅ IMPORTANT: give the list enough padding so it can scroll past:
+  // - SuggestedChangesPanel (in header)
+  // - the bottom action bar
   const listBottomPadding = useMemo(
-    () => t.spacing(2) + bottomBarTotalHeight,
+    () => t.spacing(2) + bottomBarTotalHeight + 10,
     [t, bottomBarTotalHeight]
   );
 
@@ -454,7 +462,6 @@ export default function WardrobeScreen() {
     );
   };
 
-  // ✅ Robust key extractor
   const keyExtractor = useCallback(
     (item: WardrobeItem, index: number) =>
       item?.id
@@ -463,7 +470,7 @@ export default function WardrobeScreen() {
     []
   );
 
-  // Pull-to-refresh
+  // Pull-to-refresh (doesn’t break subscription; just provides user feedback)
   const onRefresh = useCallback(async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
@@ -477,20 +484,18 @@ export default function WardrobeScreen() {
     }
   }, []);
 
-  return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: t.colors.background }}
-      // Keep edges off "bottom" because we manage it manually for absolute bars
-      edges={["top", "left", "right"]}
-    >
-      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-        <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
+  // ✅ Make Suggested Changes part of FlatList scroll (fixes “card doesn’t scroll”)
+  // ✅ Also: do NOT depend on auth.currentUser?.uid directly (it’s not stable for memo deps)
+  const uidForPanel = auth.currentUser?.uid;
 
-        {/* Guest banner (info only) */}
+  const ListHeader = useMemo(() => {
+    return (
+      <View style={{ paddingTop: t.spacing(1) }}>
+        {/* Guest banner */}
         {isGuest ? (
           <View
             style={{
-              marginHorizontal: isTablet ? t.spacing(4) : t.spacing(2),
+              marginHorizontal: horizontalPadding,
               marginTop: t.spacing(1),
               padding: t.spacing(1.25),
               borderRadius: t.radius.md,
@@ -500,11 +505,39 @@ export default function WardrobeScreen() {
             }}
           >
             <Text style={[t.textStyles.small, { color: t.colors.textPrimary }]}>
-              You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>. Create an account in Profile to sync
-              your wardrobe across devices.
+              You’re in <Text style={{ fontWeight: "700" }}>Guest Mode</Text>.
+              Create an account in Profile to sync your wardrobe across devices.
             </Text>
           </View>
         ) : null}
+
+        {/* Suggested Changes Panel (now scrolls with the list) */}
+        <View
+          style={{
+            marginHorizontal: horizontalPadding,
+            marginTop: t.spacing(2),
+            marginBottom: t.spacing(1),
+          }}
+        >
+          <SuggestedChangesPanel uid={uidForPanel} collapsedDefault={true} />
+        </View>
+      </View>
+    );
+  }, [
+    isGuest,
+    t,
+    horizontalPadding,
+    uidForPanel,
+  ]);
+
+  return (
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      // Keep edges off "bottom" because we manage it manually for absolute bars
+      edges={["top", "left", "right"]}
+    >
+      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+        <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
 
         <FlatList
           data={wardrobe}
@@ -512,10 +545,15 @@ export default function WardrobeScreen() {
           renderItem={renderItem}
           numColumns={numColumns}
           extraData={{ selectedIds, imgLoadingMap }}
+
+          // ✅ Header scrolls with list
+          ListHeaderComponent={ListHeader}
+          stickyHeaderIndices={[]}
+
           contentContainerStyle={{
             paddingHorizontal: horizontalPadding,
             paddingTop: t.spacing(1.5),
-            paddingBottom: listBottomPadding, // leaves room for the bottom bar + insets
+            paddingBottom: listBottomPadding,
             rowGap: gap,
             flexGrow: 1,
           }}
@@ -565,7 +603,6 @@ export default function WardrobeScreen() {
                 <PrimaryButton title="Add Item" onPress={handleAddItem} />
               </View>
             ) : (
-              // Initial fill space while first snapshot loads
               <View style={{ paddingTop: t.spacing(2) }} />
             )
           }
@@ -576,70 +613,79 @@ export default function WardrobeScreen() {
               tintColor={t.colors.textSecondary}
             />
           }
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews={false}
         />
 
         {/* Bottom actions — ONLY when nothing is selected */}
         {!selectionActive && (
           <View
+            pointerEvents="box-none"
             style={{
               position: "absolute",
               left: 0,
               right: 0,
               bottom: 0,
-              paddingHorizontal: horizontalPadding,
-              paddingTop: t.spacing(1.5),
-              // IMPORTANT: add safe-area bottom so it clears the Android navbar
-              paddingBottom: t.spacing(2) + insets.bottom,
-              backgroundColor: t.colors.white,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: withAlpha(t.colors.muted, 0.4),
             }}
           >
-            <PrimaryButton
-              title={atCap ? "Unlock Unlimited Wardrobe Items" : "Add Item"}
-              onPress={handleAddItem}
-            />
-            {!isPro && (
-              <Text
-                style={[
-                  t.textStyles.small,
-                  {
-                    color: t.colors.textSecondary,
-                    textAlign: "center",
-                    marginTop: t.spacing(1),
-                  },
-                ]}
-              >
-                {wardrobe.length} / {FREE_LIMITS.wardrobeItems} items
-              </Text>
-            )}
-            {atCap && (
-              <TouchableOpacity
-                onPress={() => navigation.navigate("Subscription")}
-                activeOpacity={0.85}
-                style={{
-                  marginTop: t.spacing(1),
-                  alignSelf: "center",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
+            <View
+              style={{
+                paddingHorizontal: horizontalPadding,
+                paddingTop: t.spacing(1.5),
+                paddingBottom: t.spacing(2) + insets.bottom,
+                backgroundColor: t.colors.white,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: withAlpha(t.colors.muted, 0.4),
+              }}
+            >
+              <PrimaryButton
+                title={atCap ? "Unlock Unlimited Wardrobe Items" : "Add Item"}
+                onPress={handleAddItem}
+              />
+
+              {!isPro && (
                 <Text
                   style={[
                     t.textStyles.small,
-                    { color: t.colors.primary, fontWeight: "600" },
+                    {
+                      color: t.colors.textSecondary,
+                      textAlign: "center",
+                      marginTop: t.spacing(1),
+                    },
                   ]}
                 >
-                  Go Pro for Unlimited Items
+                  {wardrobe.length} / {freeCap} items
                 </Text>
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={t.colors.primary}
-                />
-              </TouchableOpacity>
-            )}
+              )}
+
+              {atCap && (
+                <TouchableOpacity
+                  onPress={() => navigation.navigate("Subscription")}
+                  activeOpacity={0.85}
+                  style={{
+                    marginTop: t.spacing(1),
+                    alignSelf: "center",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <Text
+                    style={[
+                      t.textStyles.small,
+                      { color: t.colors.primary, fontWeight: "600" },
+                    ]}
+                  >
+                    Go Pro for Unlimited Items
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={t.colors.primary}
+                  />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         )}
 
@@ -653,7 +699,6 @@ export default function WardrobeScreen() {
               bottom: 0,
               paddingHorizontal: horizontalPadding,
               paddingTop: t.spacing(1.5),
-              // IMPORTANT: safe-area for Android/iOS bottom bars
               paddingBottom: t.spacing(1.5) + insets.bottom,
               backgroundColor: t.colors.white,
               borderTopWidth: StyleSheet.hairlineWidth,
@@ -671,15 +716,27 @@ export default function WardrobeScreen() {
             >
               {selectedIds.length} selected
             </Text>
-            <SecondaryButton
-              title="Delete Selected"
-              onPress={handleDeleteSelected}
-              style={{
-                backgroundColor: withAlpha(t.colors.danger, 0.12),
-                borderColor: withAlpha(t.colors.danger, 0.4),
-              }}
-              textStyle={{ color: t.colors.danger, fontWeight: "700" }}
-            />
+
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <SecondaryButton
+                title="Clear"
+                onPress={clearSelection}
+                style={{
+                  backgroundColor: withAlpha(t.colors.textSecondary, 0.08),
+                  borderColor: withAlpha(t.colors.muted, 0.4),
+                }}
+                textStyle={{ color: t.colors.textPrimary, fontWeight: "700" }}
+              />
+              <SecondaryButton
+                title="Delete"
+                onPress={handleDeleteSelected}
+                style={{
+                  backgroundColor: withAlpha(t.colors.danger, 0.12),
+                  borderColor: withAlpha(t.colors.danger, 0.4),
+                }}
+                textStyle={{ color: t.colors.danger, fontWeight: "700" }}
+              />
+            </View>
           </View>
         )}
       </View>

@@ -1,14 +1,14 @@
 // src/utils/analyzeImage.ts
 // Expo SDK 54: use the legacy shim so readAsStringAsync is supported without warnings.
 import * as FileSystem from "expo-file-system/legacy";
-import Constants from "expo-constants";
-import { askOpenAIVision } from "./openaiVisionFallback.ts";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../firebase.ts";
 
 interface VisionResponse {
   responses?: Array<{
     labelAnnotations?: Array<{
-      description: string;
-      score: number;
+      description?: string;
+      score?: number;
     }>;
     imagePropertiesAnnotation?: {
       dominantColors?: {
@@ -25,11 +25,24 @@ export type AnalyzeResult = {
   category: string;
   color: string;
   confidence: number; // 0..1
-  palette?: Array<{ name?: string; hex: string }>;
+  palette?: Array<{ name: string; hex: string }>;
 };
 
-// --- Clothing label normalization ---
+/* ------------------------ Small safety helpers ------------------------ */
+function safeString(v: unknown, fallback: string) {
+  const s = typeof v === "string" ? v : "";
+  const t = s.trim();
+  return t.length ? t : fallback;
+}
 
+function clamp01(n: unknown) {
+  const v = typeof n === "number" && Number.isFinite(n) ? n : 0;
+  if (v < 0) return 0;
+  if (v > 1) return 1;
+  return v;
+}
+
+/* ------------------- Clothing label normalization -------------------- */
 const clothingKeywords = [
   "shirt",
   "tshirt",
@@ -71,14 +84,18 @@ const normalizationMap: Record<string, string> = {
   "hooded jacket": "hoodie",
 };
 
-function normalizeCategory(raw: string): string {
-  const lower = (raw || "").toLowerCase().trim();
+function normalizeCategory(raw: unknown): string {
+  const lower = safeString(raw, "unknown").toLowerCase().trim();
   if (!lower) return "unknown";
   return normalizationMap[lower] || lower;
 }
 
-// --- Color helpers (map RGB to nearest CSS color name) ---
+function isClothingCategory(cat: string) {
+  const c = normalizeCategory(cat);
+  return clothingKeywords.includes(c);
+}
 
+/* -------------------- Color helpers (RGB -> name) -------------------- */
 const CSS_COLOR_HEX: Record<string, string> = {
   AliceBlue: "#F0F8FF",
   AntiqueWhite: "#FAEBD7",
@@ -228,8 +245,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 function clampByte(n?: number): number {
-  if (!Number.isFinite(n as number)) return 0;
-  const v = n as number;
+  const v = typeof n === "number" && Number.isFinite(n) ? n : 0;
   if (v < 0) return 0;
   if (v > 255) return 255;
   return v;
@@ -239,21 +255,22 @@ function rgbToHex(rgb: { red?: number; green?: number; blue?: number }): string 
   const r = clampByte(rgb.red);
   const g = clampByte(rgb.green);
   const b = clampByte(rgb.blue);
-
-  const rh = r.toString(16).padStart(2, "0");
-  const gh = g.toString(16).padStart(2, "0");
-  const bh = b.toString(16).padStart(2, "0");
-
-  // Always returns a valid 7-char hex like "#112233"
-  return `#${rh}${gh}${bh}`;
+  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b
+    .toString(16)
+    .padStart(2, "0")}`;
 }
 
 function colorDistance(a: [number, number, number], b: [number, number, number]) {
   return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 }
 
-function rgbToColorName(rgb: { red: number; green: number; blue: number }): string {
-  const input: [number, number, number] = [rgb.red, rgb.green, rgb.blue];
+function rgbToColorName(rgb: { red?: number; green?: number; blue?: number }): string {
+  const input: [number, number, number] = [
+    clampByte(rgb.red),
+    clampByte(rgb.green),
+    clampByte(rgb.blue),
+  ];
+
   let closestName = "Unknown";
   let minDist = Infinity;
 
@@ -268,128 +285,104 @@ function rgbToColorName(rgb: { red: number; green: number; blue: number }): stri
   return closestName;
 }
 
-// --- Main ---
-
+/* ------------------------------- Main ------------------------------- */
+/**
+ * IMPORTANT CHANGE:
+ * This function now NEVER throws. It always returns a safe result.
+ * That prevents UI crashes like: "Cannot read property 'toUpperCase' of undefined"
+ * when a screen assumes category/color exist.
+ */
 export async function analyzeImage(uri: string): Promise<AnalyzeResult> {
+  // Always return safe defaults if anything goes sideways.
+  const fallback: AnalyzeResult = {
+    category: "unknown",
+    color: "Unknown",
+    confidence: 0,
+    palette: [],
+  };
+
   try {
-    // Read image → base64 (keep literal to avoid enum typing issues)
+    if (!uri) return fallback;
+
     const base64 = await FileSystem.readAsStringAsync(uri, {
       encoding: "base64" as any,
     });
 
-    // Resolve Google Vision key from app config
-    const constantsAny = Constants as any;
-    const expoCfg = constantsAny.expoConfig ?? constantsAny.manifest;
-    const apiKey: string | undefined = expoCfg?.extra?.GOOGLE_VISION_API_KEY;
+    // 1) Google Vision via callable
+    const visionAnnotate = httpsCallable(functions, "visionAnnotate");
+    const visionRes = await visionAnnotate({ base64 });
+    const data: VisionResponse = (visionRes?.data ?? {}) as VisionResponse;
 
-    if (!apiKey) {
-      throw new Error("Google Vision API key not found in Constants.extra.");
-    }
-
-    // Build request
-    const body = {
-      requests: [
-        {
-          image: { content: base64 },
-          features: [
-            { type: "LABEL_DETECTION", maxResults: 10 },
-            { type: "IMAGE_PROPERTIES", maxResults: 1 },
-          ],
-        },
-      ],
-    };
-
-    // Call Vision
-    const resp = await fetch(
-      `https://vision.googleapis.com/v1/images:annotate?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }
-    );
-
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      throw new Error(text || `Vision API error: ${resp.status}`);
-    }
-
-    const data: VisionResponse = await resp.json();
     const first = data.responses?.[0] ?? {};
-    const labelAnn = first.labelAnnotations ?? [];
+    const labelAnn = Array.isArray(first.labelAnnotations) ? first.labelAnnotations : [];
 
-    // --- Category from labels (normalized) ---
     const clothingLabel = labelAnn.find((l) =>
-      clothingKeywords.includes(normalizeCategory(l.description))
+      isClothingCategory(normalizeCategory(l?.description))
     );
     const fallbackLabel = labelAnn[0];
 
     let category = normalizeCategory(
-      clothingLabel?.description || fallbackLabel?.description || "unknown"
+      clothingLabel?.description ?? fallbackLabel?.description ?? "unknown"
     );
-    let confidence = clothingLabel?.score ?? fallbackLabel?.score ?? 0;
 
-    // If low/unclear, ask OpenAI vision to guess a clothing category
-    const isKnown = clothingKeywords.includes(category);
-    if (!isKnown || confidence < 0.5) {
+    let confidence = clamp01(clothingLabel?.score ?? fallbackLabel?.score ?? 0);
+
+    // 2) OpenAI fallback via callable (NO OpenAI in the client)
+    // Only use this if Vision isn't confident OR not in our known list.
+    const known = isClothingCategory(category);
+    if (!known || confidence < 0.5) {
       try {
-        const guess = await askOpenAIVision(base64);
-        if (guess) {
+        const openaiVisionGuess = httpsCallable(functions, "openaiVisionGuess");
+        const guessRes = await openaiVisionGuess({ base64 });
+        const guess = (guessRes?.data as any)?.category;
+
+        if (typeof guess === "string" && guess.trim().length) {
           category = normalizeCategory(guess);
+          // keep the higher of the two confidences (don't reduce)
           confidence = Math.max(confidence, 0.9);
         }
       } catch (e) {
-        // Non-fatal; keep Google result
-        console.warn("[analyzeImage] OpenAI fallback failed:", e);
+        console.warn("[analyzeImage] openaiVisionGuess callable failed:", e);
       }
     }
 
-    // --- Dominant color + palette ---
+    // Palette / dominant color
     const dom =
-      first.imagePropertiesAnnotation?.dominantColors?.colors ?? [];
+      first.imagePropertiesAnnotation?.dominantColors?.colors &&
+      Array.isArray(first.imagePropertiesAnnotation?.dominantColors?.colors)
+        ? first.imagePropertiesAnnotation?.dominantColors?.colors
+        : [];
 
+    const palette: Array<{ name: string; hex: string }> = [];
     let color = "Unknown";
-    const palette: Array<{ name?: string; hex: string }> = [];
 
-    if (dom && dom.length > 0) {
-      // Make sure each entry is safe
+    if (dom.length > 0) {
       for (const c of dom.slice(0, 8)) {
         const rgb = {
-          red: c?.color?.red ?? 0,
-          green: c?.color?.green ?? 0,
-          blue: c?.color?.blue ?? 0,
+          red: c?.color?.red,
+          green: c?.color?.green,
+          blue: c?.color?.blue,
         };
-        const hex = rgbToHex(rgb); // always returns a valid hex string
-        const name = rgbToColorName({
-          red: rgb.red,
-          green: rgb.green,
-          blue: rgb.blue,
-        });
-        palette.push({ name, hex });
+        const hex = rgbToHex(rgb);
+        const name = rgbToColorName(rgb);
+        palette.push({ name: safeString(name, "Unknown"), hex });
       }
 
+      // Use top dominant for "main" color
       const top = dom[0]?.color;
-      if (top) {
-        const topRgb = {
-          red: top.red ?? 0,
-          green: top.green ?? 0,
-          blue: top.blue ?? 0,
-        };
-        color = rgbToColorName(topRgb);
-      }
+      color = rgbToColorName(top ?? { red: 0, green: 0, blue: 0 });
+      color = safeString(color, "Unknown");
     }
 
+    // Final hard guarantees (never undefined)
     return {
-      category,
-      color,
-      confidence,
+      category: safeString(category, "unknown"),
+      color: safeString(color, "Unknown"),
+      confidence: clamp01(confidence),
       palette,
     };
-  } catch (err: any) {
-    const msg =
-      typeof err?.message === "string"
-        ? err.message
-        : "Image analysis failed. Please try another photo.";
-    throw new Error(msg);
+  } catch (err) {
+    console.warn("[analyzeImage] failed:", err);
+    return fallback;
   }
 }

@@ -539,6 +539,20 @@ export default function ProfileSetupScreen({ navigation }: Props) {
             {/* ===================== */}
             {/* Style Profile Section */}
             {/* ===================== */}
+            <Text
+              style={[
+                theme.textStyles.small,
+                {
+                  color: theme.colors.textSecondary,
+                  marginBottom: theme.spacing(1),
+                },
+              ]}
+            >
+              Your style profile shapes color, fit, and (optionally) weather-based
+              outfit suggestions. You can turn weather filtering on or off anytime
+              from the Outfit Suggestions screen.
+            </Text>
+
             {/* Skin Tone */}
             <Text
               style={[

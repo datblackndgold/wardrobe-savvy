@@ -1,10 +1,11 @@
 // src/utils/matching.ts
 /**
- * Wardrobe Savvy — Matching Engine (v2)
- * -------------------------------------
+ * Wardrobe Savvy — Matching Engine (v2.1)
+ * ---------------------------------------
  * - Keeps your existing types, exports, and OpenAI embedding integration.
  * - Safer scoring (no NaN), better color logic, and stricter combo building.
  * - Learns user taste from history by occasion vector (if likes are recorded).
+ * - Weather is OPTIONAL and applied as a *soft* preference (no hard bans).
  *
  * Output: Array of outfit combos (2–5 items) where each item is augmented with a unified `score` (0–1).
  */
@@ -217,47 +218,94 @@ const occasionMap: Record<string, string> = {
   casual: "casual",
   everyday: "casual",
   lounge: "casual",
+  errands: "casual",
+  brunch: "casual",
+  coffee: "casual",
+  weekend: "casual",
+  school: "casual",
+
   work: "work",
   office: "work",
   business: "work",
   meeting: "work",
+  interview: "work",
+
   formal: "formal",
   wedding: "formal",
   gala: "formal",
+  cocktail: "formal",
+
   date: "date",
   nightlife: "date",
+  "night out": "date",
+  club: "date",
+  bar: "date",
   party: "date",
+
   gym: "athleisure",
   workout: "athleisure",
   training: "athleisure",
+
   travel: "travel",
   flight: "travel",
-  weekend: "casual",
-  school: "casual",
+  airport: "travel",
 };
 
 // Weather synonyms to normalize user inputs
+// NOTE: We map OpenWeather "main" values into soft buckets ("mild", "rainy", etc.)
+// so weather stays a *nudge*, not a hard rule.
 const weatherMap: Record<string, string> = {
   hot: "hot",
   warm: "warm",
   mild: "mild",
   cool: "cool",
   cold: "cold",
+
   rainy: "rainy",
   rain: "rainy",
+  storm: "rainy",
+  storms: "rainy",
+  thunderstorm: "rainy",
+  drizzle: "rainy",
+  mist: "rainy",
+  fog: "rainy",
+
   snow: "cold",
   snowy: "cold",
+  hail: "cold",
+
   humid: "warm",
   windy: "cool",
+  wind: "cool",
+
+  clear: "mild",
+  sunny: "warm",
+  sun: "warm",
+  clouds: "mild",
+  cloudy: "mild",
+  overcast: "cool",
 };
 
-// Body type synonyms (lightly used; hook for future)
+// Body type synonyms (expanded)
 const bodyMap: Record<string, string> = {
   athletic: "athletic",
   slim: "slim",
   average: "average",
   curvy: "curvy",
   plus: "plus",
+  "plus size": "plus",
+  petite: "petite",
+  tall: "tall",
+  "slim thick": "curvy",
+  "broad shoulders": "athletic",
+  pear: "curvy",
+  "pear-shaped": "curvy",
+  hourglass: "curvy",
+  rectangle: "slim",
+  "inverted triangle": "athletic",
+  "ectomorph (lean)": "slim",
+  "mesomorph (muscular)": "athletic",
+  "endomorph (curvy)": "curvy",
 };
 
 // ---------- Helper Functions ----------
@@ -321,7 +369,7 @@ function normalizeColorFamily(raw: string | undefined): string {
   for (const fam in COLOR_FAMILIES) {
     if (COLOR_FAMILIES[fam].includes(c)) return fam;
   }
-  // try loose contains
+  // try loose contains (e.g., "hot pink" → Pink)
   for (const fam in COLOR_FAMILIES) {
     if (COLOR_FAMILIES[fam].some((s) => c.includes(s))) return fam;
   }
@@ -486,7 +534,9 @@ function occasionFit(items: WardrobeItem[], occasion?: string): number {
   return hits / seen;
 }
 
-/** Weather fitness (0..1) using simple heuristics + item attributes. */
+/** Weather fitness (0..1) using simple heuristics + item attributes.
+ *  NOTE: This is a *soft* preference; it never hard-filters outfits.
+ */
 function weatherFit(items: WardrobeItem[], weather?: string): number {
   if (!weather) return 0.6;
 
@@ -504,10 +554,10 @@ function weatherFit(items: WardrobeItem[], weather?: string): number {
     const penalties = items.filter((i) => i.weight === "heavy" || i.insulated).length;
     const rewards = items.filter(warmish).length;
     score = Math.max(0.2, 0.5 + rewards * 0.12 - penalties * 0.18);
-  } else if (weather === "mild" || weather === "windy") {
+  } else if (weather === "mild" || weather === "windy" || weather === "cool") {
     const rewards = items.filter((i) => i.weight !== "heavy").length;
     score = Math.min(1, 0.6 + rewards * 0.06);
-  } else if (weather === "cool" || weather === "cold") {
+  } else if (weather === "cold") {
     const rewards = (hasOuter ? 0.2 : 0) + items.filter(coldish).length * 0.12;
     score = Math.min(1, 0.55 + rewards);
   } else if (weather === "rainy") {
@@ -713,31 +763,6 @@ export async function suggestOutfits(
       const catSet = new Set(combo.map((i) => i.category.toLowerCase()));
       if (catSet.size < combo.length) return [];
 
-      // Season/weather strict sanity
-      const isCold =
-        season === "Winter" || (nWeather && nWeather.includes("cold"));
-      const isHot =
-        season === "Summer" ||
-        (nWeather && (nWeather.includes("hot") || nWeather.includes("warm")));
-
-      if (
-        isCold &&
-        combo.some((i) =>
-          ["shorts", "skirt", "mini skirt", "board shorts", "cycling shorts"].includes(
-            i.category.toLowerCase()
-          )
-        )
-      )
-        return [];
-
-      if (
-        isHot &&
-        combo.some((i) =>
-          ["coat", "parka", "overcoat", "puffer"].includes(i.category.toLowerCase())
-        )
-      )
-        return [];
-
       // --------- Color Harmony (strong weight) ---------
       const harmony = colorCompatibilityScore(combo.map((i) => i.color)); // 0..1
 
@@ -807,6 +832,32 @@ export async function suggestOutfits(
       // Penalties
       let penalty = 1.0;
 
+      // Seasonal / weather soft penalty (instead of hard bans)
+      const isColdWeather =
+        nWeather === "cold" ||
+        nWeather === "cool" ||
+        (!nWeather && season === "Winter");
+      const isHotWeather =
+        nWeather === "hot" ||
+        nWeather === "warm" ||
+        (!nWeather && season === "Summer");
+
+      const hasBareLegs = combo.some((i) =>
+        ["shorts", "skirt", "mini skirt", "board shorts", "cycling shorts"].includes(
+          i.category.toLowerCase()
+        )
+      );
+      const hasHeavyOuter = combo.some((i) =>
+        ["coat", "parka", "overcoat", "puffer"].includes(i.category.toLowerCase())
+      );
+      const isDressyOccasion =
+        nOccasion === "formal" || nOccasion === "work" || nOccasion === "date";
+
+      // Cold but bare legs → nudge down, don't delete
+      if (isColdWeather && hasBareLegs) penalty *= 0.9;
+      // Very hot but heavy coat → nudge down *unless* it's a dressy event
+      if (isHotWeather && hasHeavyOuter && !isDressyOccasion) penalty *= 0.9;
+
       // Penalize very low confidence items
       if (minConf < 0.6) penalty *= 0.9;
       if (minConf < 0.5) penalty *= 0.85;
@@ -838,7 +889,7 @@ export async function suggestOutfits(
         Math.max(0, Math.min(1, minConf)) * 0.04;
 
       const safeScore = Number.isFinite(scoreRaw) ? scoreRaw : 0;
-      const finalScore = Math.max(0, Math.min(1, safeScore)) * penalty;
+      const finalScore = Math.max(0, Math.min(1, safeScore)) * penalty * shoesBonus * outerwearBonus;
 
       return combo.map((item) => ({
         ...item,

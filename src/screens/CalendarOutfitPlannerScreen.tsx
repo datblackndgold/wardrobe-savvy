@@ -63,6 +63,22 @@ import {
 const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 
+/** Local calendar day object type compatible with react-native-calendars */
+type CalDateObject = {
+  dateString: string;
+  day: number;
+  month: number;
+  year: number;
+  timestamp?: number;
+};
+
+type DayComponentProps = {
+  date: CalDateObject;
+  state: "disabled" | "today" | "current";
+  marking?: any;
+  onPress?: () => void;
+};
+
 type RouteParams = {
   onProUpgrade?: () => void;
 };
@@ -808,7 +824,7 @@ export default function CalendarOutfitPlannerScreen() {
 
   /* --------------------------- Month: custom day -------------------- */
   type RNDayProps = {
-    date: { dateString: string; day: number; month: number; year: number };
+    date: CalDateObject;
     state: "disabled" | "today" | "current";
     marking?: any;
     onPress?: () => void;
@@ -1141,7 +1157,7 @@ export default function CalendarOutfitPlannerScreen() {
                 setSelectedDate(day.dateString);
                 setDayModalVisible(true);
               }}
-              onMonthChange={(m) => {
+              onMonthChange={(m: CalDateObject) => {
                 const next = new Date(m.year, m.month - 1, 1);
                 setVisibleMonth(next);
               }}
@@ -1160,9 +1176,11 @@ export default function CalendarOutfitPlannerScreen() {
                 arrowColor: t.colors.primary,
               }}
               // 🎯 Custom month day cell with collage thumbnails
-              dayComponent={({ date, state, marking }) => (
-                <MonthDay date={date as any} state={state as any} marking={marking} />
-              )}
+              dayComponent={({
+                date,
+                state,
+                marking,
+              }: DayComponentProps) => <MonthDay date={date} state={state} marking={marking} />}
             />
           </View>
         ) : viewMode === "WEEK" ? (

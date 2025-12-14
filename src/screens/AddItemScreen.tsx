@@ -30,8 +30,8 @@ import {
   getDocs,
   Timestamp,
   serverTimestamp,
-  doc,          // 👈 NEW: needed for XP write
-  increment,    // 👈 NEW: needed for XP write
+  doc, // XP write
+  increment, // XP write
 } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
@@ -45,7 +45,7 @@ import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 
-// ▼▼▼ Budget Tracker fields UI
+// Budget Tracker fields UI
 import PurchaseFields, { PurchaseFieldsValue } from "../components/PurchaseFields.tsx";
 
 // ---------- Constants ----------
@@ -53,9 +53,13 @@ const categories: string[] = Object.values(categoryMap);
 
 // For picker media type (SDK compat)
 const MEDIA_IMAGES =
-  (ImagePicker as any).MediaType?.Images ?? ImagePicker.MediaTypeOptions.Images;
+  (ImagePicker as any).MediaType?.Images ?? (ImagePicker as any).MediaTypeOptions?.Images;
 
 // ---------- Helpers ----------
+function safeUpper(s?: string) {
+  return typeof s === "string" ? s.toUpperCase() : "";
+}
+
 function fuzzyMap(val: string, map: Record<string, string>): string {
   if (!val) return "";
   const key = val.replace(/[\s\-]/g, "").toLowerCase();
@@ -64,6 +68,7 @@ function fuzzyMap(val: string, map: Record<string, string>): string {
   for (const v of Object.values(map)) if ((v as string).toLowerCase() === key) return v as string;
   return "";
 }
+
 function getEditDistance(a: string, b: string): number {
   if (!a || !b) return 99;
   const matrix = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
@@ -79,6 +84,7 @@ function getEditDistance(a: string, b: string): number {
   }
   return matrix[a.length][b.length];
 }
+
 function suggestLikely(val: string, pool: string[]): string[] {
   const valL = (val || "").toLowerCase();
   if (!valL) return [];
@@ -89,20 +95,23 @@ function suggestLikely(val: string, pool: string[]): string[] {
       getEditDistance(valL, c.toLowerCase()) <= 2
   );
 }
+
 function ambiguousCategory(raw: string, mapped: string, conf: number | null): boolean {
   return (
     !mapped ||
     (conf !== null && conf < 0.7) ||
-    ["balance", "sleeve", "clothing", "textile"].includes(raw?.toLowerCase?.())
+    ["balance", "sleeve", "clothing", "textile"].includes((raw || "").toLowerCase?.())
   );
 }
+
 function ambiguousColor(raw: string, mapped: string, conf: number | null): boolean {
   return (
     !mapped ||
     (conf !== null && conf < 0.7) ||
-    ["textile", "linen", "material"].includes(raw?.toLowerCase?.())
+    ["textile", "linen", "material"].includes((raw || "").toLowerCase?.())
   );
 }
+
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -111,9 +120,11 @@ function withAlpha(hex: string, alpha: number) {
   const b = parseInt(m[3], 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
 function normalizeHex(input: string): string | null {
   if (!input) return null;
   let v = input.trim();
+  if (!v) return null;
   if (v[0] !== "#") v = `#${v}`;
   const short = /^#([0-9a-f]{3})$/i;
   const long = /^#([0-9a-f]{6})$/i;
@@ -124,6 +135,7 @@ function normalizeHex(input: string): string | null {
   if (long.test(v)) return v.toUpperCase();
   return null;
 }
+
 /** pick first suggestion if high confidence or only one option */
 function pickBest(conf: number | null, suggestions: string[]): string {
   if (!suggestions?.length) return "";
@@ -131,6 +143,7 @@ function pickBest(conf: number | null, suggestions: string[]): string {
   if (suggestions.length === 1) return suggestions[0];
   return "";
 }
+
 // Auto-contrast text (for color chips)
 function contrastText(hex?: string) {
   const h = normalizeHex(hex || "");
@@ -141,9 +154,11 @@ function contrastText(hex?: string) {
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return luminance > 160 ? "#000" : "#fff";
 }
+
 function eq(a?: string, b?: string) {
   return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
 }
+
 function logStorageError(e: any) {
   try {
     console.log("[Storage] code:", e?.code);
@@ -153,6 +168,7 @@ function logStorageError(e: any) {
     console.log("[Storage] customData:", e?.customData);
   } catch {}
 }
+
 // —— Visual helpers for grid overlay
 function gridLineStyle() {
   return {
@@ -175,7 +191,7 @@ function gridDotStyle() {
 
 // Try to infer a safe image contentType based on URI (for Storage rule allow-list)
 function inferImageContentType(uri: string, fallback = "image/jpeg"): string {
-  const u = uri.toLowerCase();
+  const u = (uri || "").toLowerCase();
   if (u.endsWith(".jpg") || u.endsWith(".jpeg")) return "image/jpeg";
   if (u.endsWith(".png")) return "image/png";
   if (u.endsWith(".webp")) return "image/webp";
@@ -263,7 +279,7 @@ export default function AddItemScreen() {
 
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
 
-  // ▼▼▼ purchase capture state
+  // purchase capture state
   const [purchase, setPurchase] = useState<PurchaseFieldsValue>({
     price: "",
     currency: "USD",
@@ -272,7 +288,7 @@ export default function AddItemScreen() {
     notes: "",
   });
 
-  // ▼▼▼ custom category sheet
+  // custom category sheet
   const [categorySheetVisible, setCategorySheetVisible] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -310,8 +326,10 @@ export default function AddItemScreen() {
         setIsPro(false);
         return;
       }
+
       const snap = await getDocs(collection(db, "users", uid, "wardrobeItems"));
       if (!mountedRef.current) return;
+
       setWardrobeCount(snap.size);
 
       // Cache for duplicate checks
@@ -364,7 +382,7 @@ export default function AddItemScreen() {
     setShowGrid(false);
     setHexInput("");
     setCategorySheetVisible(false);
-    // reset purchase fields too
+
     setPurchase({
       price: "",
       currency: "USD",
@@ -372,71 +390,79 @@ export default function AddItemScreen() {
       dateISO: new Date().toISOString().slice(0, 10),
       notes: "",
     });
+
     fadeAnim.setValue(0);
   }, [fadeAnim]);
 
-  const runAnalysis = useCallback(
-    async (uri: string) => {
-      setAnalyzing(true);
-      try {
-        const ai: any = await analyzeImage(uri);
-        const rawCat = ai.category || "";
-               const rawCol = ai.color || "";
-        const conf = ai.confidence ?? null;
+  const runAnalysis = useCallback(async (uri: string) => {
+    setAnalyzing(true);
+    try {
+      const ai: any = await analyzeImage(uri);
 
-        setAiRawCategory(rawCat);
-        setAiRawColor(rawCol);
-        setConfidence(conf);
+      const rawCat = typeof ai?.category === "string" ? ai.category : "";
+      const rawCol = typeof ai?.color === "string" ? ai.color : "";
+      const conf = typeof ai?.confidence === "number" ? ai.confidence : null;
 
-        // 1) try exact/fuzzy map
-        let mappedCategory = fuzzyMap(rawCat, categoryMap);
-        let mappedColor = fuzzyMap(rawCol, colorMap);
+      setAiRawCategory(rawCat);
+      setAiRawColor(rawCol);
+      setConfidence(conf);
 
-        // 2) fallback to suggestions
-        if (!mappedCategory) {
-          const sugCat = suggestLikely(rawCat, categories);
-          const best = pickBest(conf, sugCat);
-          if (best) mappedCategory = best;
-        }
-        if (!mappedColor) {
-          const sugCol = suggestLikely(rawCol, colorList);
-          const best = pickBest(conf, sugCol);
-          if (best) mappedColor = best;
-        }
+      // 1) try exact/fuzzy map
+      let mappedCategory = fuzzyMap(rawCat, categoryMap);
+      let mappedColor = fuzzyMap(rawCol, colorMap);
 
-        // 3) set UI states
-        if (mappedCategory) setCategory(mappedCategory);
-        if (mappedColor) {
-          setColor(mappedColor);
-          if (colorSwatchHex[mappedColor]) {
-            setHexInput(colorSwatchHex[mappedCategory].toUpperCase?.() ?? hexInput);
-            setHexInput(colorSwatchHex[mappedColor].toUpperCase());
-          }
-        }
-
-        // 4) Palette
-        if (Array.isArray(ai.palette)) {
-          const cleaned = ai.palette
-            .filter((p: any) => p && typeof p.hex === "string")
-            .slice(0, 8);
-          setAiPalette(cleaned);
-        } else {
-          // fallback palette from names
-          const fromName = suggestLikely(rawCol, colorList).slice(0, 6);
-          const popularBasics = ["Black", "White", "Gray", "Navy", "Beige", "Brown"].filter(
-            (n) => !fromName.includes(n)
-          );
-          const merged = [...fromName, ...popularBasics].slice(0, 8);
-          setAiPalette(merged.map((n) => ({ name: n, hex: colorSwatchHex[n] || "#888888" })));
-        }
-      } catch (e: any) {
-        Alert.alert("Image analysis failed", e?.message || String(e));
-      } finally {
-        if (mountedRef.current) setAnalyzing(false);
+      // 2) fallback to suggestions
+      if (!mappedCategory) {
+        const sugCat = suggestLikely(rawCat, categories);
+        const best = pickBest(conf, sugCat);
+        if (best) mappedCategory = best;
       }
-    },
-    []
-  );
+      if (!mappedColor) {
+        const sugCol = suggestLikely(rawCol, colorList);
+        const best = pickBest(conf, sugCol);
+        if (best) mappedColor = best;
+      }
+
+      // 3) set UI states (IMPORTANT: never setHexInput from category key)
+      if (mappedCategory) setCategory(mappedCategory);
+
+      if (mappedColor) {
+        setColor(mappedColor);
+
+        const sw = colorSwatchHex[mappedColor];
+        if (typeof sw === "string" && sw.length) {
+          setHexInput(safeUpper(sw));
+        }
+      }
+
+      // 4) Palette
+      if (Array.isArray(ai?.palette)) {
+        const cleaned = ai.palette
+          .filter((p: any) => p && typeof p.hex === "string")
+          .slice(0, 8);
+        setAiPalette(cleaned);
+      } else {
+        // fallback palette from names
+        const fromName = suggestLikely(rawCol, colorList).slice(0, 6);
+        const popularBasics = ["Black", "White", "Gray", "Navy", "Beige", "Brown"].filter(
+          (n) => !fromName.includes(n)
+        );
+        const merged = [...fromName, ...popularBasics].slice(0, 8);
+        setAiPalette(merged.map((n) => ({ name: n, hex: colorSwatchHex[n] || "#888888" })));
+      }
+
+      // Optional: if analysis basically failed, nudge user without blocking them
+      if ((conf ?? 0) <= 0) {
+        console.log("[AddItemScreen] analyzeImage returned low confidence; user may need manual picks");
+      }
+    } catch (e: any) {
+      // analyzeImage.ts now returns safe fallback and shouldn't throw,
+      // but keep this anyway in case something upstream throws.
+      Alert.alert("Image analysis failed", e?.message || String(e));
+    } finally {
+      if (mountedRef.current) setAnalyzing(false);
+    }
+  }, []);
 
   const pickImage = async () => {
     if (uploading || analyzing) return;
@@ -451,7 +477,8 @@ export default function AddItemScreen() {
       quality: 0.85,
     });
     if (!result.canceled) {
-      const uri = result.assets[0].uri;
+      const uri = result.assets?.[0]?.uri;
+      if (!uri) return;
       resetForm();
       setImage(uri);
       await runAnalysis(uri);
@@ -470,7 +497,8 @@ export default function AddItemScreen() {
       quality: 0.85,
     });
     if (!result.canceled) {
-      const uri = result.assets[0].uri;
+      const uri = result.assets?.[0]?.uri;
+      if (!uri) return;
       resetForm();
       setImage(uri);
       await runAnalysis(uri);
@@ -496,11 +524,15 @@ export default function AddItemScreen() {
     if (!finalCategory || !finalColor) {
       return { ok: false, finalCategory, finalColor };
     }
+
     if (finalCategory !== category) setCategory(finalCategory);
+
     if (finalColor !== color) {
       setColor(finalColor);
-      if (colorSwatchHex[finalColor]) setHexInput(colorSwatchHex[finalColor].toUpperCase());
+      const sw = colorSwatchHex[finalColor];
+      if (typeof sw === "string" && sw.length) setHexInput(safeUpper(sw));
     }
+
     return { ok: true, finalCategory, finalColor };
   }
 
@@ -564,7 +596,7 @@ export default function AddItemScreen() {
     return isValid && !atCap && !uploading && !analyzing;
   }, [isValid, atCap, uploading, analyzing]);
 
-  // ▼▼▼ helper to save initial purchase if user entered a valid price
+  // helper to save initial purchase if user entered a valid price
   const maybeSaveInitialPurchase = useCallback(
     async (uid: string, itemId: string, itemCategory: string) => {
       const priceNum = parseFloat(purchase.price);
@@ -728,7 +760,7 @@ export default function AddItemScreen() {
 
       await setDoc(docRef, { id: docRef.id }, { merge: true });
 
-      // ▼▼▼ initial purchase if price entered
+      // initial purchase if price entered
       await maybeSaveInitialPurchase(uid, docRef.id, ready.finalCategory);
 
       // ---- Award XP for adding an item ----
@@ -737,8 +769,8 @@ export default function AddItemScreen() {
         await setDoc(
           userRef,
           {
-            xp: increment(10),          // tweak XP value as you like
-            lastXpAt: serverTimestamp()
+            xp: increment(10), // tweak XP value as you like
+            lastXpAt: serverTimestamp(),
           },
           { merge: true }
         );
@@ -749,6 +781,7 @@ export default function AddItemScreen() {
       }
 
       if (!mountedRef.current) return;
+
       setAddSuccess(true);
       setWardrobeCount((count) => count + 1);
       setExistingItems((prev) => [
@@ -781,19 +814,14 @@ export default function AddItemScreen() {
 
   const suggestedCol = useMemo(
     () =>
-      ambiguousColor(aiRawColor, color, confidence)
-        ? suggestLikely(aiRawColor, colorList)
-        : [],
+      ambiguousColor(aiRawColor, color, confidence) ? suggestLikely(aiRawColor, colorList) : [],
     [aiRawColor, color, confidence]
   );
 
   const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
 
   return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: t.colors.background }}
-      edges={["top", "left", "right"]}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -832,8 +860,8 @@ export default function AddItemScreen() {
                   style={{ marginRight: t.spacing(1) }}
                 />
                 <Text style={[t.textStyles.body, { color: t.colors.textPrimary, flex: 1 }]}>
-                  You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}).
-                  Upgrade to add more items.
+                  You’ve reached the free limit ({wardrobeCount}/{FREE_LIMITS.wardrobeItems}). Upgrade
+                  to add more items.
                 </Text>
                 <PrimaryButton
                   title="Go Pro"
@@ -847,25 +875,15 @@ export default function AddItemScreen() {
 
             {/* Image actions */}
             <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
-              <PrimaryButton
-                title="📁 Pick from Gallery"
-                onPress={pickImage}
-                disabled={uploading || analyzing}
-              />
-              <PrimaryButton
-                title="📷 Take a Photo"
-                onPress={takePhoto}
-                disabled={uploading || analyzing}
-              />
+              <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
+              <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
             </View>
 
             {/* Validation tips (top-level) */}
             {!isValid && (
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!image && (
-                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
-                    Add a photo to continue.
-                  </Text>
+                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>Add a photo to continue.</Text>
                 )}
                 {!!image && (!category || !color) && (
                   <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
@@ -877,20 +895,9 @@ export default function AddItemScreen() {
 
             {/* AI activity inline */}
             {analyzing && (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  marginBottom: t.spacing(2),
-                }}
-              >
+              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
                 <ActivityIndicator />
-                <Text
-                  style={[
-                    t.textStyles.small,
-                    { color: t.colors.textSecondary, marginLeft: t.spacing(1) },
-                  ]}
-                >
+                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
                   Analyzing image…
                 </Text>
               </View>
@@ -918,18 +925,10 @@ export default function AddItemScreen() {
                       backgroundColor: withAlpha("#000", 0.05),
                     }}
                   />
+
                   {/* Rule-of-thirds grid overlay */}
                   {showGrid && (
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        bottom: 0,
-                      }}
-                    >
+                    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
                       {/* Vertical lines */}
                       <View style={[gridLineStyle(), { left: "33.33%" }]} />
                       <View style={[gridLineStyle(), { left: "66.66%" }]} />
@@ -962,24 +961,14 @@ export default function AddItemScreen() {
                       <View
                         style={[
                           gridDotStyle(),
-                          {
-                            left: "50%",
-                            top: "50%",
-                            transform: [{ translateX: -2 }, { translateY: -2 }],
-                          },
+                          { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] },
                         ]}
                       />
                     </View>
                   )}
                 </View>
 
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    marginTop: t.spacing(1),
-                  }}
-                >
+                <View style={{ flexDirection: "row", alignItems: "center", marginTop: t.spacing(1) }}>
                   <Switch
                     value={showGrid}
                     onValueChange={setShowGrid}
@@ -989,29 +978,15 @@ export default function AddItemScreen() {
                     }}
                     thumbColor={showGrid ? t.colors.primary : "#f4f3f4"}
                   />
-                  <Text
-                    style={[
-                      t.textStyles.small,
-                      { color: t.colors.textSecondary, marginLeft: 8 },
-                    ]}
-                  >
+                  <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
                     Show alignment grid
                   </Text>
                   <View style={{ flex: 1 }} />
-                  <SecondaryButton
-                    title="Retake"
-                    onPress={takePhoto}
-                    style={{ height: 40, paddingHorizontal: t.spacing(2) }}
-                  />
+                  <SecondaryButton title="Retake" onPress={takePhoto} style={{ height: 40, paddingHorizontal: t.spacing(2) }} />
                 </View>
 
                 {confidence !== null && (
-                  <Text
-                    style={[
-                      t.textStyles.small,
-                      { marginTop: t.spacing(1), color: t.colors.textSecondary },
-                    ]}
-                  >
+                  <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
                     AI confidence: {(confidence * 100).toFixed(1)}%
                   </Text>
                 )}
@@ -1023,16 +998,12 @@ export default function AddItemScreen() {
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!!aiRawColor && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI color:{" "}
-                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
+                    AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
                   </Text>
                 )}
                 {!!aiRawCategory && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI category:{" "}
-                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>
-                      {aiRawCategory}
-                    </Text>
+                    AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
                   </Text>
                 )}
               </View>
@@ -1041,16 +1012,7 @@ export default function AddItemScreen() {
             {/* Dominant Palette (from AI or fallback) */}
             {aiPalette.length > 0 && (
               <View style={{ marginBottom: t.spacing(2) }}>
-                <Text
-                  style={[
-                    t.textStyles.h3,
-                    {
-                      color: t.colors.textPrimary,
-                      fontWeight: "600",
-                      marginBottom: 6,
-                    },
-                  ]}
-                >
+                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
                   Suggested Palette
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -1059,16 +1021,18 @@ export default function AddItemScreen() {
                       key={`${p.hex}-${idx}`}
                       title={p.name ? `${p.name}` : p.hex}
                       onPress={() => {
+                        const hex = safeUpper(p.hex);
                         const knownName =
                           Object.keys(colorSwatchHex).find(
-                            (k) => colorSwatchHex[k].toUpperCase() === p.hex.toUpperCase()
+                            (k) => safeUpper(colorSwatchHex[k]) === hex
                           ) || "";
+
                         if (knownName) {
                           setColor(knownName);
-                          setHexInput(colorSwatchHex[knownName]);
+                          setHexInput(safeUpper(colorSwatchHex[knownName]));
                         } else {
                           setColor(p.name || "Custom");
-                          setHexInput(p.hex.toUpperCase());
+                          setHexInput(hex);
                         }
                       }}
                       style={{
@@ -1077,10 +1041,7 @@ export default function AddItemScreen() {
                         marginBottom: t.spacing(1),
                         borderColor: "transparent",
                       }}
-                      textStyle={{
-                        color: contrastText(p.hex),
-                        fontWeight: "700",
-                      }}
+                      textStyle={{ color: contrastText(p.hex), fontWeight: "700" }}
                     />
                   ))}
                 </View>
@@ -1090,16 +1051,7 @@ export default function AddItemScreen() {
             {/* Extra suggestions (name-based) */}
             {suggestedCol.length > 0 && (
               <View style={{ marginBottom: t.spacing(1) }}>
-                <Text
-                  style={[
-                    t.textStyles.h3,
-                    {
-                      color: t.colors.textPrimary,
-                      fontWeight: "600",
-                      marginBottom: 6,
-                    },
-                  ]}
-                >
+                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
                   Quick Picks
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -1109,7 +1061,7 @@ export default function AddItemScreen() {
                       title={col}
                       onPress={() => {
                         setColor(col);
-                        setHexInput((colorSwatchHex[col] || "#").toUpperCase());
+                        setHexInput(safeUpper(colorSwatchHex[col] || ""));
                       }}
                       style={{
                         backgroundColor: colorSwatchHex[col] || t.colors.background,
@@ -1117,10 +1069,7 @@ export default function AddItemScreen() {
                         marginBottom: t.spacing(1),
                         borderColor: "transparent",
                       }}
-                      textStyle={{
-                        color: contrastText(colorSwatchHex[col]),
-                        fontWeight: "700",
-                      }}
+                      textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
                     />
                   ))}
                 </View>
@@ -1128,27 +1077,15 @@ export default function AddItemScreen() {
             )}
 
             {/* Category Picker (custom sheet) */}
-            <Text
-              style={[
-                t.textStyles.h3,
-                {
-                  color: t.colors.textPrimary,
-                  fontWeight: "600",
-                  marginTop: t.spacing(2),
-                  marginBottom: 6,
-                },
-              ]}
-            >
+            <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
               Category
             </Text>
+
             <TouchableOpacity
               activeOpacity={0.85}
               onPress={() => {
                 if (!image) {
-                  Alert.alert(
-                    "Add a photo first",
-                    "Snap or pick a photo so we can match the category."
-                  );
+                  Alert.alert("Add a photo first", "Snap or pick a photo so we can match the category.");
                   return;
                 }
                 setCategorySheetVisible(true);
@@ -1165,50 +1102,22 @@ export default function AddItemScreen() {
                 opacity: image ? 1 : 0.6,
               }}
             >
-              <Text
-                style={{
-                  flex: 1,
-                  color: category
-                    ? t.colors.textPrimary
-                    : withAlpha(t.colors.textSecondary, 0.75),
-                }}
-              >
+              <Text style={{ flex: 1, color: category ? t.colors.textPrimary : withAlpha(t.colors.textSecondary, 0.75) }}>
                 {category || "Select Category"}
               </Text>
               <Ionicons name="chevron-down" size={18} color={t.colors.textPrimary} />
             </TouchableOpacity>
+
             {!category && !!image && (
-              <Text
-                style={[
-                  t.textStyles.small,
-                  { color: t.colors.danger, marginTop: 6 },
-                ]}
-              >
-                {validationErrors.category}
-              </Text>
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>{validationErrors.category}</Text>
             )}
 
             {/* Color Swatches */}
-            <Text
-              style={[
-                t.textStyles.h3,
-                {
-                  color: t.colors.textPrimary,
-                  fontWeight: "600",
-                  marginTop: t.spacing(2),
-                  marginBottom: 6,
-                },
-              ]}
-            >
+            <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
               Color
             </Text>
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                marginBottom: t.spacing(1),
-              }}
-            >
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: t.spacing(1) }}>
               {colorList.map((col) => {
                 const selected = color === col;
                 const bg = colorSwatchHex[col];
@@ -1218,7 +1127,7 @@ export default function AddItemScreen() {
                     title={selected ? `✓ ${col}` : col}
                     onPress={() => {
                       setColor(col);
-                      setHexInput((bg || "").toUpperCase());
+                      setHexInput(safeUpper(bg || ""));
                     }}
                     style={{
                       backgroundColor: bg,
@@ -1231,13 +1140,9 @@ export default function AddItemScreen() {
                 );
               })}
             </View>
+
             {!color && !!image && (
-              <Text
-                style={[
-                  t.textStyles.small,
-                  { color: t.colors.danger, marginBottom: t.spacing(1) },
-                ]}
-              >
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginBottom: t.spacing(1) }]}>
                 {validationErrors.color}
               </Text>
             )}
@@ -1253,23 +1158,17 @@ export default function AddItemScreen() {
                 padding: t.spacing(1.5),
               }}
             >
-              <Text
-                style={[
-                  t.textStyles.body,
-                  { color: t.colors.textPrimary, marginBottom: 6 },
-                ]}
-              >
+              <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginBottom: 6 }]}>
                 Or enter a HEX color
               </Text>
+
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <View
                   style={{
                     width: 36,
                     height: 36,
                     borderRadius: 6,
-                    backgroundColor: hexIsValid
-                      ? (normalizeHex(hexInput) as string)
-                      : withAlpha("#000", 0.06),
+                    backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
                     borderWidth: StyleSheet.hairlineWidth,
                     borderColor: withAlpha(t.colors.muted, 0.3),
                     marginRight: 8,
@@ -1306,38 +1205,23 @@ export default function AddItemScreen() {
                     setColor("Custom");
                     setHexInput(norm);
                   }}
-                  style={{
-                    marginLeft: 8,
-                    height: 44,
-                    paddingHorizontal: 12,
-                    borderRadius: 10,
-                  }}
+                  style={{ marginLeft: 8, height: 44, paddingHorizontal: 12, borderRadius: 10 }}
                 />
               </View>
+
               {!hexIsValid && hexInput.length > 0 && (
-                <Text
-                  style={[
-                    t.textStyles.small,
-                    { color: t.colors.danger, marginTop: 6 },
-                  ]}
-                >
+                <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
                   Invalid HEX — try formats like #1A2B3C or #ABC
                 </Text>
               )}
             </View>
 
-            {/* ▼▼▼ Purchase fields (Budget Tracker) */}
+            {/* Purchase fields (Budget Tracker) */}
             <PurchaseFields value={purchase} onChange={setPurchase} showErrors />
 
             {/* Save */}
             <PrimaryButton
-              title={
-                uploading
-                  ? "Saving..."
-                  : canSave
-                  ? "💾 Save Item"
-                  : "Select photo, category & color"
-              }
+              title={uploading ? "Saving..." : canSave ? "💾 Save Item" : "Select photo, category & color"}
               onPress={handleSave}
               disabled={!canSave}
               style={{ marginTop: t.spacing(2), opacity: canSave ? 1 : 0.7 }}
@@ -1345,19 +1229,8 @@ export default function AddItemScreen() {
 
             {/* Success message */}
             {addSuccess && (
-              <Animated.View
-                style={{
-                  opacity: fadeAnim,
-                  alignItems: "center",
-                  marginTop: t.spacing(2),
-                }}
-              >
-                <Text
-                  style={[
-                    t.textStyles.body,
-                    { color: t.colors.success, marginBottom: t.spacing(1) },
-                  ]}
-                >
+              <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
+                <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
                   Item added!
                 </Text>
                 <SecondaryButton title="Add Another" onPress={resetForm} />
@@ -1404,34 +1277,13 @@ export default function AddItemScreen() {
                   }}
                 />
 
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    marginBottom: t.spacing(1),
-                  }}
-                >
-                  <Text
-                    style={[
-                      t.textStyles.h3,
-                      { flex: 1, color: t.colors.textPrimary, fontWeight: "700" },
-                    ]}
-                  >
+                <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(1) }}>
+                  <Text style={[t.textStyles.h3, { flex: 1, color: t.colors.textPrimary, fontWeight: "700" }]}>
                     Choose a category
                   </Text>
                   {category ? (
-                    <TouchableOpacity
-                      onPress={() => setCategory("")}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Text
-                        style={[
-                          t.textStyles.small,
-                          { color: t.colors.accent, fontWeight: "600" },
-                        ]}
-                      >
-                        Clear
-                      </Text>
+                    <TouchableOpacity onPress={() => setCategory("")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                      <Text style={[t.textStyles.small, { color: t.colors.accent, fontWeight: "600" }]}>Clear</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -1439,15 +1291,7 @@ export default function AddItemScreen() {
                 {/* Smart suggestions */}
                 {suggestedCat.length > 0 && (
                   <View style={{ marginBottom: t.spacing(1.5) }}>
-                    <Text
-                      style={[
-                        t.textStyles.small,
-                        {
-                          color: t.colors.textSecondary,
-                          marginBottom: 6,
-                        },
-                      ]}
-                    >
+                    <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginBottom: 6 }]}>
                       Smart picks based on the photo
                     </Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -1470,10 +1314,7 @@ export default function AddItemScreen() {
                   </View>
                 )}
 
-                <ScrollView
-                  showsVerticalScrollIndicator
-                  keyboardShouldPersistTaps="handled"
-                >
+                <ScrollView showsVerticalScrollIndicator keyboardShouldPersistTaps="handled">
                   {categories.map((catName) => {
                     const selected = catName === category;
                     return (
@@ -1496,22 +1337,14 @@ export default function AddItemScreen() {
                             t.textStyles.body,
                             {
                               flex: 1,
-                              color: selected
-                                ? t.colors.accent
-                                : t.colors.textPrimary,
+                              color: selected ? t.colors.accent : t.colors.textPrimary,
                               fontWeight: selected ? "700" : "400",
                             },
                           ]}
                         >
                           {catName}
                         </Text>
-                        {selected && (
-                          <Ionicons
-                            name="checkmark"
-                            size={18}
-                            color={t.colors.accent}
-                          />
-                        )}
+                        {selected && <Ionicons name="checkmark" size={18} color={t.colors.accent} />}
                       </TouchableOpacity>
                     );
                   })}

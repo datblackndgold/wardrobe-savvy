@@ -7,6 +7,10 @@ import "dotenv/config";
  * - Env via EXPO_PUBLIC_* variables
  * - Remote versioning for build numbers (EAS manages versionCode/buildNumber)
  * - Includes x86_64 ABI to preserve tester upgrade paths on Play
+ *
+ * SECURITY NOTE:
+ * - DO NOT put secret API keys in `extra`.
+ * - Anything in `extra` is bundled into the app binary and can be extracted.
  */
 
 export default {
@@ -37,8 +41,8 @@ export default {
           "This app saves captured or edited photos to your library.",
         NSLocationWhenInUseUsageDescription:
           "Wardrobe Savvy uses your location to fetch weather and suggest appropriate outfits.",
-        ITSAppUsesNonExemptEncryption: false
-      }
+        ITSAppUsesNonExemptEncryption: false,
+      },
     },
 
     android: {
@@ -46,7 +50,7 @@ export default {
       package: "com.bresolus.wardrobesavvy",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#ffffff"
+        backgroundColor: "#ffffff",
       },
       edgeToEdgeEnabled: true,
       googleServicesFile:
@@ -57,15 +61,15 @@ export default {
         "android.permission.READ_MEDIA_IMAGES",
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
       ],
       intentFilters: [
         {
           action: "VIEW",
           data: [{ scheme: "wardrobesavvy" }],
-          category: ["BROWSABLE", "DEFAULT"]
-        }
-      ]
+          category: ["BROWSABLE", "DEFAULT"],
+        },
+      ],
     },
 
     orientation: "portrait",
@@ -81,13 +85,13 @@ export default {
 
     // EAS Updates channel
     updates: {
-      url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539"
+      url: "https://u.expo.dev/344b8eee-6f5e-428b-b32e-ccf851778539",
     },
 
     splash: {
       image: "./assets/splash-icon.png",
       resizeMode: "contain",
-      backgroundColor: "#ffffff"
+      backgroundColor: "#ffffff",
     },
 
     plugins: [
@@ -103,8 +107,8 @@ export default {
           cameraPermission:
             "This app uses the camera to let you add clothes to your wardrobe.",
           savePhotosPermission:
-            "Allow Wardrobe Savvy to save photos to your library."
-        }
+            "Allow Wardrobe Savvy to save photos to your library.",
+        },
       ],
 
       // Notifications (required for native push)
@@ -118,10 +122,10 @@ export default {
             abiFilters: ["armeabi-v7a", "arm64-v8a", "x86_64"],
             minSdkVersion: 24,
             targetSdkVersion: 35,
-            compileSdkVersion: 35
-          }
-        }
-      ]
+            compileSdkVersion: 35,
+          },
+        },
+      ],
     ],
 
     web: { favicon: "./assets/favicon.png" },
@@ -130,36 +134,34 @@ export default {
       // Environment flag
       ENV: process.env.EXPO_PUBLIC_ENV || "development",
 
-      // AI / Vision
-      OPENAI_API_KEY: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
-      GOOGLE_VISION_API_KEY: process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY,
+      /**
+       * ✅ IMPORTANT:
+       * Removed OPENAI_API_KEY + GOOGLE_VISION_API_KEY
+       * These must be stored server-side only (Firebase Functions / Cloud Run).
+       */
 
       // Firebase (Web SDK key if you use it)
       FIREBASE_API_KEY: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
 
-      // RevenueCat
+      // RevenueCat (these are public SDK keys)
       REVENUECAT_ANDROID_API_KEY:
         process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY,
-      REVENUECAT_IOS_API_KEY:
-        process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
+      REVENUECAT_IOS_API_KEY: process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
 
-      // Weather
+      // Weather (not ideal client-side; can be moved server-side later)
       EXPO_PUBLIC_OPENWEATHER_API_KEY:
         process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
       OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
 
-      // Google OAuth Client IDs
-      GOOGLE_EXPO_CLIENT_ID:
-        process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID || "",
+      // Google OAuth Client IDs (safe to ship; these are not secret keys)
+      GOOGLE_EXPO_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID || "",
       GOOGLE_ANDROID_CLIENT_ID:
         process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "",
-      GOOGLE_IOS_CLIENT_ID:
-        process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "",
-      GOOGLE_WEB_CLIENT_ID:
-        process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "",
+      GOOGLE_IOS_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "",
+      GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "",
 
       // EAS project id (used by getExpoPushTokenAsync)
-      eas: { projectId: "344b8eee-6f5e-428b-b32e-ccf851778539" }
-    }
-  }
+      eas: { projectId: "344b8eee-6f5e-428b-b32e-ccf851778539" },
+    },
+  },
 };

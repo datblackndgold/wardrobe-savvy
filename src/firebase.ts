@@ -30,6 +30,7 @@ import {
   type FieldValue,
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
+import { getFunctions } from "firebase/functions"; // ✅ ADDED
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -86,12 +87,17 @@ try {
 export const auth: Auth = authInstance;
 
 /* ============================================================================
- * Firestore & Storage – REAL backends (no emulators at all)
+ * Firestore, Storage, Functions – REAL backends (no emulators at all)
  * ========================================================================== */
 export const db: Firestore = getFirestore(app);
 
 // Bind Storage to the default bucket from firebaseConfig.storageBucket
 export const storage = getStorage(app);
+
+// ✅ ADDED: Cloud Functions client (for httpsCallable)
+//export const functions = getFunctions(app);
+// If your functions are deployed to a non-default region, use:
+ export const functions = getFunctions(app, "us-central1");
 
 setTimeout(() => {
   console.log("[BOOT] projectId =", app.options.projectId);

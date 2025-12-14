@@ -16,12 +16,15 @@ const db = getFirestore();
 
 /* ------------------------------ Secrets -------------------------------- */
 const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY"); // set via `firebase functions:secrets:set OPENAI_API_KEY`
+const GOOGLE_VISION_API_KEY = defineSecret("GOOGLE_VISION_API_KEY"); // set via `firebase functions:secrets:set GOOGLE_VISION_API_KEY`
+
+const REGION = "us-central1";
 
 /* =========================================================================
  *                             AI CALLABLES (v2)
  * ========================================================================= */
 export const analyzeOnboarding = onCall(
-  { region: "us-central1", cors: true, secrets: [OPENAI_API_KEY] },
+  { region: REGION, cors: true, secrets: [OPENAI_API_KEY] },
   async (req) => {
     try {
       return await ai.analyzeOnboarding(req.data);
@@ -36,7 +39,7 @@ export const analyzeOnboarding = onCall(
 );
 
 export const embedAnswers = onCall(
-  { region: "us-central1", cors: true, secrets: [OPENAI_API_KEY] },
+  { region: REGION, cors: true, secrets: [OPENAI_API_KEY] },
   async (req) => {
     try {
       return await ai.embedAnswers(req.data);
@@ -51,7 +54,7 @@ export const embedAnswers = onCall(
 );
 
 export const generateTips = onCall(
-  { region: "us-central1", cors: true, secrets: [OPENAI_API_KEY] },
+  { region: REGION, cors: true, secrets: [OPENAI_API_KEY] },
   async (req) => {
     try {
       return await ai.generateTips(req.data);
@@ -61,6 +64,142 @@ export const generateTips = onCall(
         "failed-precondition",
         err?.message ?? "tips failed"
       );
+    }
+  }
+);
+
+/* =========================================================================
+ *                 IMAGE ANALYSIS (SECURE) — v2 callables
+ * =========================================================================
+ * Your app calls:
+ * - httpsCallable(functions, "visionAnnotate")  -> returns Google Vision JSON
+ * - httpsCallable(functions, "openaiVisionGuess") -> returns { guess }
+ *
+ * IMPORTANT:
+ * - Keys live ONLY here (server-side secrets).
+ * - Client NEVER uses Vision/OpenAI keys.
+ */
+
+export const visionAnnotate = onCall(
+  { region: REGION, cors: true, secrets: [GOOGLE_VISION_API_KEY] },
+  async (req) => {
+    const uid = req.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
+
+    const base64 = req.data?.base64 as string | undefined;
+    if (!base64 || typeof base64 !== "string") {
+      throw new HttpsError("invalid-argument", "Missing base64.");
+    }
+
+    // Guard: base64 can be huge
+    if (base64.length > 7_000_000) {
+      throw new HttpsError("invalid-argument", "Image too large.");
+    }
+
+    const body = {
+      requests: [
+        {
+          image: { content: base64 },
+          features: [
+            { type: "LABEL_DETECTION", maxResults: 10 },
+            { type: "IMAGE_PROPERTIES", maxResults: 1 },
+          ],
+        },
+      ],
+    };
+
+    const apiKey = GOOGLE_VISION_API_KEY.value();
+
+    try {
+      const resp = await fetch(
+        `https://vision.googleapis.com/v1/images:annotate?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      );
+
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => "");
+        logger.error("visionAnnotate failed", { status: resp.status, text });
+        throw new HttpsError(
+          "internal",
+          text || `Vision error: ${resp.status}`
+        );
+      }
+
+      return await resp.json();
+    } catch (err: any) {
+      logger.error("visionAnnotate exception", { err: String(err) });
+      throw new HttpsError("internal", err?.message ?? "Vision call failed");
+    }
+  }
+);
+
+export const openaiVisionGuess = onCall(
+  { region: REGION, cors: true, secrets: [OPENAI_API_KEY] },
+  async (req) => {
+    const uid = req.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
+
+    const base64 = req.data?.base64 as string | undefined;
+    if (!base64 || typeof base64 !== "string") {
+      throw new HttpsError("invalid-argument", "Missing base64.");
+    }
+
+    if (base64.length > 7_000_000) {
+      throw new HttpsError("invalid-argument", "Image too large.");
+    }
+
+    const apiKey = OPENAI_API_KEY.value();
+
+    // Strict category list (matches your clothingKeywords universe)
+    const prompt =
+      'Return ONLY one lowercase category from: shirt,tshirt,blouse,top,hoodie,jacket,coat,sweater,cardigan,dress,pants,jeans,shorts,skirt,leggings,sweatpants. If unsure: "unknown".';
+
+    try {
+      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                {
+                  type: "image_url",
+                  image_url: { url: `data:image/jpeg;base64,${base64}` },
+                },
+              ],
+            },
+          ],
+          max_tokens: 30,
+        }),
+      });
+
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => "");
+        logger.error("openaiVisionGuess failed", { status: resp.status, text });
+        throw new HttpsError(
+          "internal",
+          text || `OpenAI error: ${resp.status}`
+        );
+      }
+
+      const data: any = await resp.json();
+      const raw = data?.choices?.[0]?.message?.content ?? "";
+      const guess = String(raw).trim().toLowerCase();
+
+      return { guess: guess || "unknown" };
+    } catch (err: any) {
+      logger.error("openaiVisionGuess exception", { err: String(err) });
+      throw new HttpsError("internal", err?.message ?? "OpenAI call failed");
     }
   }
 );
@@ -78,7 +217,6 @@ type AwardXpResponse = {
   newlyEarned?: string[];
 };
 
-const REGION = "us-central1";
 const DAILY_CAP = 500;
 
 const XP_VALUES: Record<string, number> = {
@@ -180,7 +318,9 @@ export const awardXp = onCall(
 
       // Daily cap
       const dailySnap = await tx.get(dailyRef);
-      const usedToday = dailySnap.exists ? Number(dailySnap.get("total") || 0) : 0;
+      const usedToday = dailySnap.exists
+        ? Number(dailySnap.get("total") || 0)
+        : 0;
       const requested = XP_VALUES[type];
       const remainingBefore = Math.max(DAILY_CAP - usedToday, 0);
       const toApply = Math.min(requested, remainingBefore);

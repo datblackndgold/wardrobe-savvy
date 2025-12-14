@@ -24,7 +24,7 @@ import {
   Platform,
   ScrollView,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -48,7 +48,8 @@ import { awardXpRemoveItem } from "../utils/awardXp.ts";
 
 const Toast = require("react-native-toast-message").default;
 
-// ---------- Types ----------
+/* =============================== Types ================================== */
+
 type WardrobeItem = {
   id: string;
   imageUrl: string;
@@ -63,7 +64,7 @@ type SortKey = "createdAt" | "confidence" | "name";
 type SavedOutfit = {
   id: string;
 
-  // 2.0 fields:
+  // v2 fields:
   name?: string;
   items?: WardrobeItem[];
   tags?: string[];
@@ -79,13 +80,15 @@ type SavedOutfit = {
   title?: string;
 };
 
-// ---------- Responsive ----------
+/* ============================= Responsive =============================== */
+
 const screenWidth = Dimensions.get("window").width;
 const isTablet = screenWidth >= 768;
 const numColumns = isTablet ? 3 : 2;
 const PAGE_SIZE = 20;
 
-// ---------- Utils ----------
+/* ================================ Utils ================================= */
+
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -134,7 +137,43 @@ function toPct(conf?: number) {
 
 const seasons: Season[] = ["all", "spring", "summer", "fall", "winter"];
 
-// ---------- Small UI bits ----------
+/** robust image getter (future-proof if fields evolve) */
+function getItemImageUrl(it: any): string | undefined {
+  if (!it) return undefined;
+  return (
+    it.imageUrl ||
+    it.photoUrl ||
+    it.thumbnailUrl ||
+    it.uri ||
+    it.url ||
+    (Array.isArray(it.images) ? it.images[0] : undefined) ||
+    undefined
+  );
+}
+
+/** Build up to 4 preview images for an outfit (items[] preferred; legacy imageUrl fallback). */
+function getOutfitPreviewImages(o: SavedOutfit): string[] {
+  const urls: string[] = [];
+
+  // Prefer v2 items array
+  if (Array.isArray(o.items)) {
+    for (const it of o.items) {
+      const u = getItemImageUrl(it);
+      if (u) urls.push(u);
+    }
+  }
+
+  // Legacy fallback if items missing/empty
+  if (urls.length === 0 && o.imageUrl) {
+    urls.push(o.imageUrl);
+  }
+
+  // de-dupe, keep order, cap at 4
+  return Array.from(new Set(urls)).slice(0, 4);
+}
+
+/* ============================== Small UI ================================ */
+
 function PrimaryButton({
   label,
   onPress,
@@ -207,7 +246,8 @@ function DangerButton({
   );
 }
 
-// ---------- Header ----------
+/* =============================== Header ================================= */
+
 function Header({ count, onBack }: { count: number; onBack: () => void }) {
   const theme = useTheme();
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
@@ -266,7 +306,8 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
   );
 }
 
-// ---------- Tag Chip ----------
+/* ============================== Tag Chip ================================ */
+
 const TagChip = memo(function TagChip({
   text,
   active,
@@ -305,10 +346,12 @@ const TagChip = memo(function TagChip({
   );
 });
 
-// ---------- Card ----------
+/* =============================== Card =================================== */
+
 const OutfitCard = memo(function OutfitCard({
   item,
   selected,
+  selectionActive,
   onToggleSelect,
   onUnsave,
   onShare,
@@ -316,6 +359,7 @@ const OutfitCard = memo(function OutfitCard({
 }: {
   item: SavedOutfit;
   selected: boolean;
+  selectionActive: boolean;
   onToggleSelect: () => void;
   onUnsave: () => void;
   onShare: () => void;
@@ -323,14 +367,10 @@ const OutfitCard = memo(function OutfitCard({
 }) {
   const theme = useTheme();
   const CARD_IMAGE_HEIGHT = isTablet ? 220 : 180;
-  const [imgLoading, setImgLoading] = useState(true);
-  const [imgError, setImgError] = useState(false);
 
-  // choose a visual: 2.0 items grid > legacy single image
-  const primaryImage =
-    item.imageUrl || item.items?.[0]?.imageUrl || undefined;
-
+  const previewImages = useMemo(() => getOutfitPreviewImages(item), [item]);
   const confPct = toPct(item.confidence);
+  const itemCount = Array.isArray(item.items) ? item.items.length : undefined;
 
   return (
     <TouchableOpacity
@@ -356,6 +396,7 @@ const OutfitCard = memo(function OutfitCard({
       accessibilityLabel={item.name || item.title || "Saved outfit"}
       accessibilityHint="Tap to select."
     >
+      {/* Preview container */}
       <View
         style={{
           position: "relative",
@@ -366,22 +407,8 @@ const OutfitCard = memo(function OutfitCard({
           backgroundColor: withAlpha(theme.colors.muted, 0.2),
         }}
       >
-        {imgLoading && !imgError && (
-          <ActivityIndicator
-            style={{ position: "absolute", top: "45%", left: "45%" }}
-          />
-        )}
-        {primaryImage ? (
-          <Image
-            source={{ uri: primaryImage }}
-            onLoadEnd={() => setImgLoading(false)}
-            onError={() => {
-              setImgError(true);
-              setImgLoading(false);
-            }}
-            style={{ width: "100%", height: "100%", resizeMode: "cover" }}
-          />
-        ) : (
+        {/* 0 images */}
+        {previewImages.length === 0 ? (
           <View
             style={{
               flex: 1,
@@ -390,17 +417,52 @@ const OutfitCard = memo(function OutfitCard({
               justifyContent: "center",
             }}
           >
-            <Ionicons name="image" size={28} color={theme.colors.textSecondary} />
+            <Ionicons name="images-outline" size={28} color={theme.colors.textSecondary} />
           </View>
-        )}
+        ) : null}
 
+        {/* 1 image */}
+        {previewImages.length === 1 ? (
+          <Image
+            source={{ uri: previewImages[0] }}
+            style={{ width: "100%", height: "100%", resizeMode: "cover" }}
+          />
+        ) : null}
+
+        {/* 2–4 collage */}
+        {previewImages.length >= 2 ? (
+          <View style={{ width: "100%", height: "100%", flexDirection: "row", flexWrap: "wrap" }}>
+            {previewImages.map((u, i) => (
+              <Image
+                key={`${u}-${i}`}
+                source={{ uri: u }}
+                style={{
+                  width: "50%",
+                  height: "50%",
+                  resizeMode: "cover",
+                }}
+              />
+            ))}
+            {/* If we only have 2 or 3 images, fill the empty tile(s) */}
+            {previewImages.length === 2 ? (
+              <>
+                <View style={{ width: "50%", height: "50%", backgroundColor: withAlpha("#000000", 0.04) }} />
+                <View style={{ width: "50%", height: "50%", backgroundColor: withAlpha("#000000", 0.04) }} />
+              </>
+            ) : previewImages.length === 3 ? (
+              <View style={{ width: "50%", height: "50%", backgroundColor: withAlpha("#000000", 0.04) }} />
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* top-right badge: Selected / match */}
         {(selected || confPct != null) && (
           <View
             style={{
               position: "absolute",
               top: 8,
               right: 8,
-              backgroundColor: withAlpha("#000000", 0.4),
+              backgroundColor: withAlpha("#000000", 0.45),
               borderRadius: 16,
               paddingHorizontal: 8,
               paddingVertical: 4,
@@ -421,6 +483,25 @@ const OutfitCard = memo(function OutfitCard({
             ) : null}
           </View>
         )}
+
+        {/* bottom-left: item count */}
+        {typeof itemCount === "number" && itemCount > 0 ? (
+          <View
+            style={{
+              position: "absolute",
+              left: 8,
+              bottom: 8,
+              backgroundColor: withAlpha("#000000", 0.45),
+              borderRadius: 14,
+              paddingHorizontal: 8,
+              paddingVertical: 4,
+            }}
+          >
+            <Text style={[theme.textStyles.small, { color: theme.colors.white }]}>
+              {itemCount} item{itemCount === 1 ? "" : "s"}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <Text
@@ -445,94 +526,105 @@ const OutfitCard = memo(function OutfitCard({
         </View>
       )}
 
-      <View
-        style={{
-          marginTop: theme.spacing(1.25),
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: theme.spacing(1),
-        }}
-      >
-        <TouchableOpacity
-          onPress={onUnsave}
-          activeOpacity={0.85}
+      {/* Hide per-card actions when multi-select is active */}
+      {!selectionActive ? (
+        <View
           style={{
-            flex: 1,
-            height: 44,
-            borderRadius: theme.radius.md,
-            backgroundColor: withAlpha(theme.colors.danger, 0.12),
+            marginTop: theme.spacing(1.25),
+            flexDirection: "row",
+            justifyContent: "space-between",
             alignItems: "center",
-            justifyContent: "center",
+            gap: theme.spacing(1),
           }}
-          accessibilityRole="button"
-          accessibilityLabel="Unsave outfit"
         >
-          <Text
-            style={[
-              theme.textStyles.body,
-              { color: theme.colors.danger, fontWeight: "700" },
-            ]}
+          <TouchableOpacity
+            onPress={onUnsave}
+            activeOpacity={0.85}
+            style={{
+              flex: 1,
+              height: 44,
+              minWidth: 86,
+              borderRadius: theme.radius.md,
+              backgroundColor: withAlpha(theme.colors.danger, 0.12),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Unsave outfit"
           >
-            Unsave
-          </Text>
-        </TouchableOpacity>
+            <Text
+              numberOfLines={1}
+              style={[
+                theme.textStyles.body,
+                { color: theme.colors.danger, fontWeight: "700" },
+              ]}
+            >
+              Unsave
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={onShare}
-          activeOpacity={0.85}
-          style={{
-            flex: 1,
-            height: 44,
-            borderRadius: theme.radius.md,
-            backgroundColor: withAlpha(theme.colors.info, 0.12),
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Share outfit"
-        >
-          <Text
-            style={[
-              theme.textStyles.body,
-              { color: theme.colors.textPrimary, fontWeight: "700" },
-            ]}
+          <TouchableOpacity
+            onPress={onShare}
+            activeOpacity={0.85}
+            style={{
+              flex: 1,
+              height: 44,
+              borderRadius: theme.radius.md,
+              backgroundColor: withAlpha(theme.colors.info, 0.12),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Share outfit"
           >
-            Share
-          </Text>
-        </TouchableOpacity>
+            <Text
+              numberOfLines={1}
+              style={[
+                theme.textStyles.body,
+                { color: theme.colors.textPrimary, fontWeight: "700" },
+              ]}
+            >
+              Share
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={onEdit}
-          activeOpacity={0.85}
-          style={{
-            flex: 1,
-            height: 44,
-            borderRadius: theme.radius.md,
-            backgroundColor: withAlpha(theme.colors.primary, 0.12),
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Edit outfit"
-        >
-          <Text
-            style={[
-              theme.textStyles.body,
-              { color: theme.colors.primary, fontWeight: "700" },
-            ]}
+          <TouchableOpacity
+            onPress={onEdit}
+            activeOpacity={0.85}
+            style={{
+              flex: 1,
+              height: 44,
+              borderRadius: theme.radius.md,
+              backgroundColor: withAlpha(theme.colors.primary, 0.12),
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Edit outfit"
           >
-            Edit
-          </Text>
-        </TouchableOpacity>
-      </View>
+            <Text
+              numberOfLines={1}
+              style={[
+                theme.textStyles.body,
+                { color: theme.colors.primary, fontWeight: "700" },
+              ]}
+            >
+              Edit
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={{ height: 8 }} />
+      )}
     </TouchableOpacity>
   );
 });
 
-// ---------- Screen ----------
+/* ============================== Screen ================================== */
+
 export default function SavedOutfitsScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
   const [rows, setRows] = useState<SavedOutfit[]>([]);
@@ -558,7 +650,7 @@ export default function SavedOutfitsScreen() {
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Share capture refs
-  const shareRefs = useRef<Record<string, View | null>>({});
+  const shareRefs = useRef<Record<string, any>>({});
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
   const gap = isTablet ? theme.spacing(3) : theme.spacing(2);
@@ -570,7 +662,8 @@ export default function SavedOutfitsScreen() {
   const isGuest = !!auth.currentUser?.isAnonymous;
   const uid = auth.currentUser?.uid;
 
-  // -------- Base query helpers --------
+  /* -------------------------- Base query helpers ------------------------- */
+
   const savedCol = useMemo(() => {
     if (!uid) return null;
     return collection(db, "users", uid, "savedOutfits");
@@ -640,7 +733,8 @@ export default function SavedOutfitsScreen() {
     setRefreshing(false);
   }, [fetchFirst]);
 
-  // -------- Derived filter/search locally --------
+  /* ----------------------- Derived filter/search locally ----------------- */
+
   const visible = useMemo(() => {
     const s = search.trim().toLowerCase();
     return rows.filter((o) => {
@@ -670,7 +764,8 @@ export default function SavedOutfitsScreen() {
     return Array.from(bag).sort();
   }, [rows]);
 
-  // -------- Selection / bulk remove --------
+  /* ----------------------- Selection / bulk remove ----------------------- */
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -690,7 +785,7 @@ export default function SavedOutfitsScreen() {
         text2: "This outfit has been removed from your saved list.",
       });
 
-      // 🔥 XP for removing a saved outfit (cleanup behavior)
+      // XP (best-effort)
       try {
         const xpRes = await awardXpRemoveItem({
           screen: "SavedOutfitsScreen",
@@ -707,8 +802,7 @@ export default function SavedOutfitsScreen() {
         }
       } catch (xpErr: any) {
         console.log("[XP] remove_item(single) error:", xpErr);
-        const msg =
-          xpErr?.message || "Could not update XP for this action.";
+        const msg = xpErr?.message || "Could not update XP for this action.";
         Toast.show({
           type: "info",
           text1: "XP not added",
@@ -748,7 +842,7 @@ export default function SavedOutfitsScreen() {
                 text2: `Removed ${removedCount} saved outfit${removedCount > 1 ? "s" : ""}.`,
               });
 
-              // 🔥 XP for bulk remove cleanup
+              // XP (best-effort)
               try {
                 const xpRes = await awardXpRemoveItem({
                   screen: "SavedOutfitsScreen",
@@ -765,8 +859,7 @@ export default function SavedOutfitsScreen() {
                 }
               } catch (xpErr: any) {
                 console.log("[XP] remove_item(bulk) error:", xpErr);
-                const msg =
-                  xpErr?.message || "Could not update XP for this action.";
+                const msg = xpErr?.message || "Could not update XP for this action.";
                 Toast.show({
                   type: "info",
                   text1: "XP not added",
@@ -774,10 +867,7 @@ export default function SavedOutfitsScreen() {
                 });
               }
             } catch (e: any) {
-              Alert.alert(
-                "Error",
-                e?.message || "Unable to remove selected outfits."
-              );
+              Alert.alert("Error", e?.message || "Unable to remove selected outfits.");
             }
           },
         },
@@ -785,7 +875,8 @@ export default function SavedOutfitsScreen() {
     );
   };
 
-  // -------- Edit modal --------
+  /* ----------------------------- Edit modal ------------------------------ */
+
   const openEdit = useCallback((o: SavedOutfit) => {
     setEditData(o);
     setEditName(o.name || o.title || "");
@@ -822,7 +913,6 @@ export default function SavedOutfitsScreen() {
     try {
       setSavingEdit(true);
 
-      // Duplicate check (exclude same doc)
       const qDup = query(
         collection(db, "users", uid, "savedOutfits"),
         where("hash", "==", hash),
@@ -831,15 +921,11 @@ export default function SavedOutfitsScreen() {
       const snap = await getDocs(qDup);
       const dupHit = snap.docs.find((d) => d.id !== editData.id);
       if (dupHit) {
-        Alert.alert(
-          "Duplicate outfit",
-          "An outfit with the same items/tags/season already exists."
-        );
+        Alert.alert("Duplicate outfit", "An outfit with the same items/tags/season already exists.");
         setSavingEdit(false);
         return;
       }
 
-      // Update
       const ref = doc(db, "users", uid, "savedOutfits", editData.id);
       await updateDoc(ref, {
         name: newName,
@@ -848,7 +934,6 @@ export default function SavedOutfitsScreen() {
         hash,
       });
 
-      // Local state update
       setRows((prev) =>
         prev.map((p) =>
           p.id === editData.id
@@ -870,7 +955,8 @@ export default function SavedOutfitsScreen() {
     }
   }, [editData, uid, editName, editTags, editSeason, closeEdit]);
 
-  // -------- Share (capture card) --------
+  /* --------------------------- Share (capture) --------------------------- */
+
   const onShare = useCallback(async (o: SavedOutfit) => {
     const node = shareRefs.current[o.id];
     if (!node) {
@@ -894,10 +980,7 @@ export default function SavedOutfitsScreen() {
 
         const baseDir = FS.documentDirectory ?? FS.cacheDirectory ?? null;
         if (!baseDir || typeof FS.copyAsync !== "function") {
-          Alert.alert(
-            "Save not supported",
-            "Cannot access a writable directory on this platform."
-          );
+          Alert.alert("Save not supported", "Cannot access a writable directory on this platform.");
           return;
         }
 
@@ -910,7 +993,10 @@ export default function SavedOutfitsScreen() {
     }
   }, []);
 
-  // -------- Renderers --------
+  /* ----------------------------- Renderers ------------------------------- */
+
+  const selectionActive = selectedIds.length > 0;
+
   const renderItem = ({ item }: { item: SavedOutfit }) => {
     const selected = selectedIds.includes(item.id);
     return (
@@ -924,6 +1010,7 @@ export default function SavedOutfitsScreen() {
         <OutfitCard
           item={item}
           selected={selected}
+          selectionActive={selectionActive}
           onToggleSelect={() => toggleSelect(item.id)}
           onUnsave={() => handleUnsaveOne(item.id)}
           onShare={() => onShare(item)}
@@ -955,9 +1042,7 @@ export default function SavedOutfitsScreen() {
             }}
             onPress={fetchMore}
           >
-            <Text
-              style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}
-            >
+            <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}>
               Load more
             </Text>
           </TouchableOpacity>
@@ -965,6 +1050,8 @@ export default function SavedOutfitsScreen() {
       </View>
     );
   }, [hasMore, busyMore, fetchMore, theme]);
+
+  /* -------------------------------- UI ---------------------------------- */
 
   return (
     <SafeAreaView
@@ -994,7 +1081,7 @@ export default function SavedOutfitsScreen() {
           </View>
         ) : null}
 
-        {/* Controls: search / season / tags / sort */}
+        {/* Controls */}
         <View style={{ paddingHorizontal: H_PAD, paddingTop: theme.spacing(1.5) }}>
           <TextInput
             placeholder="Search by name or tag…"
@@ -1038,9 +1125,7 @@ export default function SavedOutfitsScreen() {
                     style={[
                       theme.textStyles.small,
                       {
-                        color: active
-                          ? theme.colors.textPrimary
-                          : theme.colors.textSecondary,
+                        color: active ? theme.colors.textPrimary : theme.colors.textSecondary,
                         fontWeight: active ? "700" : "500",
                       },
                     ]}
@@ -1051,7 +1136,7 @@ export default function SavedOutfitsScreen() {
               );
             })}
 
-            {/* Tag chips (multi-select) */}
+            {/* Tag chips */}
             {allTags.slice(0, 12).map((t) => {
               const active = selectedTags.includes(t);
               return (
@@ -1075,9 +1160,7 @@ export default function SavedOutfitsScreen() {
                     style={[
                       theme.textStyles.small,
                       {
-                        color: active
-                          ? theme.colors.textPrimary
-                          : theme.colors.textSecondary,
+                        color: active ? theme.colors.textPrimary : theme.colors.textSecondary,
                         fontWeight: active ? "700" : "500",
                       },
                     ]}
@@ -1108,14 +1191,12 @@ export default function SavedOutfitsScreen() {
                     style={[
                       theme.textStyles.small,
                       {
-                        color: active
-                          ? theme.colors.textPrimary
-                          : theme.colors.textSecondary,
+                        color: active ? theme.colors.textPrimary : theme.colors.textSecondary,
                         fontWeight: active ? "700" : "500",
                       },
                     ]}
                   >
-                    sort:{k}
+                    {`sort:${k}`}
                   </Text>
                 </TouchableOpacity>
               );
@@ -1133,14 +1214,12 @@ export default function SavedOutfitsScreen() {
           contentContainerStyle={{
             paddingHorizontal: H_PAD,
             paddingTop: theme.spacing(1.5),
-            paddingBottom: theme.spacing(12),
+            paddingBottom: (insets.bottom ?? 0) + (selectedIds.length > 0 ? 132 : 24),
             rowGap: gap,
             flexGrow: 1,
           }}
           columnWrapperStyle={
-            numColumns > 1
-              ? { justifyContent: "space-between", columnGap: gap }
-              : undefined
+            numColumns > 1 ? { justifyContent: "space-between", columnGap: gap } : undefined
           }
           ListEmptyComponent={
             !firstLoad ? (
@@ -1212,6 +1291,7 @@ export default function SavedOutfitsScreen() {
               bottom: 0,
               paddingHorizontal: H_PAD,
               paddingVertical: theme.spacing(1.5),
+              paddingBottom: (insets.bottom ?? 0) + theme.spacing(1.5),
               backgroundColor: theme.colors.white,
               borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: withAlpha(theme.colors.muted, 0.4),

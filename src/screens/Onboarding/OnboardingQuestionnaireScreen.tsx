@@ -130,6 +130,20 @@ const OnboardingQuestionnaireScreen = () => {
   // Local validity per-step to control Next button
   const [isValid, setIsValid] = useState<boolean>(false);
 
+  // Current question memo
+  const q: Question | undefined = useMemo(() => questions[step], [step]);
+
+  // Flag for "educational / info-only" step
+  const isEducational: boolean = useMemo(
+    () =>
+      q
+        ? (q as any).kind === "educational" ||
+          (q as any).type === "info" ||
+          (q as any).mode === "educational"
+        : false,
+    [q]
+  );
+
   // On first mount, mark started (for timing analytics)
   useEffect(() => {
     markStartedIfNeeded();
@@ -139,27 +153,34 @@ const OnboardingQuestionnaireScreen = () => {
 
   // Fire "step_view" analytics when step changes
   useEffect(() => {
-    const q = questions[step];
     if (q) {
-      analytics.onboarding_step_view?.({ step, id: q.id, type: (q as any).type });
+      analytics.onboarding_step_view?.({
+        step,
+        id: (q as any).id,
+        type: (q as any).type,
+        kind: (q as any).kind,
+      });
     }
-  }, [step]);
-
-  // Current question memo
-  const q: Question | undefined = useMemo(() => questions[step], [step]);
+  }, [step, q]);
 
   // When question changes, recompute default validity
   useEffect(() => {
     if (!q) return;
-    // Default: non-required considered valid until child reports validity
-    setIsValid(!q.required);
-  }, [q]);
+    // Educational steps are always "valid" (no input required)
+    if (isEducational) {
+      setIsValid(true);
+    } else {
+      // Default: non-required considered valid until child reports validity
+      setIsValid(!(q as any).required);
+    }
+  }, [q, isEducational]);
 
   // Handle answer change from QuestionCard/NumberField — NO auto-advance
   const handleChange = useCallback(
     (val: any) => {
-      if (!q) return;
-      updateAnswer(q.id, val);
+      if (!q || isEducational) return;
+
+      updateAnswer((q as any).id, val);
 
       const qType = ((q as any)?.type as string) || "";
       const value_kind =
@@ -172,16 +193,26 @@ const OnboardingQuestionnaireScreen = () => {
           : "single";
 
       analytics.onboarding_step_answer?.({
-        id: q.id,
+        id: (q as any).id,
         type: qType,
         value_kind,
       });
     },
-    [q, updateAnswer]
+    [q, updateAnswer, isEducational]
   );
 
   // Handle validity changes from QuestionCard
-  const handleValidity = useCallback((ok: boolean) => setIsValid(ok), []);
+  const handleValidity = useCallback(
+    (ok: boolean) => {
+      if (isEducational) {
+        // ignore validity from children on educational screens
+        setIsValid(true);
+      } else {
+        setIsValid(ok);
+      }
+    },
+    [isEducational]
+  );
 
   // Next button handler (manual only)
   const onNext = useCallback(() => {
@@ -227,12 +258,12 @@ const OnboardingQuestionnaireScreen = () => {
   }
 
   // --- NumberField override wiring ---
-  const useNumberField = shouldUseNumberField(q, step);
-  const currentValue = (answers as any)[q.id];
+  const useNumberField = !isEducational && shouldUseNumberField(q, step);
+  const currentValue = (answers as any)[(q as any).id];
 
   // Keep validity in sync for NumberField (required + within range)
   useEffect(() => {
-    if (!useNumberField) return;
+    if (!useNumberField || isEducational) return;
     const { min, max } = extractMinMaxStep(q as any);
     const n =
       typeof currentValue === "number"
@@ -244,15 +275,15 @@ const OnboardingQuestionnaireScreen = () => {
         : Number(currentValue);
 
     const ok =
-      !q.required ||
+      !(q as any).required ||
       (Number.isFinite(n) && n >= (min ?? -Infinity) && n <= (max ?? Infinity));
 
     setIsValid(ok);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useNumberField, currentValue, q?.required]);
+  }, [useNumberField, currentValue, (q as any)?.required, isEducational]);
 
   // Button label adapts on last step
-  const nextLabel = isLastStep ? "See my style plan" : "Next";
+  const nextLabel = isLastStep ? "See my style plan" : isEducational ? "Continue" : "Next";
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -281,21 +312,51 @@ const OnboardingQuestionnaireScreen = () => {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.cardWrap}>
-            {useNumberField ? (
+            {isEducational ? (
+              <>
+                <Text style={styles.educationTitle}>
+                  {String(
+                    (q as any).title ??
+                      (q as any).headline ??
+                      (q as any).prompt ??
+                      ""
+                  )}
+                </Text>
+                {(q as any).body || (q as any).description ? (
+                  <Text style={styles.educationBody}>
+                    {String(
+                      (q as any).body ??
+                        (q as any).description ??
+                        ""
+                    )}
+                  </Text>
+                ) : null}
+              </>
+            ) : useNumberField ? (
               <>
                 <NumberField
-  label={String((q as any).title ?? (q as any).prompt ?? "")}
-  value={typeof currentValue === "number" ? currentValue : undefined}
-  onChange={(n) => {
-    handleChange(n);
-    if (!q.required) setIsValid(true);
-  }}
-  {...extractMinMaxStep(q as any)}
-  {...inferAffixesFromTitle(String((q as any).title ?? (q as any).prompt ?? ""))}
-  placeholder="0"
-/>
+                  label={String(
+                    (q as any).title ?? (q as any).prompt ?? ""
+                  )}
+                  value={
+                    typeof currentValue === "number"
+                      ? currentValue
+                      : undefined
+                  }
+                  onChange={(n) => {
+                    handleChange(n);
+                    if (!(q as any).required) setIsValid(true);
+                  }}
+                  {...extractMinMaxStep(q as any)}
+                  {...inferAffixesFromTitle(
+                    String(
+                      (q as any).title ?? (q as any).prompt ?? ""
+                    )
+                  )}
+                  placeholder="0"
+                />
                 {(q as any).subtitle ? (
-                  <Text style={{ marginTop: 8, color: BRAND.subtext }}>
+                  <Text style={styles.subtitleText}>
                     {(q as any).subtitle}
                   </Text>
                 ) : null}
@@ -303,12 +364,19 @@ const OnboardingQuestionnaireScreen = () => {
             ) : (
               <QuestionCard
                 question={q}
-                value={(answers as any)[q.id]}
+                value={(answers as any)[(q as any).id]}
                 onChange={handleChange}
                 onValidityChange={handleValidity}
                 autofocus={(q as any).type === "shortText"}
               />
             )}
+
+            {/* Reason / "why we ask this" for normal questions */}
+            {!isEducational && (q as any).reason ? (
+              <Text style={styles.reasonText}>
+                {(q as any).reason}
+              </Text>
+            ) : null}
           </View>
 
           {/* Footer CTA */}
@@ -316,7 +384,10 @@ const OnboardingQuestionnaireScreen = () => {
             <Pressable
               onPress={onBack}
               hitSlop={HIT}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Back"
             >
@@ -327,16 +398,18 @@ const OnboardingQuestionnaireScreen = () => {
 
             <Pressable
               onPress={onNext}
-              disabled={q.required && !isValid}
+              disabled={(q as any).required && !isValid}
               hitSlop={HIT}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                q.required && !isValid && styles.primaryBtnDisabled,
-                pressed && !(q.required && !isValid) && styles.pressed,
+                (q as any).required && !isValid && styles.primaryBtnDisabled,
+                pressed &&
+                  !((q as any).required && !isValid) &&
+                  styles.pressed,
               ]}
               accessibilityRole="button"
               accessibilityLabel={nextLabel}
-              accessibilityState={{ disabled: q.required && !isValid }}
+              accessibilityState={{ disabled: (q as any).required && !isValid }}
             >
               <Text style={styles.primaryText}>{nextLabel}</Text>
             </Pressable>
@@ -345,7 +418,8 @@ const OnboardingQuestionnaireScreen = () => {
           {/* Progress hint */}
           <View style={styles.progressHint}>
             <Text style={styles.progressText}>
-              {Math.min(step + 1, total)} / {total} • {Math.round(progress * 100)}%
+              {Math.min(step + 1, total)} / {total} •{" "}
+              {Math.round(progress * 100)}%
             </Text>
           </View>
         </ScrollView>
@@ -373,6 +447,31 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
+  educationTitle: {
+    fontSize: 20,
+    fontWeight: Platform.select({ ios: "700", android: "700", default: "700" }),
+    color: BRAND.text,
+    marginBottom: 8,
+  },
+  educationBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: BRAND.subtext,
+  },
+
+  subtitleText: {
+    marginTop: 8,
+    color: BRAND.subtext,
+    fontSize: 13,
+  },
+
+  reasonText: {
+    marginTop: 12,
+    fontSize: 13,
+    lineHeight: 18,
+    color: BRAND.subtext,
+  },
+
   footer: {
     marginTop: 18,
     flexDirection: "row",
@@ -388,7 +487,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: Platform.select({ ios: 0.12, android: 0.2, default: 0.12 }) as number,
+    shadowOpacity: Platform.select({
+      ios: 0.12,
+      android: 0.2,
+      default: 0.12,
+    }) as number,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,
@@ -399,7 +502,11 @@ const styles = StyleSheet.create({
   primaryText: {
     color: "#FFFFFF",
     fontSize: 16,
-    fontWeight: Platform.select({ ios: "700", android: "700", default: "700" }),
+    fontWeight: Platform.select({
+      ios: "700",
+      android: "700",
+      default: "700",
+    }),
     letterSpacing: 0.2,
   },
 
@@ -416,7 +523,11 @@ const styles = StyleSheet.create({
   secondaryText: {
     color: BRAND.text,
     fontSize: 15,
-    fontWeight: Platform.select({ ios: "600", android: "600", default: "600" }),
+    fontWeight: Platform.select({
+      ios: "600",
+      android: "600",
+      default: "600",
+    }),
   },
 
   progressHint: {

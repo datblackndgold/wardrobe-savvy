@@ -24,6 +24,9 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
+// ✅ NEW: Suggested Changes panel (no loadItems/includeWeather props needed)
+import SuggestedChangesPanel from "../components/SuggestedChangesPanel.tsx";
+
 type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, "Home">;
 
 export default function HomeScreen() {
@@ -118,6 +121,17 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {/* ===== Suggested Changes Panel (Phase 1 ready) ===== */}
+        <View style={{ alignSelf: "stretch", marginBottom: t.spacing(4) }}>
+          <SuggestedChangesPanel
+            uid={auth.currentUser?.uid}
+            // collapsed by default on Home; you can set false if you want it open
+            collapsedDefault={true}
+            // For Phase 2 (weather), pass a forecast prop when you wire weather in
+            // forecast={yourForecastObject}
+          />
+        </View>
+
         {/* ===== Main Actions ===== */}
         <PrimaryButton
           title="👕 Add New Item"
@@ -191,7 +205,6 @@ export default function HomeScreen() {
         <PrimaryButton
           title={loading ? "Logging Out..." : "🚪 Logout"}
           onPress={handleLogout}
-          disabled={loading}
           style={{
             backgroundColor: t.colors.muted,
             alignSelf: "stretch",

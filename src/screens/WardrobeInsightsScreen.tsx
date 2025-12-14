@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { db, auth } from "../firebase.ts";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import Purchases from "react-native-purchases";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -166,9 +166,11 @@ export default function WardrobeInsightsScreen() {
       setLoading(true);
 
       try {
-        // Wardrobe: top-level /clothes but filtered by owner uid
-        const clothesQ = query(collection(db, "clothes"), where("uid", "==", uid));
-        const clothesSnap = await getDocs(clothesQ);
+        // ✅ Wardrobe items for this user:
+        //    /users/{uid}/wardrobeItems
+        const clothesSnap = await getDocs(
+          collection(db, "users", uid, "wardrobeItems")
+        );
         const clothes: WardrobeItem[] = [];
         clothesSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
@@ -180,9 +182,11 @@ export default function WardrobeInsightsScreen() {
           });
         });
 
-        // Usage logs: top-level /usageLogs filtered by owner uid
-        const logsQ = query(collection(db, "usageLogs"), where("uid", "==", uid));
-        const logsSnap = await getDocs(logsQ);
+        // ✅ Usage logs for this user:
+        //    /users/{uid}/usageLogs
+        const logsSnap = await getDocs(
+          collection(db, "users", uid, "usageLogs")
+        );
         const usage: UsageLog[] = [];
         logsSnap.forEach((docSnap) => {
           const data: any = docSnap.data();
