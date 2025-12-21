@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { auth } from '../firebase.ts';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { useTheme } from '../context/ThemeContext.tsx';
 
 export default function TestAuth() {
+  const t = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
 
@@ -17,14 +19,14 @@ export default function TestAuth() {
   }, []);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: t.colors.background }]}>
       {checking ? (
         <>
-          <ActivityIndicator size="large" color="#3887fd" />
-          <Text style={styles.text}>Checking auth status...</Text>
+          <ActivityIndicator size="large" color={t.colors.primary} />
+          <Text style={[styles.text, { color: t.colors.textPrimary }]}>Checking auth status...</Text>
         </>
       ) : (
-        <Text style={styles.text}>
+        <Text style={[styles.text, { color: t.colors.textPrimary }]}>
           {user ? `👤 Logged in as: ${user.email}` : '🔐 User is not logged in.'}
         </Text>
       )}
@@ -37,12 +39,10 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff',
     padding: 20,
   },
   text: {
     marginTop: 16,
     fontSize: 16,
-    color: '#333',
   },
 });

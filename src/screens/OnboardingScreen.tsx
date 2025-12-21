@@ -14,6 +14,18 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation } from "@react-navigation/native";
 import { auth, db } from "../firebase";
 import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { useTheme } from "../context/ThemeContext.tsx";
+import { SafeAreaView } from "react-native-safe-area-context";
+
+// Helper for alpha if needed, or stick to theme tokens
+function withAlpha(hex: string, alpha: number) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return `rgba(0,0,0,${alpha})`;
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 type StepKind = "single" | "number" | "currency";
 
@@ -63,6 +75,7 @@ function sanitizeDigits(v: string) {
 }
 
 export default function OnboardingScreen() {
+  const t = useTheme();
   const navigation = useNavigation<any>();
 
   const [stepIndex, setStepIndex] = useState(0);
@@ -136,7 +149,7 @@ export default function OnboardingScreen() {
           { merge: true }
         );
       }
-    } catch {}
+    } catch { }
     goHome();
   };
 
@@ -154,24 +167,24 @@ export default function OnboardingScreen() {
   const progress = Math.round(((stepIndex + 1) / STEPS.length) * 100);
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fff" />
+    <SafeAreaView style={[styles.container, { backgroundColor: t.colors.background }]} edges={["top", "bottom"]}>
+      <StatusBar barStyle="dark-content" backgroundColor={t.colors.background} />
 
       <Image source={require("../assets/logo.png")} style={styles.logo} />
 
-      <Text style={styles.title}>👋 Welcome to Wardrobe Savvy</Text>
-      <Text style={styles.subtitle}>Let’s personalize your experience.</Text>
+      <Text style={[t.textStyles.h2, { color: t.colors.textPrimary, textAlign: "center", fontWeight: "700" }]}>👋 Welcome to Wardrobe Savvy</Text>
+      <Text style={[t.textStyles.body, { color: t.colors.textSecondary, marginTop: 4, marginBottom: 16, textAlign: "center" }]}>Let’s personalize your experience.</Text>
 
       {/* Progress */}
-      <View style={styles.progressWrap}>
-        <View style={[styles.progressBar, { width: `${progress}%` }]} />
+      <View style={[styles.progressWrap, { backgroundColor: withAlpha(t.colors.muted, 0.2) }]}>
+        <View style={[styles.progressBar, { width: `${progress}%`, backgroundColor: t.colors.primary }]} />
       </View>
-      <Text style={styles.progressText}>
+      <Text style={[styles.progressText, { color: t.colors.textSecondary }]}>
         {stepIndex + 1} / {STEPS.length}
       </Text>
 
-      <View style={styles.card}>
-        <Text style={styles.question}>{step.question}</Text>
+      <View style={[styles.card, { backgroundColor: t.colors.cardBackground }]}>
+        <Text style={[styles.question, t.textStyles.h3, { color: t.colors.textPrimary }]}>{step.question}</Text>
 
         {/* SINGLE-SELECT */}
         {step.kind === "single" && (
@@ -181,11 +194,15 @@ export default function OnboardingScreen() {
               return (
                 <TouchableOpacity
                   key={opt}
-                  style={[styles.option, selected && styles.optionSelected]}
+                  style={[
+                    styles.option,
+                    { backgroundColor: t.colors.white, borderColor: t.colors.border },
+                    selected && { backgroundColor: withAlpha(t.colors.primary, 0.1), borderColor: t.colors.primary }
+                  ]}
                   onPress={() => onSelectOption(opt)}
                   activeOpacity={0.8}
                 >
-                  <Text style={[styles.optionText, selected && styles.optionTextSelected]}>{opt}</Text>
+                  <Text style={[styles.optionText, { color: t.colors.textPrimary }, selected && { color: t.colors.primary }]}>{opt}</Text>
                 </TouchableOpacity>
               );
             })}
@@ -194,32 +211,34 @@ export default function OnboardingScreen() {
 
         {/* NUMBER INPUT (e.g., hours) */}
         {step.kind === "number" && (
-          <View style={styles.inputRow}>
+          <View style={[styles.inputRow, { backgroundColor: t.colors.white, borderColor: t.colors.border }]}>
             <TextInput
-              style={styles.input}
+              style={[styles.input, { color: t.colors.textPrimary }]}
               keyboardType={Platform.OS === "android" ? "number-pad" : "numeric"}
               value={numberDisplay(step.key)}
               onChangeText={onChangeNumber}
               placeholder={step.placeholder ?? "Enter a number"}
+              placeholderTextColor={t.colors.placeholder}
               maxLength={5}
             />
-            <Text style={styles.inputSuffix}>hrs</Text>
+            <Text style={[styles.inputSuffix, { color: t.colors.textSecondary }]}>hrs</Text>
           </View>
         )}
 
         {/* CURRENCY INPUT (digits only; show $ prefix, store raw digits) */}
         {step.kind === "currency" && (
-          <View style={styles.inputRow}>
-            <Text style={styles.currencyPrefix}>$</Text>
+          <View style={[styles.inputRow, { backgroundColor: t.colors.white, borderColor: t.colors.border }]}>
+            <Text style={[styles.currencyPrefix, { color: t.colors.textPrimary }]}>$</Text>
             <TextInput
-              style={[styles.input, { paddingLeft: 6 }]}
+              style={[styles.input, { paddingLeft: 6, color: t.colors.textPrimary }]}
               keyboardType={Platform.OS === "android" ? "number-pad" : "numeric"}
               value={currencyDisplay(step.key)}
               onChangeText={onChangeCurrency}
               placeholder={step.placeholder ?? "Enter amount"}
+              placeholderTextColor={t.colors.placeholder}
               maxLength={6}
             />
-            <Text style={styles.inputSuffix}>/mo</Text>
+            <Text style={[styles.inputSuffix, { color: t.colors.textSecondary }]}>/mo</Text>
           </View>
         )}
       </View>
@@ -229,17 +248,27 @@ export default function OnboardingScreen() {
         <TouchableOpacity
           onPress={onBack}
           disabled={stepIndex === 0}
-          style={[styles.navBtn, stepIndex === 0 && styles.navBtnDisabled]}
+          style={[
+            styles.navBtn,
+            { backgroundColor: t.colors.white, borderColor: t.colors.border },
+            stepIndex === 0 && styles.navBtnDisabled
+          ]}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
-          <Text style={[styles.navText, stepIndex === 0 && styles.navTextDisabled]}>Back</Text>
+          <Text style={[styles.navText, { color: t.colors.textPrimary }, stepIndex === 0 && { color: t.colors.textSecondary }]}>Back</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={onNext}
           disabled={!canProceed()}
-          style={[styles.cta, !canProceed() && styles.ctaDisabled]}
+          style={[
+            styles.cta,
+            { backgroundColor: t.colors.primary },
+            !canProceed() && { opacity: 0.5 }
+          ]}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
-          <Text style={styles.ctaText}>{stepIndex === STEPS.length - 1 ? "Finish" : "Next"}</Text>
+          <Text style={[styles.ctaText, { color: t.colors.white }]}>{stepIndex === STEPS.length - 1 ? "Finish" : "Next"}</Text>
         </TouchableOpacity>
       </View>
 
@@ -258,65 +287,60 @@ export default function OnboardingScreen() {
           goHome();
         }}
         style={styles.skip}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
       >
-        <Text style={styles.skipText}>Skip for now</Text>
+        <Text style={[styles.skipText, { color: t.colors.textSecondary }]}>Skip for now</Text>
       </TouchableOpacity>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#fff", padding: 24, paddingTop: 32, alignItems: "center" },
+  container: { flex: 1, padding: 24, alignItems: "center" },
   logo: { width: 100, height: 100, resizeMode: "contain", marginBottom: 10 },
-  title: { fontSize: 22, fontWeight: "700", color: "#222", textAlign: "center" },
-  subtitle: { fontSize: 14, color: "#666", marginTop: 4, marginBottom: 16, textAlign: "center" },
+  // title: replaced by t.textStyles.h1
+  // subtitle: replaced by t.textStyles.body
 
   progressWrap: {
     width: "100%",
     height: 8,
-    backgroundColor: "#EEE",
     borderRadius: 6,
     overflow: "hidden",
     marginTop: 6,
   },
-  progressBar: { height: "100%", backgroundColor: "#3887fd" },
-  progressText: { marginTop: 6, color: "#666", fontSize: 12 },
+  progressBar: { height: "100%" },
+  progressText: { marginTop: 6, fontSize: 12 },
 
   card: {
     width: "100%",
-    backgroundColor: "#f9f9fc",
     borderRadius: 16,
     padding: 16,
     marginTop: 12,
   },
-  question: { fontSize: 18, fontWeight: "700", color: "#111", marginBottom: 12 },
+  question: { fontWeight: "700", marginBottom: 12 },
 
   optionsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   option: {
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: "#ffffff",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#dcdce5",
   },
-  optionSelected: { backgroundColor: "#e7efff", borderColor: "#3887fd" },
-  optionText: { color: "#333", fontWeight: "600" },
-  optionTextSelected: { color: "#1456d9" },
+  // optionSelected handled inline
+  optionText: { fontWeight: "600" },
+  // optionTextSelected handled inline
 
   inputRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#fff",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#dcdce5",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  input: { flex: 1, fontSize: 18, color: "#111", paddingVertical: 8 },
-  inputSuffix: { marginLeft: 8, color: "#666", fontSize: 16 },
-  currencyPrefix: { marginRight: 6, color: "#111", fontSize: 18, fontWeight: "700" },
+  input: { flex: 1, fontSize: 18, paddingVertical: 8 },
+  inputSuffix: { marginLeft: 8, fontSize: 16 },
+  currencyPrefix: { marginRight: 6, fontSize: 18, fontWeight: "700" },
 
   navRow: { flexDirection: "row", width: "100%", gap: 12, marginTop: 16 },
   navBtn: {
@@ -324,18 +348,16 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#dcdce5",
     alignItems: "center",
-    backgroundColor: "#fff",
   },
   navBtnDisabled: { opacity: 0.5 },
-  navText: { fontWeight: "700", color: "#333" },
-  navTextDisabled: { color: "#999" },
+  navText: { fontWeight: "700" },
+  navTextDisabled: {}, // handled inline
 
-  cta: { flex: 1, paddingVertical: 14, borderRadius: 12, backgroundColor: "#3887fd", alignItems: "center" },
-  ctaDisabled: { backgroundColor: "#aac8ff" },
-  ctaText: { color: "#fff", fontWeight: "800", fontSize: 16 },
+  cta: { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: "center" },
+  ctaDisabled: {}, // handled inline or by opacity
+  ctaText: { fontWeight: "800", fontSize: 16 },
 
   skip: { marginTop: 14 },
-  skipText: { color: "#666", textDecorationLine: "underline" },
+  skipText: { textDecorationLine: "underline" },
 });

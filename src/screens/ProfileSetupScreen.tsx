@@ -13,7 +13,7 @@ import {
   Platform,
   TextInput,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Picker } from "@react-native-picker/picker";
 import {
   auth,
@@ -97,6 +97,7 @@ type Props = {
 
 export default function ProfileSetupScreen({ navigation }: Props) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const nav = navigation ?? (useNavigation() as any);
   const { profile, setProfile, loadingProfile } = useUser();
 
@@ -409,7 +410,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
             contentContainerStyle={{
               paddingHorizontal: H_PAD,
               paddingTop: theme.spacing(2),
-              paddingBottom: theme.spacing(4),
+              paddingBottom: theme.spacing(4) + insets.bottom,
             }}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -568,7 +569,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
             </Text>
             <View
               style={{
-                backgroundColor: "#fff",
+                backgroundColor: theme.colors.white,
                 borderRadius: theme.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: withAlpha(theme.colors.muted, 0.25),
@@ -579,13 +580,14 @@ export default function ProfileSetupScreen({ navigation }: Props) {
               <Picker
                 selectedValue={skinTone}
                 onValueChange={(val) => setSkinTone(val)}
-                style={{ color: "#000", backgroundColor: "#fff" }}
-                dropdownIconColor="#444"
+                style={{ color: theme.colors.textPrimary, backgroundColor: theme.colors.white }}
+                dropdownIconColor={theme.colors.textSecondary}
                 mode="dropdown"
+                itemStyle={{ color: theme.colors.textPrimary, backgroundColor: theme.colors.white }}
               >
-                <Picker.Item label="Select Skin Tone" value="" color="#666" />
+                <Picker.Item label="Select Skin Tone" value="" color={theme.colors.textSecondary} />
                 {SKIN_TONES.map((tone) => (
-                  <Picker.Item key={tone} label={tone} value={tone} color="#000" />
+                  <Picker.Item key={tone} label={tone} value={tone} color={theme.colors.textPrimary} />
                 ))}
               </Picker>
             </View>
@@ -605,7 +607,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
             </Text>
             <View
               style={{
-                backgroundColor: "#fff",
+                backgroundColor: theme.colors.white,
                 borderRadius: theme.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: withAlpha(theme.colors.muted, 0.25),
@@ -616,13 +618,14 @@ export default function ProfileSetupScreen({ navigation }: Props) {
               <Picker
                 selectedValue={bodyType}
                 onValueChange={(val) => setBodyType(val)}
-                style={{ color: "#000", backgroundColor: "#fff" }}
-                dropdownIconColor="#444"
+                style={{ color: theme.colors.textPrimary, backgroundColor: theme.colors.white }}
+                dropdownIconColor={theme.colors.textSecondary}
                 mode="dropdown"
+                itemStyle={{ color: theme.colors.textPrimary, backgroundColor: theme.colors.white }}
               >
-                <Picker.Item label="Select Body Type" value="" color="#666" />
+                <Picker.Item label="Select Body Type" value="" color={theme.colors.textSecondary} />
                 {BODY_TYPES.map((type) => (
-                  <Picker.Item key={type} label={type} value={type} color="#000" />
+                  <Picker.Item key={type} label={type} value={type} color={theme.colors.textPrimary} />
                 ))}
               </Picker>
             </View>
