@@ -166,7 +166,7 @@ function logStorageError(e: any) {
     console.log("[Storage] name:", e?.name);
     console.log("[Storage] serverResponse:", e?.serverResponse);
     console.log("[Storage] customData:", e?.customData);
-  } catch {}
+  } catch { }
 }
 
 // —— Visual helpers for grid overlay
@@ -213,7 +213,7 @@ function Header({ onBack }: { onBack: () => void }) {
         paddingTop: t.spacing(1),
         paddingBottom: t.spacing(1.5),
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: withAlpha(t.colors.muted, 0.4),
+        borderBottomColor: t.colors.border,
         backgroundColor: t.colors.white,
       }}
     >
@@ -278,6 +278,7 @@ export default function AddItemScreen() {
   const [hexInput, setHexInput] = useState<string>("");
 
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
+  const [imageLoadError, setImageLoadError] = useState(false);
 
   // purchase capture state
   const [purchase, setPurchase] = useState<PurchaseFieldsValue>({
@@ -365,7 +366,7 @@ export default function AddItemScreen() {
     if (route.params && typeof route.params.onProUpgrade === "function") {
       try {
         route.params.onProUpgrade();
-      } catch {}
+      } catch { }
       navigation.setParams({ onProUpgrade: undefined });
     }
   }, [route.params, navigation]);
@@ -382,6 +383,7 @@ export default function AddItemScreen() {
     setShowGrid(false);
     setHexInput("");
     setCategorySheetVisible(false);
+    setImageLoadError(false);
 
     setPurchase({
       price: "",
@@ -481,6 +483,7 @@ export default function AddItemScreen() {
       if (!uri) return;
       resetForm();
       setImage(uri);
+      setImageLoadError(false);
       await runAnalysis(uri);
     }
   };
@@ -501,6 +504,7 @@ export default function AddItemScreen() {
       if (!uri) return;
       resetForm();
       setImage(uri);
+      setImageLoadError(false);
       await runAnalysis(uri);
     }
   };
@@ -911,7 +915,7 @@ export default function AddItemScreen() {
                   borderRadius: t.radius.lg,
                   padding: t.spacing(2),
                   borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: withAlpha(t.colors.muted, 0.2),
+                  borderColor: t.colors.border,
                   marginBottom: t.spacing(2),
                 }}
               >
@@ -924,7 +928,28 @@ export default function AddItemScreen() {
                       borderRadius: t.radius.md,
                       backgroundColor: withAlpha("#000", 0.05),
                     }}
+                    onError={() => setImageLoadError(true)}
                   />
+                  {imageLoadError && (
+                    <View
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: t.colors.inputBackground,
+                        borderRadius: t.radius.md,
+                      }}
+                    >
+                      <Ionicons name="image-outline" size={48} color={t.colors.muted} />
+                      <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 8 }]}>
+                        Image failed to load
+                      </Text>
+                    </View>
+                  )}
 
                   {/* Rule-of-thirds grid overlay */}
                   {showGrid && (
@@ -1094,7 +1119,7 @@ export default function AddItemScreen() {
                 backgroundColor: t.colors.cardBackground,
                 borderRadius: t.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
-                borderColor: withAlpha(t.colors.muted, 0.25),
+                borderColor: t.colors.inputBorder,
                 paddingHorizontal: 12,
                 paddingVertical: 12,
                 flexDirection: "row",
@@ -1154,7 +1179,7 @@ export default function AddItemScreen() {
                 backgroundColor: t.colors.cardBackground,
                 borderRadius: t.radius.md,
                 borderWidth: StyleSheet.hairlineWidth,
-                borderColor: withAlpha(t.colors.muted, 0.25),
+                borderColor: t.colors.border,
                 padding: t.spacing(1.5),
               }}
             >
@@ -1170,7 +1195,7 @@ export default function AddItemScreen() {
                     borderRadius: 6,
                     backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
                     borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: withAlpha(t.colors.muted, 0.3),
+                    borderColor: t.colors.border,
                     marginRight: 8,
                   }}
                 />
@@ -1178,6 +1203,7 @@ export default function AddItemScreen() {
                   value={hexInput}
                   onChangeText={setHexInput}
                   placeholder="#RRGGBB"
+                  placeholderTextColor={t.colors.placeholder}
                   autoCapitalize="characters"
                   autoCorrect={false}
                   maxLength={7}
@@ -1188,9 +1214,9 @@ export default function AddItemScreen() {
                     height: 44,
                     borderRadius: 8,
                     paddingHorizontal: 12,
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: withAlpha(t.colors.muted, 0.3),
-                    backgroundColor: t.colors.white,
+                    borderWidth: 1,
+                    borderColor: t.colors.inputBorder,
+                    backgroundColor: t.colors.inputBackground,
                     color: t.colors.textPrimary,
                   }}
                 />
@@ -1329,7 +1355,7 @@ export default function AddItemScreen() {
                           alignItems: "center",
                           paddingVertical: 10,
                           borderBottomWidth: StyleSheet.hairlineWidth,
-                          borderBottomColor: withAlpha(t.colors.muted, 0.2),
+                          borderBottomColor: t.colors.border,
                         }}
                       >
                         <Text
