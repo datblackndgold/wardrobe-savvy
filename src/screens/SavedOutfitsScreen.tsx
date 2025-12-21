@@ -174,43 +174,9 @@ function getOutfitPreviewImages(o: SavedOutfit): string[] {
 
 /* ============================== Small UI ================================ */
 
-function PrimaryButton({
-  label,
-  onPress,
-  disabled,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      disabled={disabled}
-      style={[
-        {
-          height: 52,
-          borderRadius: theme.radius.lg,
-          backgroundColor: theme.colors.primary,
-          alignItems: "center",
-          justifyContent: "center",
-          paddingHorizontal: theme.spacing(2),
-        },
-        theme.shadow.md,
-        disabled && { opacity: 0.6 },
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-    >
-      <Text style={[theme.textStyles.button, { color: theme.colors.white }]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
+// Local helpers (PrimaryButton replaced by import; DangerButton mostly replaced by inline styles or SecondaryButton)
+import PrimaryButton from "../components/PrimaryButton.tsx";
+import SecondaryButton from "../components/SecondaryButton.tsx";
 
 function DangerButton({
   label,
@@ -707,8 +673,8 @@ export default function SavedOutfitsScreen() {
         sortKey === "createdAt"
           ? query(savedCol, orderBy("createdAt", "desc"))
           : sortKey === "confidence"
-          ? query(savedCol, orderBy("confidence", "desc"))
-          : query(savedCol, orderBy("name", "asc"));
+            ? query(savedCol, orderBy("confidence", "desc"))
+            : query(savedCol, orderBy("name", "asc"));
 
       const qMore = query(base, startAfter(lastDocSnap), limit(PAGE_SIZE));
       const snap = await getDocs(qMore);
@@ -1260,7 +1226,7 @@ export default function SavedOutfitsScreen() {
                   Save your favorite looks to find them faster later.
                 </Text>
                 <PrimaryButton
-                  label="Go to Wardrobe"
+                  title="Go to Wardrobe"
                   onPress={() => navigation.navigate("Wardrobe" as never)}
                 />
               </View>
@@ -1440,25 +1406,17 @@ export default function SavedOutfitsScreen() {
                   Cancel
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={saveEdit}
-                disabled={savingEdit}
-                style={{
-                  flex: 1,
-                  alignItems: "center",
-                  paddingVertical: 12,
-                  borderRadius: 10,
-                  backgroundColor: withAlpha(theme.colors.primary, 0.18),
-                }}
-              >
-                <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}>
-                  {savingEdit ? "Saving…" : "Save"}
-                </Text>
-              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <PrimaryButton
+                  title={savingEdit ? "Saving…" : "Save"}
+                  onPress={saveEdit}
+                  disabled={savingEdit}
+                />
+              </View>
             </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </SafeAreaView >
   );
 }

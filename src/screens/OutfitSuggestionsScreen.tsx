@@ -347,8 +347,8 @@ export default function OutfitSuggestionsScreen() {
       loadingSuggestions || processedSuggestions.length === 0
         ? []
         : isPro
-        ? processedSuggestions
-        : processedSuggestions.slice(0, 1),
+          ? processedSuggestions
+          : processedSuggestions.slice(0, 1),
     [loadingSuggestions, processedSuggestions, isPro]
   );
 
@@ -624,15 +624,15 @@ export default function OutfitSuggestionsScreen() {
     } catch (err: any) {
       setWeatherError(
         (err?.message || "Weather unavailable") +
-          " — Try the search button to select your city from the list."
+        " — Try the search button to select your city from the list."
       );
     } finally {
       setFetchingWeather(false);
     }
   };
 
-  // helper to ensure consistent 90px box even on different densities
-  const ninetyWidth = () => 90;
+  // Constant for image sizing
+  const IMAGE_SIZE = 90;
 
   // ------------ subcomponents ------------
 
@@ -680,8 +680,8 @@ export default function OutfitSuggestionsScreen() {
         {imgError ? (
           <View
             style={{
-              width: ninetyWidth(),
-              height: ninetyWidth(),
+              width: IMAGE_SIZE,
+              height: IMAGE_SIZE,
               borderRadius: t.radius.sm,
               backgroundColor: t.colors.muted,
               justifyContent: "center",
@@ -699,8 +699,8 @@ export default function OutfitSuggestionsScreen() {
               setImgLoading(false);
             }}
             style={{
-              width: ninetyWidth(),
-              height: ninetyWidth(),
+              width: IMAGE_SIZE,
+              height: IMAGE_SIZE,
               borderRadius: t.radius.sm,
               backgroundColor: t.colors.background,
             }}
@@ -713,7 +713,7 @@ export default function OutfitSuggestionsScreen() {
               position: "absolute",
               top: 6,
               right: 6,
-              backgroundColor: "rgba(0,0,0,0.55)",
+              backgroundColor: "rgba(0,0,0,0.55)", // Keeping precise overlay opacity
               paddingHorizontal: 6,
               paddingVertical: 2,
               borderRadius: 8,
@@ -732,7 +732,7 @@ export default function OutfitSuggestionsScreen() {
               left: 6,
               right: 6,
               bottom: 6,
-              backgroundColor: "rgba(0,0,0,0.4)",
+              backgroundColor: "rgba(0,0,0,0.4)", // Keeping precise overlay opacity
               paddingHorizontal: 6,
               paddingVertical: 2,
               borderRadius: 6,
@@ -986,8 +986,8 @@ export default function OutfitSuggestionsScreen() {
                   fetchingWeather
                     ? "Fetching..."
                     : city.trim()
-                    ? "Get Weather"
-                    : "Use My Location & Get Weather"
+                      ? "Get Weather"
+                      : "Use My Location & Get Weather"
                 }
                 onPress={handleFetchWeather}
                 disabled={fetchingWeather}

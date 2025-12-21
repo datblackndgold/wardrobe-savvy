@@ -18,11 +18,14 @@ import { createUserWithEmailAndPassword } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { AuthStackParamList } from "../navigation/types.ts";
+import { useTheme } from "../context/ThemeContext.tsx";
+import PrimaryButton from "../components/PrimaryButton.tsx";
 import { images } from "../../assets/images.ts";
 
 type Nav = NativeStackNavigationProp<AuthStackParamList, "Register">;
 
 export default function RegisterScreen() {
+  const t = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -46,18 +49,25 @@ export default function RegisterScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: "#fff" }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <Image source={images.logo} style={styles.logo} />
-        <Text style={styles.header}>Join Wardrobe Savvy</Text>
-        <Text style={styles.subheader}>Where AI meets your style ✨</Text>
+        <Text style={[t.textStyles.h1, { marginBottom: 4, textAlign: "center", color: t.colors.textPrimary }]}>Join Wardrobe Savvy</Text>
+        <Text style={[t.textStyles.body, { marginBottom: 24, textAlign: "center", color: t.colors.textSecondary }]}>Where AI meets your style ✨</Text>
 
         <View style={styles.form}>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: t.colors.inputBackground,
+                borderColor: t.colors.inputBorder,
+                color: t.colors.textPrimary,
+              }
+            ]}
             placeholder="Email"
-            placeholderTextColor="#999"
+            placeholderTextColor={t.colors.placeholder}
             autoCapitalize="none"
             keyboardType="email-address"
             onChangeText={setEmail}
@@ -67,29 +77,31 @@ export default function RegisterScreen() {
           />
 
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: t.colors.inputBackground,
+                borderColor: t.colors.inputBorder,
+                color: t.colors.textPrimary,
+              }
+            ]}
             placeholder="Password"
-            placeholderTextColor="#999"
+            placeholderTextColor={t.colors.placeholder}
             secureTextEntry
             onChangeText={setPassword}
             value={password}
             editable={!submitting}
           />
 
-          <TouchableOpacity
-            style={[styles.button, submitting && styles.buttonDisabled]}
+          <PrimaryButton
+            title={submitting ? "Registering..." : "Register"}
             onPress={handleRegister}
             disabled={submitting}
-            accessibilityRole="button"
-            accessibilityLabel="Register"
-          >
-            <Text style={styles.buttonText}>
-              {submitting ? "Registering..." : "Register"}
-            </Text>
-          </TouchableOpacity>
+            style={{ marginTop: 6 }}
+          />
 
           {submitting && (
-            <ActivityIndicator size="small" color="#3887fd" style={{ marginTop: 12 }} />
+            <ActivityIndicator size="small" color={t.colors.primary} style={{ marginTop: 12 }} />
           )}
 
           <TouchableOpacity
@@ -98,8 +110,8 @@ export default function RegisterScreen() {
             accessibilityRole="button"
             accessibilityLabel="Go to login"
           >
-            <Text style={styles.linkAlt}>
-              Already have an account? <Text style={styles.linkText}>Login</Text>
+            <Text style={[t.textStyles.body, { color: t.colors.textSecondary }]}>
+              Already have an account? <Text style={{ color: t.colors.primary, fontWeight: "700" }}>Login</Text>
             </Text>
           </TouchableOpacity>
         </View>
@@ -111,7 +123,6 @@ export default function RegisterScreen() {
 const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
-    backgroundColor: "#fff",
     paddingBottom: 40,
     paddingHorizontal: 24,
     alignItems: "center",
@@ -123,57 +134,19 @@ const styles = StyleSheet.create({
     marginTop: 40,
     marginBottom: 12,
   },
-  header: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#333",
-    marginBottom: 4,
-    textAlign: "center",
-  },
-  subheader: {
-    fontSize: 14,
-    color: "#666",
-    marginBottom: 24,
-    textAlign: "center",
-  },
   form: {
     width: "100%",
   },
   input: {
     height: 52,
-    backgroundColor: "#f2f2f2",
     borderRadius: 10,
     paddingHorizontal: 16,
     marginBottom: 16,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: "#ddd",
-  },
-  button: {
-    backgroundColor: "#3887fd",
-    paddingVertical: 14,
-    borderRadius: 10,
-    alignItems: "center",
-    marginTop: 6,
-  },
-  buttonDisabled: {
-    backgroundColor: "#8cbefc",
-  },
-  buttonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
   },
   linkWrapper: {
     marginTop: 24,
     alignSelf: "center",
-  },
-  linkAlt: {
-    fontSize: 15,
-    color: "#444",
-  },
-  linkText: {
-    color: "#3887fd",
-    fontWeight: "bold",
   },
 });
