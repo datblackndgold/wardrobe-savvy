@@ -186,7 +186,7 @@ export default function LoginScreen() {
             accessibilityState={{ checked: rememberMe }}
             accessibilityLabel="Keep me signed in"
             testID="rememberMeToggle"
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
             <View style={[
               styles.checkbox,
@@ -226,7 +226,9 @@ export default function LoginScreen() {
             disabled={disabled}
             accessibilityRole="button"
             accessibilityLabel="Register"
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             testID="registerLink"
+            style={{ padding: 4 }}
           >
             <Text style={[t.textStyles.body, { marginTop: t.spacing(1.5), textAlign: "center", color: t.colors.textSecondary }]}>
               Don't have an account? <Text style={{ color: t.colors.primary, fontWeight: "700" }}>Register</Text>

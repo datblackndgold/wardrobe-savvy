@@ -43,6 +43,7 @@ export default function HomeScreen() {
             onPress={() => navigation.navigate("Profile")}
             style={{ paddingHorizontal: 8, paddingVertical: 4, marginRight: 2 }}
             accessibilityLabel="Open Profile & Badges"
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             testID="header-profile-button"
           >
             <Ionicons name="trophy-outline" size={22} color={t.colors.textPrimary} />
@@ -51,6 +52,7 @@ export default function HomeScreen() {
             onPress={() => navigation.navigate("Settings")}
             style={{ paddingHorizontal: 8, paddingVertical: 4 }}
             accessibilityLabel="Open settings"
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             testID="header-settings-button"
           >
             <Ionicons name="settings-outline" size={22} color={t.colors.textPrimary} />
@@ -127,8 +129,8 @@ export default function HomeScreen() {
             uid={auth.currentUser?.uid}
             // collapsed by default on Home; you can set false if you want it open
             collapsedDefault={true}
-            // For Phase 2 (weather), pass a forecast prop when you wire weather in
-            // forecast={yourForecastObject}
+          // For Phase 2 (weather), pass a forecast prop when you wire weather in
+          // forecast={yourForecastObject}
           />
         </View>
 

@@ -396,7 +396,7 @@ export default function ProfileSetupScreen({ navigation }: Props) {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: theme.colors.background }}
-      edges={["top", "left", "right"]}
+      edges={["top", "left", "right", "bottom"]}
     >
       <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView

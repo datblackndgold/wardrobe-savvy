@@ -416,6 +416,7 @@ export default function FavoritesScreen() {
                       }}
                       accessibilityRole="button"
                       accessibilityLabel="Remove favorite item"
+                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                     >
                       <Ionicons name="trash" size={18} color={t.colors.danger} />
                     </TouchableOpacity>
@@ -447,9 +448,9 @@ export default function FavoritesScreen() {
                       style={{
                         alignSelf: "flex-start",
                         backgroundColor: t.colors.primary,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: t.radius.sm,
+                        paddingHorizontal: 16,
+                        paddingVertical: 12,
+                        borderRadius: t.radius.lg,
                       }}
                     >
                       <Text style={[t.textStyles.small, { color: t.colors.white, fontWeight: "700" }]}>Unlock Pro</Text>

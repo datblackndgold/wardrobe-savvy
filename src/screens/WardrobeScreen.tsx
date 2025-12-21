@@ -669,6 +669,7 @@ export default function WardrobeScreen() {
                     alignItems: "center",
                     gap: 4,
                   }}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 >
                   <Text
                     style={[
