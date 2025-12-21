@@ -1403,6 +1403,7 @@ export default function SavedOutfitsScreen() {
                 }}
               >
                 <Text style={[theme.textStyles.body, { color: theme.colors.textPrimary }]}>
+                  Cancel
                 </Text>
               </TouchableOpacity>
               <View style={{ flex: 1 }}>
