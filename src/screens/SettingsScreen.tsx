@@ -1,6 +1,6 @@
 // src/screens/SettingsScreen.tsx
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View, TextInput, DevSettings } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View, TextInput, DevSettings, KeyboardAvoidingView, Platform } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -12,6 +12,7 @@ import { auth, db, storage } from "../firebase.ts";
 // UI
 import SettingRow from "../components/SettingRow";
 import { useSnackbar } from "../components/SnackbarProvider";
+import { useTheme } from "../context/ThemeContext.tsx";
 
 // Firestore + Storage APIs
 import {
@@ -60,6 +61,7 @@ function isValidHHmm(v: string) {
 }
 
 export default function SettingsScreen() {
+  const t = useTheme();
   const { show } = useSnackbar();
   const uid = auth.currentUser?.uid ?? null;
 
@@ -143,7 +145,7 @@ export default function SettingsScreen() {
       try {
         const s = await getPermissionStatus();
         setPermStatus(s);
-      } catch {}
+      } catch { }
     })();
   }, []);
 
@@ -377,7 +379,7 @@ export default function SettingsScreen() {
     } catch {
       try {
         DevSettings.reload();
-      } catch {}
+      } catch { }
     }
   }, []);
 
@@ -394,7 +396,7 @@ export default function SettingsScreen() {
         );
       }
       show("Onboarding reset. Reloading to start questionnaire…");
-    } catch {}
+    } catch { }
     await reloadApp();
   }, [reloadApp, show, uid]);
 
@@ -402,172 +404,207 @@ export default function SettingsScreen() {
     try {
       await AsyncStorage.removeItem(ONBOARDING_TUTORIAL_COMPLETED_KEY);
       show("Tutorial will show next. Reloading…");
-    } catch {}
+    } catch { }
     await reloadApp();
   }, [reloadApp, show]);
 
   if (!uid) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.centerText}>Please sign in to view Settings.</Text>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.colors.background }}>
+        <Text style={{ color: t.colors.textSecondary, fontSize: 16 }}>Please sign in to view Settings.</Text>
       </View>
     );
   }
 
+  // Common Styles
+  const sectionTitleStyle = [t.textStyles.small, { fontWeight: "700" as const, color: t.colors.muted, marginTop: t.spacing(2.25), marginBottom: t.spacing(1), paddingHorizontal: t.spacing(2), textTransform: "uppercase" as const }];
+  const cardStyle = { backgroundColor: t.colors.cardBackground, marginHorizontal: t.spacing(1.5), borderRadius: t.radius.lg, overflow: "hidden" as const, borderWidth: StyleSheet.hairlineWidth, borderColor: t.colors.border, paddingBottom: t.spacing(1) };
+  const cardTitleStyle = [t.textStyles.h3, { color: t.colors.textPrimary, paddingHorizontal: t.spacing(2), paddingTop: t.spacing(1.75), fontSize: 16 }];
+  const cardSubtitleStyle = [t.textStyles.small, { color: t.colors.textSecondary, paddingHorizontal: t.spacing(2), paddingBottom: t.spacing(1), fontSize: 13 }];
+  const dividerStyle = { height: StyleSheet.hairlineWidth, backgroundColor: t.colors.border, marginHorizontal: t.spacing(1.5), marginTop: t.spacing(1) };
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 48 }}>
-      {/* ---------- Preferences ---------- */}
-      <Text style={styles.sectionTitle}>Preferences</Text>
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Appearance</Text>
-        <Text style={styles.cardSubtitle}>Choose your app theme override</Text>
-        <View style={styles.pickerWrap}>
-          <Picker
-            selectedValue={appearance}
-            onValueChange={(v) => onChangeAppearance(v as any)}
-            enabled={!loading}
-            testID="setting-appearance"
-          >
-            <Picker.Item label="System" value="system" />
-            <Picker.Item label="Light" value="light" />
-            <Picker.Item label="Dark" value="dark" />
-          </Picker>
-        </View>
-      </View>
-
-      {/* ---------- Sign-in & Security ---------- */}
-      <Text style={styles.sectionTitle}>Sign-in & Security</Text>
-      <View style={styles.card}>
-        <SettingRow
-          label="Keep me signed in"
-          description={
-            rememberMe
-              ? "We'll restore your session next time you open the app."
-              : "We'll sign you out when the app closes."
-          }
-          value={rememberMe}
-          onValueChange={onToggleRemember}
-          disabled={rememberLoading}
-          testID="setting-remember-me"
-        />
-      </View>
-
-      {/* ---------- Onboarding & Tutorial ---------- */}
-      <Text style={styles.sectionTitle}>Onboarding & Tutorial</Text>
-      <View style={styles.card}>
-        <SettingRow
-          label="Re-run onboarding questionnaire"
-          description="Reset answers and personalize again"
-          rightAccessory={<Text style={styles.link}>Reset</Text>}
-          onPress={rerunOnboarding}
-          testID="setting-rerun-onboarding"
-        />
-        <SettingRow
-          label="Re-run tutorial"
-          description="See the walkthrough again"
-          rightAccessory={<Text style={styles.link}>Start</Text>}
-          onPress={rerunTutorialOnly}
-          testID="setting-rerun-tutorial"
-        />
-      </View>
-
-      {/* ---------- Notifications & Email ---------- */}
-      <Text style={styles.sectionTitle}>Notifications & Email</Text>
-      <View style={styles.card}>
-        {permStatus === "denied" && (
-          <View style={styles.banner}>
-            <Text style={styles.bannerText}>
-              Notifications are turned off for Wardrobe Savvy. Enable them in your device settings to get reminders.
-            </Text>
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={Platform.select({ ios: 0, android: 20 })}
+    >
+      <ScrollView contentContainerStyle={{ paddingBottom: 48 }}>
+        {/* ---------- Preferences ---------- */}
+        <Text style={sectionTitleStyle}>Preferences</Text>
+        <View style={cardStyle}>
+          <Text style={cardTitleStyle}>Appearance</Text>
+          <Text style={cardSubtitleStyle}>Choose your app theme override</Text>
+          <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.colors.border }}>
+            <Picker
+              selectedValue={appearance}
+              onValueChange={(v) => onChangeAppearance(v as any)}
+              enabled={!loading}
+              testID="setting-appearance"
+              style={{ color: t.colors.textPrimary }}
+              itemStyle={{ color: t.colors.textPrimary }}
+            >
+              <Picker.Item label="System" value="system" />
+              <Picker.Item label="Light" value="light" />
+              <Picker.Item label="Dark" value="dark" />
+            </Picker>
           </View>
-        )}
+        </View>
 
-        <SettingRow
-          label="Push notifications"
-          description="Global opt-in for app notifications"
-          value={pushOptIn}
-          onValueChange={onTogglePush}
-          disabled={loading}
-          testID="setting-push"
-        />
-        <SettingRow
-          label="Email updates"
-          description="Occasional product tips and updates"
-          value={emailOptIn}
-          onValueChange={onToggleEmail}
-          disabled={loading}
-          testID="setting-email"
-        />
-
-        <View style={styles.divider} />
-        <Text style={styles.cardTitle}>Reminders</Text>
-        <Text style={styles.cardSubtitle}>Daily outfit and laundry reminders</Text>
-
-        <SettingRow
-          label="Daily 8am outfit reminder"
-          description="Get a smart outfit pick every morning"
-          value={notifyDailyOutfit}
-          onValueChange={onToggleDailyOutfit}
-          disabled={loading}
-          testID="setting-daily-outfit"
-        />
-
-        <SettingRow
-          label="Laundry reminders"
-          description="Get gentle nudges to keep your wardrobe ready"
-          value={notifyLaundry}
-          onValueChange={onToggleLaundry}
-          disabled={loading}
-          testID="setting-laundry"
-        />
-
-        <View style={[styles.divider, { marginTop: 12 }]} />
-        <Text style={styles.cardTitle}>Quiet Hours</Text>
-        <Text style={styles.cardSubtitle}>We’ll avoid sending non-urgent pushes during these times (local time)</Text>
-
-        <View style={styles.row}>
-          <Text style={styles.smallLabel}>Start (HH:mm)</Text>
-          <TextInput
-            style={styles.input}
-            value={quietStart}
-            onChangeText={onChangeQuietStart}
-            placeholder="22:00"
-            keyboardType="numbers-and-punctuation"
-            autoCapitalize="none"
+        {/* ---------- Sign-in & Security ---------- */}
+        <Text style={sectionTitleStyle}>Sign-in & Security</Text>
+        <View style={cardStyle}>
+          <SettingRow
+            label="Keep me signed in"
+            description={
+              rememberMe
+                ? "We'll restore your session next time you open the app."
+                : "We'll sign you out when the app closes."
+            }
+            value={rememberMe}
+            onValueChange={onToggleRemember}
+            disabled={rememberLoading}
+            testID="setting-remember-me"
           />
         </View>
-        <View style={styles.row}>
-          <Text style={styles.smallLabel}>End (HH:mm)</Text>
-          <TextInput
-            style={styles.input}
-            value={quietEnd}
-            onChangeText={onChangeQuietEnd}
-            placeholder="06:00"
-            keyboardType="numbers-and-punctuation"
-            autoCapitalize="none"
+
+        {/* ---------- Onboarding & Tutorial ---------- */}
+        <Text style={sectionTitleStyle}>Onboarding & Tutorial</Text>
+        <View style={cardStyle}>
+          <SettingRow
+            label="Re-run onboarding questionnaire"
+            description="Reset answers and personalize again"
+            rightAccessory={<Text style={[t.textStyles.body, { fontSize: 15, fontWeight: "700", color: t.colors.primary }]}>Reset</Text>}
+            onPress={rerunOnboarding}
+            testID="setting-rerun-onboarding"
+          />
+          <SettingRow
+            label="Re-run tutorial"
+            description="See the walkthrough again"
+            rightAccessory={<Text style={[t.textStyles.body, { fontSize: 15, fontWeight: "700", color: t.colors.primary }]}>Start</Text>}
+            onPress={rerunTutorialOnly}
+            testID="setting-rerun-tutorial"
           />
         </View>
-      </View>
 
-      {/* ---------- Your Data ---------- */}
-      <Text style={styles.sectionTitle}>Your Data</Text>
-      <View style={styles.card}>
-        <SettingRow
-          label="Export my data (JSON)"
-          description="Download profile, favorites, saved outfits, and wardrobe items"
-          rightAccessory={<Text style={styles.link}>Export</Text>}
-          onPress={handleExport}
-          testID="setting-export"
-        />
-        <SettingRow
-          label="Delete my account"
-          description="Permanently remove all data and account access"
-          rightAccessory={<Text style={[styles.link, { color: "#b00020" }]}>Delete</Text>}
-          onPress={handleDeleteAccount}
-          testID="setting-delete-account"
-        />
-      </View>
-    </ScrollView>
+        {/* ---------- Notifications & Email ---------- */}
+        <Text style={sectionTitleStyle}>Notifications & Email</Text>
+        <View style={cardStyle}>
+          {permStatus === "denied" && (
+            <View style={{ backgroundColor: "#442222", padding: 10, borderRadius: 8, marginHorizontal: 12, marginTop: 12 }}>
+              <Text style={{ color: "#ffdddd", fontSize: 13 }}>
+                Notifications are turned off for Wardrobe Savvy. Enable them in your device settings to get reminders.
+              </Text>
+            </View>
+          )}
+
+          <SettingRow
+            label="Push notifications"
+            description="Global opt-in for app notifications"
+            value={pushOptIn}
+            onValueChange={onTogglePush}
+            disabled={loading}
+            testID="setting-push"
+          />
+          <SettingRow
+            label="Email updates"
+            description="Occasional product tips and updates"
+            value={emailOptIn}
+            onValueChange={onToggleEmail}
+            disabled={loading}
+            testID="setting-email"
+          />
+
+          <View style={dividerStyle} />
+          <Text style={cardTitleStyle}>Reminders</Text>
+          <Text style={cardSubtitleStyle}>Daily outfit and laundry reminders</Text>
+
+          <SettingRow
+            label="Daily 8am outfit reminder"
+            description="Get a smart outfit pick every morning"
+            value={notifyDailyOutfit}
+            onValueChange={onToggleDailyOutfit}
+            disabled={loading}
+            testID="setting-daily-outfit"
+          />
+
+          <SettingRow
+            label="Laundry reminders"
+            description="Get gentle nudges to keep your wardrobe ready"
+            value={notifyLaundry}
+            onValueChange={onToggleLaundry}
+            disabled={loading}
+            testID="setting-laundry"
+          />
+
+          <View style={[dividerStyle, { marginTop: 12 }]} />
+          <Text style={cardTitleStyle}>Quiet Hours</Text>
+          <Text style={cardSubtitleStyle}>We’ll avoid sending non-urgent pushes during these times (local time)</Text>
+
+          <View style={styles.row}>
+            <Text style={[t.textStyles.body, styles.smallLabel, { color: t.colors.textSecondary }]}>Start (HH:mm)</Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: t.colors.inputBackground,
+                  borderColor: t.colors.inputBorder,
+                  color: t.colors.textPrimary,
+                }
+              ]}
+              value={quietStart}
+              onChangeText={onChangeQuietStart}
+              placeholder="22:00"
+              placeholderTextColor={t.colors.placeholder}
+              keyboardType="numbers-and-punctuation"
+              autoCapitalize="none"
+              accessibilityLabel="Quiet hours start"
+              accessibilityHint="Enter start time in HH:mm format, e.g. 22:00"
+            />
+          </View>
+          <View style={styles.row}>
+            <Text style={[t.textStyles.body, styles.smallLabel, { color: t.colors.textSecondary }]}>End (HH:mm)</Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: t.colors.inputBackground,
+                  borderColor: t.colors.inputBorder,
+                  color: t.colors.textPrimary,
+                }
+              ]}
+              value={quietEnd}
+              onChangeText={onChangeQuietEnd}
+              placeholder="06:00"
+              placeholderTextColor={t.colors.placeholder}
+              keyboardType="numbers-and-punctuation"
+              autoCapitalize="none"
+              accessibilityLabel="Quiet hours end"
+              accessibilityHint="Enter end time in HH:mm format, e.g. 06:00"
+            />
+          </View>
+        </View>
+
+        {/* ---------- Your Data ---------- */}
+        <Text style={sectionTitleStyle}>Your Data</Text>
+        <View style={cardStyle}>
+          <SettingRow
+            label="Export my data (JSON)"
+            description="Download profile, favorites, saved outfits, and wardrobe items"
+            rightAccessory={<Text style={[t.textStyles.body, { fontSize: 15, fontWeight: "700", color: t.colors.primary }]}>Export</Text>}
+            onPress={handleExport}
+            testID="setting-export"
+          />
+          <SettingRow
+            label="Delete my account"
+            description="Permanently remove all data and account access"
+            rightAccessory={<Text style={[t.textStyles.body, { fontSize: 15, fontWeight: "700", color: t.colors.danger }]}>Delete</Text>}
+            onPress={handleDeleteAccount}
+            testID="setting-delete-account"
+          />
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -591,7 +628,7 @@ async function cascadeDeleteUser(uid: string) {
     try {
       const ref = storageRef(storage, imageUrl);
       await deleteObject(ref);
-    } catch {}
+    } catch { }
   };
 
   const delWardrobe = async (snap: Awaited<ReturnType<typeof getDocs>>) => {
@@ -609,54 +646,7 @@ async function cascadeDeleteUser(uid: string) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#fafafa" },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#7a7a7a",
-    marginTop: 18,
-    marginBottom: 8,
-    paddingHorizontal: 16,
-    textTransform: "uppercase",
-  },
-  card: {
-    backgroundColor: "#fff",
-    marginHorizontal: 12,
-    borderRadius: 14,
-    overflow: "hidden",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#e7e7e7",
-    paddingBottom: 8,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#111",
-    paddingHorizontal: 16,
-    paddingTop: 14,
-  },
-  cardSubtitle: {
-    fontSize: 13,
-    color: "#666",
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  pickerWrap: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "#eee",
-  },
-  link: { fontSize: 15, fontWeight: "700", color: "#1e88e5" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  centerText: { color: "#666", fontSize: 16 },
-
-  banner: { backgroundColor: "#442222", padding: 10, borderRadius: 8, marginHorizontal: 12, marginTop: 12 },
-  bannerText: { color: "#ffdddd", fontSize: 13 },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "#eee",
-    marginHorizontal: 12,
-    marginTop: 8,
-  },
+  // Removed hardcoded styles in favor of inline theme styles or re-purposed simple layouts
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -665,16 +655,13 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingHorizontal: 16,
   },
-  smallLabel: { color: "#444", fontSize: 14, width: 150 },
+  smallLabel: { fontSize: 14, width: 150 },
   input: {
-    backgroundColor: "#f3f3f3",
-    color: "#111",
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 10,
     minWidth: 110,
     textAlign: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#ddd",
+    borderWidth: 1, // StyleSheet.hairlineWidth -> 1 for better visibility or theme compliance if desired, sticking to theme.border
   },
 });
