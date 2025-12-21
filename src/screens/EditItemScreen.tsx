@@ -397,7 +397,7 @@ export default function EditItemScreen() {
   const busy = loadingItem || saving || deleting;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
       <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={{ flex: 1, backgroundColor: t.colors.background }}>
@@ -470,9 +470,9 @@ export default function EditItemScreen() {
                     newImageUri
                       ? { uri: newImageUri }
                       : imageUrl
-                      ? { uri: imageUrl }
-                      // @ts-ignore provide a placeholder asset if you have one
-                      : require("../../assets/placeholder.png")
+                        ? { uri: imageUrl }
+                        // @ts-ignore provide a placeholder asset if you have one
+                        : require("../../assets/placeholder.png")
                   }
                   style={{
                     width: "100%",
