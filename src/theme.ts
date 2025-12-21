@@ -17,6 +17,11 @@ export const theme = {
     textSecondary: '#495057',
     cardBackground: '#ffffff',
     infoBackground: '#e9f7fd',
+    // New tokens
+    inputBackground: '#ffffff',
+    inputBorder: '#e1e1e1', // Neutral border
+    placeholder: '#aaaaaa', // Consistent placeholder gray
+    border: '#e7e7e7', // General dividers
   },
 
   // Direct access for backwards compatibility
@@ -35,6 +40,11 @@ export const theme = {
   textSecondary: '#495057',
   cardBackground: '#ffffff',
   infoBackground: '#e9f7fd',
+  // New tokens back-compat
+  inputBackground: '#ffffff',
+  inputBorder: '#e1e1e1',
+  placeholder: '#aaaaaa',
+  border: '#e7e7e7',
 
   textStyles: {
     h1: { fontFamily: 'System', fontSize: 28, fontWeight: 'bold' as const, color: '#000000' },
