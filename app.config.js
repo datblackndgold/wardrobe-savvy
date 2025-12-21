@@ -20,7 +20,7 @@ export default {
     owner: "bresolus",
 
     // User-facing version shown in stores; bump when you ship a new release
-    version: "1.3.0",
+    version: "1.3.1",
 
     // EAS Updates runtimeVersion tied to app version
     runtimeVersion: { policy: "appVersion" },
