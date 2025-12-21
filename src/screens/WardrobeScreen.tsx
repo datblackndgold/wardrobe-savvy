@@ -191,7 +191,7 @@ const WardrobeCard = memo(function WardrobeCard({
             item.imageUrl
               ? { uri: item.imageUrl }
               : // @ts-ignore
-                require("../../assets/placeholder.png")
+              require("../../assets/placeholder.png")
           }
           style={{ width: "100%", height: "100%", resizeMode: "cover" }}
           onLoadStart={onImageLoadStart}

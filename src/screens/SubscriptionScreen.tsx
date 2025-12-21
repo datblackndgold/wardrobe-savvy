@@ -58,6 +58,7 @@ const PRIVACY_URL = "https://wardrobe-savvy.com/privacy";
 const fmtPrice = (pkg?: PurchasesPackage) =>
   pkg?.product?.priceString || pkg?.product?.price?.toFixed?.(2) || "Unavailable";
 
+// Local alpha helper (duplicate of WardrobeScreen logic, kept local per instructions)
 function withAlpha(hex: string, alpha: number) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return `rgba(0,0,0,${alpha})`;
@@ -164,13 +165,13 @@ export default function SubscriptionScreen() {
       if (anyActiveEntitlement(info) && typeof onProUpgrade === "function") {
         try {
           onProUpgrade();
-        } catch {}
+        } catch { }
       }
     });
     return () => {
       try {
         remove && remove();
-      } catch {}
+      } catch { }
     };
   }, [onProUpgrade, applyStatusFromInfo]);
 
@@ -648,7 +649,7 @@ export default function SubscriptionScreen() {
                       await rcPurchasePackage(p);
                       if (Platform.OS === "android") await Purchases.syncPurchases();
                       await fetchCustomerInfo();
-                    } catch {}
+                    } catch { }
                   }}
                 />
               ))}
