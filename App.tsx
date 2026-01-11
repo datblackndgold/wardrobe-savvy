@@ -67,10 +67,18 @@ import EditItemScreen from "./src/screens/EditItemScreen.tsx";
 import WardrobeInsightsScreen from "./src/screens/WardrobeInsightsScreen.tsx";
 import SavedOutfitsScreen from "./src/screens/SavedOutfitsScreen.tsx";
 import SubscriptionScreen from "./src/screens/SubscriptionScreen.tsx";
-import CalendarOutfitPlannerScreen from "./src/screens/CalendarOutfitPlannerScreen.tsx";
 import SettingsScreen from "./src/screens/SettingsScreen.tsx";
 import BudgetTrackerScreen from "./src/screens/BudgetTrackerScreen.tsx";
 import ProfileScreen from "./src/screens/ProfileScreen.tsx";
+import "./src/utils/calendarLocale.ts";
+
+// ✅ Calendar + Try-On screens
+import OutfitCalendarScreen from "./src/screens/OutfitCalendarScreen.tsx";
+import VirtualTryOnScreen from "./src/screens/VirtualTryOnScreen.tsx";
+
+// ✅ NEW: Try-On History + Detail
+import TryOnHistoryScreen from "./src/screens/TryOnHistoryScreen.tsx";
+import TryOnDetailScreen from "./src/screens/TryOnDetailScreen.tsx";
 
 // Onboarding flow
 import OnboardingQuestionnaireScreen from "./src/screens/Onboarding/OnboardingQuestionnaireScreen.tsx";
@@ -160,7 +168,15 @@ const linking = {
       EditItem: "edit-item",
       WardrobeInsights: "insights",
       SavedOutfits: "saved-outfits",
+
+      // ✅ Calendar (kept as CalendarPlanner route name for backward compatibility)
       CalendarPlanner: "calendar",
+
+      // ✅ Try-On
+      VirtualTryOn: "try-on",
+      TryOnHistory: "try-on/history",
+      TryOnDetail: "try-on/:tryOnId",
+
       Subscription: "subscribe",
       Paywall: "paywall",
       BudgetTracker: "budget",
@@ -575,11 +591,31 @@ function AuthGate() {
             component={WardrobeInsightsScreen}
           />
           <Stack.Screen name="SavedOutfits" component={SavedOutfitsWrapper} />
+
+          {/* ✅ UPDATED: CalendarPlanner now uses your new OutfitCalendarScreen */}
           <Stack.Screen
             name="CalendarPlanner"
-            component={CalendarOutfitPlannerScreen}
+            component={OutfitCalendarScreen}
             options={{ headerShown: false }}
           />
+
+          {/* ✅ Try-On */}
+          <Stack.Screen
+            name="VirtualTryOn"
+            component={VirtualTryOnScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="TryOnHistory"
+            component={TryOnHistoryScreen}
+            options={{ title: "Try-On History" }}
+          />
+          <Stack.Screen
+            name="TryOnDetail"
+            component={TryOnDetailScreen}
+            options={{ title: "Try-On" }}
+          />
+
           <Stack.Screen
             name="Subscription"
             component={SubscriptionWrapper}

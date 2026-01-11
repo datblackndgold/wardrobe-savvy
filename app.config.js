@@ -30,8 +30,7 @@ export default {
       supportsTablet: true,
       bundleIdentifier: "com.bresolus.wardrobesavvy",
       usesAppleSignIn: true,
-      googleServicesFile:
-        process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
+      googleServicesFile: process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
       infoPlist: {
         NSCameraUsageDescription:
           "This app uses the camera to let you add clothes to your wardrobe.",
@@ -47,14 +46,14 @@ export default {
 
     android: {
       // versionCode managed remotely (do not set here)
+      softwareKeyboardLayoutMode: "resize",
       package: "com.bresolus.wardrobesavvy",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#ffffff",
       },
       edgeToEdgeEnabled: true,
-      googleServicesFile:
-        process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
+      googleServicesFile: process.env.GOOGLE_SERVICES_JSON || "./google-services.json",
       permissions: [
         "INTERNET",
         "CAMERA",
@@ -106,8 +105,7 @@ export default {
             "This app needs access to your photo library to upload and manage wardrobe photos.",
           cameraPermission:
             "This app uses the camera to let you add clothes to your wardrobe.",
-          savePhotosPermission:
-            "Allow Wardrobe Savvy to save photos to your library.",
+          savePhotosPermission: "Allow Wardrobe Savvy to save photos to your library.",
         },
       ],
 
@@ -144,19 +142,16 @@ export default {
       FIREBASE_API_KEY: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
 
       // RevenueCat (these are public SDK keys)
-      REVENUECAT_ANDROID_API_KEY:
-        process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY,
+      REVENUECAT_ANDROID_API_KEY: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY,
       REVENUECAT_IOS_API_KEY: process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
 
       // Weather (not ideal client-side; can be moved server-side later)
-      EXPO_PUBLIC_OPENWEATHER_API_KEY:
-        process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
+      EXPO_PUBLIC_OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
       OPENWEATHER_API_KEY: process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY,
 
       // Google OAuth Client IDs (safe to ship; these are not secret keys)
       GOOGLE_EXPO_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_EXPO_CLIENT_ID || "",
-      GOOGLE_ANDROID_CLIENT_ID:
-        process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "",
+      GOOGLE_ANDROID_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "",
       GOOGLE_IOS_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "",
       GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "",
 

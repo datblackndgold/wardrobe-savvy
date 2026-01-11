@@ -29,15 +29,21 @@ import {
   type Firestore,
   type FieldValue,
 } from "firebase/firestore";
+
 import { getStorage } from "firebase/storage";
-import { getFunctions } from "firebase/functions"; // ✅ ADDED
+
+import {
+  getFunctions,
+  connectFunctionsEmulator,
+  type Functions,
+} from "firebase/functions";
+
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-/* ============================================================================
+/* =============================================================================
  * Firebase config – DIRECT from console
  * ========================================================================== */
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
   apiKey: "AIzaSyBhNl-9eAIZKQhKiqLpD3f7foBlxR8LQCU",
   authDomain: "wardrobe-savvy.firebaseapp.com",
@@ -51,7 +57,7 @@ const firebaseConfig = {
 /** Single app instance */
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-/* ============================================================================
+/* =============================================================================
  * Auth (React Native-safe)
  * ========================================================================== */
 const getRNPersistence: undefined | ((storage: any) => any) =
@@ -63,6 +69,7 @@ const authInitOptions =
     : undefined;
 
 let authInstance: Auth;
+
 try {
   if (authInitOptions) {
     authInstance = initializeAuth(app, authInitOptions);
@@ -86,18 +93,41 @@ try {
 
 export const auth: Auth = authInstance;
 
-/* ============================================================================
- * Firestore, Storage, Functions – REAL backends (no emulators at all)
+/* =============================================================================
+ * Firestore, Storage, Functions
  * ========================================================================== */
 export const db: Firestore = getFirestore(app);
 
 // Bind Storage to the default bucket from firebaseConfig.storageBucket
 export const storage = getStorage(app);
 
-// ✅ ADDED: Cloud Functions client (for httpsCallable)
-//export const functions = getFunctions(app);
-// If your functions are deployed to a non-default region, use:
- export const functions = getFunctions(app, "us-central1");
+// ✅ Functions (your region)
+export const functions: Functions = getFunctions(app, "us-central1");
+
+/* =============================================================================
+ * Optional: Functions emulator (safe; only if env flag is true)
+ *
+ * Set this in Expo:
+ * EXPO_PUBLIC_USE_FIREBASE_EMULATORS=true
+ * EXPO_PUBLIC_FUNCTIONS_EMULATOR_HOST=localhost
+ * EXPO_PUBLIC_FUNCTIONS_EMULATOR_PORT=5001
+ * ========================================================================== */
+const USE_EMULATORS =
+  String(process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATORS || "").toLowerCase() === "true";
+
+if (__DEV__ && USE_EMULATORS) {
+  // Android emulator uses 10.0.2.2 to reach your host machine
+  const defaultHost = Platform.OS === "android" ? "10.0.2.2" : "localhost";
+  const host = String(process.env.EXPO_PUBLIC_FUNCTIONS_EMULATOR_HOST || defaultHost);
+  const port = Number(process.env.EXPO_PUBLIC_FUNCTIONS_EMULATOR_PORT || 5001);
+
+  try {
+    connectFunctionsEmulator(functions, host, port);
+    console.log(`[Emulator] Functions connected: http://${host}:${port}`);
+  } catch (e) {
+    console.warn("[Emulator] Functions emulator connect skipped/failed:", e);
+  }
+}
 
 setTimeout(() => {
   console.log("[BOOT] projectId =", app.options.projectId);
@@ -105,7 +135,7 @@ setTimeout(() => {
   console.log("[BOOT] currentUser at boot =", auth.currentUser?.uid || "null");
 }, 800);
 
-/* ============================================================================
+/* =============================================================================
  * Guest Mode + Seamless Upgrade helpers
  * ========================================================================== */
 export type AccountType = "guest" | "full";
@@ -230,7 +260,7 @@ export async function runBatchedWrite<T>(
   }
 }
 
-/* ============================================================================
+/* =============================================================================
  * Saved Outfits 2.0 — types & refs
  * ========================================================================== */
 export type SavedOutfitItem = {
@@ -240,7 +270,9 @@ export type SavedOutfitItem = {
   color: string;
   confidence?: number;
 };
+
 export type Season = "all" | "spring" | "summer" | "fall" | "winter";
+
 export type SavedOutfitDoc = {
   name: string;
   tags: string[];
@@ -255,25 +287,106 @@ export type SavedOutfitDoc = {
 
 export const savedOutfitsCollectionRef = (uid: string) =>
   collection(db, "users", uid, "savedOutfits");
+
 export const savedOutfitDocRef = (uid: string, outfitId: string) =>
   doc(db, "users", uid, "savedOutfits", outfitId);
 
-/* ============================================================================
- * Wardrobe Items — refs/types
+/* =============================================================================
+ * Virtual Try-On — types & refs (UPDATED to schema v2)
+ * ========================================================================== */
+export type TryOnTransform = {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number; // degrees
+  opacity: number; // 0..1
+};
+
+export type TryOnItemSnapshot = {
+  id: string;
+  imageUrl: string;
+  category?: string;
+  color?: string;
+  confidence?: number;
+  transform: TryOnTransform;
+};
+
+export type TryOnDoc = {
+  createdAt: FieldValue | Timestamp;
+  basePhotoUrl?: string | null;
+  compositeUrl?: string | null;
+  mood?: string | null;
+  note?: string | null;
+  items: TryOnItemSnapshot[];
+  platform?: string;
+  schemaVersion: number; // expect 2
+};
+
+export const tryOnsCollectionRef = (uid: string) =>
+  collection(db, "users", uid, "tryOns");
+
+export const tryOnDocRef = (uid: string, tryOnId: string) =>
+  doc(db, "users", uid, "tryOns", tryOnId);
+
+/* =============================================================================
+ * Outfit Calendar — types & refs
+ * ========================================================================== */
+export type CalendarSource = "tryon" | "suggestion" | "savedOutfit" | "manual";
+
+export type OutfitCalendarDoc = {
+  createdAt: FieldValue | Timestamp;
+  dateKey: string; // YYYY-MM-DD
+  startAt: Timestamp;
+  mood: string;
+  items: TryOnItemSnapshot[];
+  tryOnCompositeUrl?: string | null;
+  note?: string;
+
+  source: CalendarSource;
+  tryOnId?: string | null;
+  savedOutfitId?: string | null;
+
+  schemaVersion: number;
+};
+
+export const outfitCalendarCollectionRef = (uid: string) =>
+  collection(db, "users", uid, "outfitCalendar");
+
+export const outfitCalendarDocRef = (uid: string, entryId: string) =>
+  doc(db, "users", uid, "outfitCalendar", entryId);
+
+/* =============================================================================
+ * Wardrobe Items — refs/types (UPDATED for try-on cutouts)
  * ========================================================================== */
 export type WardrobeItemDoc = {
   id?: string;
   name?: string;
   category?: string;
   color?: string;
+
+  // original uploaded image
   imageUrl?: string;
+
+  // ✅ NEW: transparent cutout for try-on overlays
+  tryOnPngUrl?: string;
+  tryOnPngPath?: string;
+  tryOnPngProvider?: "removebg" | "other";
+  tryOnPngUpdatedAt?: Timestamp | FieldValue;
+
   wearCount?: number;
 };
+
+// ✅ REAL schema helpers (your app uses users/{uid}/wardrobeItems)
+export const wardrobeItemsCollectionRef = (uid: string) =>
+  collection(db, "users", uid, "wardrobeItems");
+
+export const wardrobeItemUserDocRef = (uid: string, itemId: string) =>
+  doc(db, "users", uid, "wardrobeItems", itemId);
 
 // Legacy helper (old collection)
 export const wardrobeItemDocRef = (itemId: string) => doc(db, "wardrobeItems", itemId);
 
-/* ============================================================================
+/* =============================================================================
  * Budget Tracker — refs/types
  * ========================================================================== */
 export type PurchaseDoc = {
@@ -288,8 +401,10 @@ export type PurchaseDoc = {
   createdAt?: FieldValue | Timestamp;
   updatedAt?: FieldValue | Timestamp;
 };
+
 export const purchasesCollectionRef = (uid: string) =>
   collection(db, "users", uid, "purchases");
+
 export const purchaseDocRef = (uid: string, purchaseId: string) =>
   doc(db, "users", uid, "purchases", purchaseId);
 

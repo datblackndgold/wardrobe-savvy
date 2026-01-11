@@ -1,7 +1,17 @@
 // src/navigation/types.ts
-import type { WardrobeItem } from "../types/types";
+import type { WardrobeItem } from "../types/types.ts";
+import type { TryOnTransform } from "../utils/tryOn/saveTryOn.ts";
 
-// ---------- Navigation route param lists ----------
+/**
+ * ---------- Try-On + Calendar preset types ----------
+ * These are used for navigation params (NOT Firestore types).
+ */
+export type CalendarPreset = {
+  mood?: string | null;
+  note?: string | null;
+  tryOnCompositeUrl?: string | null;
+  items: WardrobeItem[];
+};
 
 /**
  * Auth stack (shown when user is NOT signed in)
@@ -28,7 +38,7 @@ export type RootStackParamList = {
   Wardrobe: undefined;
 
   /** Progress: Level, XP, Badges */
-  Profile: undefined; // ⬅️ NEW
+  Profile: undefined;
 
   /** Style preferences onboarding */
   ProfileSetup: undefined;
@@ -39,9 +49,7 @@ export type RootStackParamList = {
    * Favorites can receive an optional onProUpgrade callback (sync or async)
    * so it can refresh state after a successful upgrade. Allows setParams().
    */
-  Favorites:
-    | { onProUpgrade?: () => void | Promise<void> }
-    | undefined;
+  Favorites: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
   /** EditItem receives the full WardrobeItem you’re editing */
   EditItem: { item: WardrobeItem };
@@ -54,24 +62,30 @@ export type RootStackParamList = {
    * Example:
    *   navigation.navigate('Subscription', { onProUpgrade: refreshUser })
    */
-  Subscription:
-    | { onProUpgrade?: () => void | Promise<void> }
-    | undefined;
+  Subscription: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
   /**
    * ✅ Paywall is an alias route some legacy/SDK code calls via `navigation.replace('Paywall')`.
    * Map it to the same component as Subscription in your navigator.
    */
-  Paywall:
-    | { onProUpgrade?: () => void | Promise<void> }
-    | undefined;
+  Paywall: { onProUpgrade?: () => void | Promise<void> } | undefined;
 
-  /** Calendar planner route */
-  CalendarPlanner: undefined;
+  /**
+   * Calendar planner route
+   * ✅ Updated: can optionally receive a preset outfit from Try-On / Suggestions / SavedOutfits
+   */
+  CalendarPlanner: { preset?: CalendarPreset } | undefined;
 
   /** ✅ Budget tracker route (used in App.tsx) */
   BudgetTracker: undefined;
+
+  /** ✅ Virtual Try-On */
+  VirtualTryOn: undefined;
+
+  /** ✅ NEW: Try-On history + detail */
+  TryOnHistory: undefined;
+  TryOnDetail: { tryOnId: string };
 };
 
-// Re-export for convenient imports elsewhere if you want
-export type { WardrobeItem } from "../types/types";
+// Re-export for convenience (so other files can import from navigation/types.ts)
+export type { WardrobeItem, TryOnTransform };

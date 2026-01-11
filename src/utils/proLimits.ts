@@ -10,6 +10,12 @@ export type Limits = {
   savedOutfits: number;       // Max saved outfits
   planner: number;            // Max calendar/planner entries
   insightUnderused: number;   // Max underused items shown in insights
+
+  // ✅ Virtual Try-On controls
+  virtualTryOnEnabled: boolean;            // Can user access Try-On at all?
+  virtualTryOnMaxItemsPerTryOn: number;    // Max overlays allowed per Try-On
+  virtualTryOnCanGenerateCutouts: boolean; // Can user generate PNG cutouts?
+  virtualTryOnSavesPerDay: number;         // Optional (future): limit saves/day
 };
 
 /**
@@ -22,6 +28,12 @@ export const FREE_LIMITS: Limits = {
   savedOutfits: 2,
   planner: 2,
   insightUnderused: 3,
+
+  // ✅ FREE: locked (change to true if you ever want a limited free preview)
+  virtualTryOnEnabled: false,
+  virtualTryOnMaxItemsPerTryOn: 1,
+  virtualTryOnCanGenerateCutouts: false,
+  virtualTryOnSavesPerDay: 0,
 };
 
 /**
@@ -34,6 +46,12 @@ export const PRO_LIMITS: Limits = {
   savedOutfits: Infinity,
   planner: Infinity,
   insightUnderused: Infinity,
+
+  // ✅ PRO: full access
+  virtualTryOnEnabled: true,
+  virtualTryOnMaxItemsPerTryOn: 5,      // keep 5 for performance/UI sanity
+  virtualTryOnCanGenerateCutouts: true,
+  virtualTryOnSavesPerDay: Infinity,
 };
 
 /**

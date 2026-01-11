@@ -21,7 +21,7 @@ import {
 } from "react-native";
 import type { ImageStyle, ViewStyle, TextStyle } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { Calendar, DateData } from "react-native-calendars";
+import { Calendar, type DateData } from "react-native-calendars";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
 
@@ -70,13 +70,6 @@ type CalDateObject = {
   month: number;
   year: number;
   timestamp?: number;
-};
-
-type DayComponentProps = {
-  date: CalDateObject;
-  state: "disabled" | "today" | "current";
-  marking?: any;
-  onPress?: () => void;
 };
 
 type RouteParams = {
@@ -160,24 +153,21 @@ function getItemImageUrl(item: any): string | undefined {
 
 /** All image urls for a planned day: [photoUrl, ...items] (deduped) */
 function getAllDocImages(
-  doc: { photoUrl?: string | null; items?: any[] } | null | undefined
+  docObj: { photoUrl?: string | null; items?: any[] } | null | undefined
 ): string[] {
-  if (!doc) return [];
+  if (!docObj) return [];
   const urls: string[] = [];
-  if (doc.photoUrl) urls.push(doc.photoUrl);
-  (doc.items || []).forEach((it) => {
+  if (docObj.photoUrl) urls.push(docObj.photoUrl);
+  (docObj.items || []).forEach((it) => {
     const u = getItemImageUrl(it);
     if (u) urls.push(u);
   });
-  // de-dupe while preserving order
   return Array.from(new Set(urls));
 }
 
 /* -------------------- Robust upload wrapper -------------------- */
 async function uploadImage(localUri: string, storagePath: string): Promise<string> {
-  const candidate =
-    (StorageUtil as any).uploadImageAsync ||
-    (StorageUtil as any).default;
+  const candidate = (StorageUtil as any).uploadImageAsync || (StorageUtil as any).default;
 
   if (typeof candidate !== "function") {
     throw new Error(
@@ -256,6 +246,12 @@ export default function CalendarOutfitPlannerScreen() {
       });
       if (typeof maybe === "function") removeUnsub = maybe;
     } catch {}
+
+    return () => {
+      try {
+        removeUnsub?.();
+      } catch {}
+    };
   }, [onProUpgrade]);
 
   useEffect(() => {
@@ -409,8 +405,8 @@ export default function CalendarOutfitPlannerScreen() {
     }
 
     try {
-      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
-      await setDoc(ref, {
+      const refDoc = doc(db, "users", uid, "plannedOutfits", selectedDate);
+      await setDoc(refDoc, {
         items: suggestion,
         date: selectedDate,
         photoUrl: plannedOutfits[selectedDate]?.photoUrl ?? null,
@@ -455,10 +451,10 @@ export default function CalendarOutfitPlannerScreen() {
     try {
       const storagePath = `users/${uid}/plannedOutfitsPhotos/${selectedDate}.jpg`;
       const downloadUrl = await uploadImage(uri, storagePath);
-      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
+      const refDoc = doc(db, "users", uid, "plannedOutfits", selectedDate);
       const existing = plannedOutfits[selectedDate];
       await setDoc(
-        ref,
+        refDoc,
         {
           items: existing?.items ?? suggestion ?? [],
           date: selectedDate,
@@ -477,10 +473,10 @@ export default function CalendarOutfitPlannerScreen() {
   const saveNotesForSelected = async (text: string) => {
     if (!uid || !selectedDate) return;
     try {
-      const ref = doc(db, "users", uid, "plannedOutfits", selectedDate);
+      const refDoc = doc(db, "users", uid, "plannedOutfits", selectedDate);
       const existing = plannedOutfits[selectedDate];
       await setDoc(
-        ref,
+        refDoc,
         {
           items: existing?.items ?? suggestion ?? [],
           date: selectedDate,
@@ -660,11 +656,7 @@ export default function CalendarOutfitPlannerScreen() {
         return (
           <View style={styles.agendaRow}>
             {imgs.length <= 1 ? (
-              <Image
-                source={{ uri: imgs[0] }}
-                style={styles.agendaImage as ImageStyle}
-                resizeMode="cover"
-              />
+              <Image source={{ uri: imgs[0] }} style={styles.agendaImage as ImageStyle} resizeMode="cover" />
             ) : (
               <View
                 style={[
@@ -816,21 +808,25 @@ export default function CalendarOutfitPlannerScreen() {
             );
           })}
         </View>
-        {/* Spacer so bottom items don't hide behind navbar */}
         <View style={{ height: insets.bottom }} />
       </View>
     );
   };
 
-  /* --------------------------- Month: custom day -------------------- */
-  type RNDayProps = {
-    date: CalDateObject;
-    state: "disabled" | "today" | "current";
+  /* ---------------------- Month: TS-safe dayComponent ---------------------- */
+  // IMPORTANT FIX:
+  // react-native-calendars DayState includes "" (empty string), so we must NOT
+  // restrict state to only "disabled" | "today" | "current".
+  // We'll accept `state?: string` and just treat "disabled" specially.
+  type MonthDayProps = {
+    date?: DateData;
+    state?: string; // <-- allows "" to satisfy DayState
     marking?: any;
-    onPress?: () => void;
   };
 
-  const MonthDay = ({ date, state, marking }: RNDayProps) => {
+  const MonthDay = ({ date, state, marking }: MonthDayProps) => {
+    if (!date?.dateString) return <View style={styles.monthCell} />;
+
     const key = date.dateString;
     const hasPlan = !!plannedOutfits[key];
     const pass = passesFilter(key);
@@ -854,30 +850,16 @@ export default function CalendarOutfitPlannerScreen() {
           isDisabled && { opacity: 0.45 },
         ]}
       >
-        <Text
-          style={[
-            styles.monthDayText,
-            isToday && { color: t.colors.primary },
-          ]}
-        >
+        <Text style={[styles.monthDayText, isToday && { color: t.colors.primary }]}>
           {date.day}
         </Text>
 
         {imgs.length === 0 ? (
           <View style={styles.monthThumb} />
         ) : imgs.length === 1 ? (
-          <Image
-            source={{ uri: imgs[0] }}
-            style={styles.monthThumb as ImageStyle}
-            resizeMode="cover"
-          />
+          <Image source={{ uri: imgs[0] }} style={styles.monthThumb as ImageStyle} resizeMode="cover" />
         ) : (
-          <View
-            style={[
-              styles.monthThumb as ImageStyle,
-              styles.monthThumbGrid,
-            ]}
-          >
+          <View style={[styles.monthThumb as ImageStyle, styles.monthThumbGrid]}>
             {four.map((u, i) => (
               <Image
                 key={u + i}
@@ -897,6 +879,7 @@ export default function CalendarOutfitPlannerScreen() {
     if (!selectedDate) return null;
     const existing = plannedOutfits[selectedDate] || null;
     const allImages = getAllDocImages(existing);
+
     return (
       <Modal
         visible={dayModalVisible}
@@ -934,6 +917,7 @@ export default function CalendarOutfitPlannerScreen() {
 
                 <View style={styles.section}>
                   <Text style={styles.sectionTitle}>Planned outfit</Text>
+
                   {existing ? (
                     <>
                       {/* Horizontal gallery of ALL images for the day */}
@@ -998,10 +982,7 @@ export default function CalendarOutfitPlannerScreen() {
                       </View>
 
                       <View style={styles.outfitActions}>
-                        <SecondaryButton
-                          title="Add/Replace Photo"
-                          onPress={attachPhotoForSelected}
-                        />
+                        <SecondaryButton title="Add/Replace Photo" onPress={attachPhotoForSelected} />
                         <SecondaryButton
                           title="Remove"
                           onPress={handleRemovePlanned}
@@ -1040,6 +1021,7 @@ export default function CalendarOutfitPlannerScreen() {
                       />
                     </>
                   )}
+
                   {loading && (
                     <ActivityIndicator style={{ marginTop: 8 }} color={t.colors.primary} />
                   )}
@@ -1056,7 +1038,12 @@ export default function CalendarOutfitPlannerScreen() {
   if (initializing) {
     return (
       <SafeAreaView
-        style={{ flex: 1, backgroundColor: t.colors.background, alignItems: "center", justifyContent: "center" }}
+        style={{
+          flex: 1,
+          backgroundColor: t.colors.background,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
         edges={["top", "left", "right", "bottom"]}
       >
         <StatusBar barStyle="dark-content" />
@@ -1069,7 +1056,10 @@ export default function CalendarOutfitPlannerScreen() {
 
   /* ------------------------------ Render ---------------------------- */
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right", "bottom"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      edges={["top", "left", "right", "bottom"]}
+    >
       <StatusBar barStyle="dark-content" />
       <View style={{ flex: 1, backgroundColor: t.colors.background, paddingBottom: insets.bottom }}>
         <BackButton />
@@ -1149,7 +1139,6 @@ export default function CalendarOutfitPlannerScreen() {
             }}
           >
             <Calendar
-              // Keep markedDates for selection state; we render thumbnails via dayComponent
               markedDates={markedDates}
               current={toDateKey(visibleMonth)}
               onDayPress={(day: DateData) => {
@@ -1157,7 +1146,7 @@ export default function CalendarOutfitPlannerScreen() {
                 setSelectedDate(day.dateString);
                 setDayModalVisible(true);
               }}
-              onMonthChange={(m: CalDateObject) => {
+              onMonthChange={(m: DateData) => {
                 const next = new Date(m.year, m.month - 1, 1);
                 setVisibleMonth(next);
               }}
@@ -1175,12 +1164,8 @@ export default function CalendarOutfitPlannerScreen() {
                 todayTextColor: t.colors.primary,
                 arrowColor: t.colors.primary,
               }}
-              // 🎯 Custom month day cell with collage thumbnails
-              dayComponent={({
-                date,
-                state,
-                marking,
-              }: DayComponentProps) => <MonthDay date={date} state={state} marking={marking} />}
+              // ✅ TS-safe: accept DayState including ""
+              dayComponent={(props: any) => <MonthDay {...props} />}
             />
           </View>
         ) : viewMode === "WEEK" ? (
@@ -1210,7 +1195,11 @@ export default function CalendarOutfitPlannerScreen() {
                 <Text
                   style={[
                     t.textStyles.body,
-                    { color: t.colors.textSecondary, marginBottom: t.spacing(1), fontWeight: "600" },
+                    {
+                      color: t.colors.textSecondary,
+                      marginBottom: t.spacing(1),
+                      fontWeight: "600",
+                    },
                   ]}
                 >
                   Planned Outfit:
@@ -1248,7 +1237,11 @@ export default function CalendarOutfitPlannerScreen() {
                 <Text
                   style={[
                     t.textStyles.body,
-                    { color: t.colors.textSecondary, marginBottom: t.spacing(1), fontWeight: "600" },
+                    {
+                      color: t.colors.textSecondary,
+                      marginBottom: t.spacing(1),
+                      fontWeight: "600",
+                    },
                   ]}
                 >
                   Suggested Outfit:
@@ -1278,14 +1271,11 @@ export default function CalendarOutfitPlannerScreen() {
               />
             )}
 
-            {loading && (
-              <ActivityIndicator style={{ marginTop: t.spacing(1) }} color={t.colors.primary} />
-            )}
+            {loading && <ActivityIndicator style={{ marginTop: t.spacing(1) }} color={t.colors.primary} />}
           </View>
         )}
       </View>
 
-      {/* Full Day Modal (pictures, notes, actions) */}
       <DayModal />
     </SafeAreaView>
   );
@@ -1324,7 +1314,6 @@ const styles = StyleSheet.create<{
   weekRow: ViewStyle;
   weekTile: ViewStyle;
 
-  // Month custom day
   monthCell: ViewStyle;
   monthDayText: TextStyle;
   monthThumb: ImageStyle;
@@ -1516,7 +1505,7 @@ const styles = StyleSheet.create<{
     backgroundColor: "#FFF",
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    paddingBottom: 20, // final padding adjusted with insets in render
+    paddingBottom: 20,
     maxHeight: "85%",
     flexShrink: 1,
     width: "100%",
@@ -1555,7 +1544,6 @@ const styles = StyleSheet.create<{
     backgroundColor: "#F0F0F0",
   },
 
-  // Notes input
   notesInput: {
     minHeight: 44,
     padding: 10,
@@ -1570,7 +1558,6 @@ const styles = StyleSheet.create<{
 
   outfitActions: { flexDirection: "row", gap: 10, marginTop: 10 },
 
-  // Agenda
   agendaHeader: {
     paddingTop: 12,
     paddingBottom: 6,
@@ -1593,7 +1580,6 @@ const styles = StyleSheet.create<{
   agendaNotes: { color: "#555", marginTop: 2 },
   agendaActions: { flexDirection: "row", gap: 10 },
 
-  // Buttons used in Agenda rows
   actionBtn: {
     paddingHorizontal: 10,
     paddingVertical: 8,

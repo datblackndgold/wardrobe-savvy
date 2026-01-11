@@ -1,5 +1,5 @@
 // src/screens/HomeScreen.tsx
-import React, { useState, useLayoutEffect } from "react";
+import React, { useState, useLayoutEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -24,8 +24,14 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 
-// ✅ NEW: Suggested Changes panel (no loadItems/includeWeather props needed)
+// ✅ Suggested Changes panel
 import SuggestedChangesPanel from "../components/SuggestedChangesPanel.tsx";
+
+// ✅ Pro limits (Virtual Try-On gate lives here)
+import { getLimits } from "../utils/proLimits.ts";
+
+// ✅ Snackbar (your provider)
+import { useSnackbar } from "../components/SnackbarProvider";
 
 type HomeScreenNav = NativeStackNavigationProp<RootStackParamList, "Home">;
 
@@ -33,6 +39,23 @@ export default function HomeScreen() {
   const navigation = useNavigation<HomeScreenNav>();
   const t = useTheme();
   const [loading, setLoading] = useState(false);
+
+  // Snackbar-safe helper
+  const snackbar = useSnackbar();
+  const safeSnack = (msg: string) => {
+    try {
+      (snackbar as any)?.show?.(msg) ||
+        (snackbar as any)?.showSnackbar?.(msg) ||
+        (snackbar as any)?.notify?.(msg) ||
+        Alert.alert("Info", msg);
+    } catch {
+      Alert.alert("Info", msg);
+    }
+  };
+
+  // ✅ DEV BYPASS so you can test Try-On without Pro while developing
+  // Set to false when you want to test the paywall flow in dev.
+  const BYPASS_VTO_PAYWALL_IN_DEV = true;
 
   // Header actions: trophy (Profile) + settings
   useLayoutEffect(() => {
@@ -46,8 +69,13 @@ export default function HomeScreen() {
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             testID="header-profile-button"
           >
-            <Ionicons name="trophy-outline" size={22} color={t.colors.textPrimary} />
+            <Ionicons
+              name="trophy-outline"
+              size={22}
+              color={t.colors.textPrimary}
+            />
           </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => navigation.navigate("Settings")}
             style={{ paddingHorizontal: 8, paddingVertical: 4 }}
@@ -55,7 +83,11 @@ export default function HomeScreen() {
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             testID="header-settings-button"
           >
-            <Ionicons name="settings-outline" size={22} color={t.colors.textPrimary} />
+            <Ionicons
+              name="settings-outline"
+              size={22}
+              color={t.colors.textPrimary}
+            />
           </TouchableOpacity>
         </View>
       ),
@@ -83,12 +115,62 @@ export default function HomeScreen() {
     ]);
   };
 
+  // --- Helper: treat ANY active entitlement as Pro if specific ID isn't present
+  function anyActiveEntitlement(info: any): boolean {
+    try {
+      const active = info?.entitlements?.active ?? {};
+      return Object.keys(active).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // ✅ Virtual Try-On button handler (Pro gate)
+  const handleOpenVirtualTryOn = useCallback(async () => {
+    // 1) Dev bypass (lets you test the feature in Expo Go/dev builds)
+    const env = (process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
+    if ((env !== "production" || __DEV__) && BYPASS_VTO_PAYWALL_IN_DEV) {
+      navigation.navigate("VirtualTryOn");
+      return;
+    }
+
+    // 2) Production / real gate: verify Pro via RevenueCat and then apply prolimits.ts
+    try {
+      // Dynamic import so Expo Go doesn’t crash at startup
+      const purchases = await import("../utils/purchases.ts");
+      purchases.ensureConfigured?.();
+
+      const info = await purchases.getCustomerInfo?.();
+      const isPro =
+        purchases.hasActiveEntitlement?.(info as any, purchases.ENTITLEMENT_ID) ||
+        anyActiveEntitlement(info);
+
+      const limits = getLimits(!!isPro);
+
+      if (!limits.virtualTryOnEnabled) {
+        safeSnack("You need Pro to use Virtual Try-On.");
+        navigation.navigate("Subscription", {
+          // optional params if you want later
+          // paywallReason: "virtualTryOn",
+        } as any);
+        return;
+      }
+
+      navigation.navigate("VirtualTryOn");
+    } catch (e) {
+      // If we can’t verify Pro (network/native issues), route to paywall
+      safeSnack("You need Pro to use Virtual Try-On.");
+      navigation.navigate("Subscription", {} as any);
+    }
+  }, [navigation]);
+
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: t.colors.background }}
       edges={["top", "left", "right"]}
     >
       <StatusBar style="dark" />
+
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -108,7 +190,11 @@ export default function HomeScreen() {
             resizeMode="contain"
           />
           <Text
-            style={[t.textStyles.h1, styles.headerTitle, { color: t.colors.textPrimary }]}
+            style={[
+              t.textStyles.h1,
+              styles.headerTitle,
+              { color: t.colors.textPrimary },
+            ]}
           >
             Wardrobe Savvy
           </Text>
@@ -123,14 +209,11 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {/* ===== Suggested Changes Panel (Phase 1 ready) ===== */}
+        {/* ===== Suggested Changes Panel ===== */}
         <View style={{ alignSelf: "stretch", marginBottom: t.spacing(4) }}>
           <SuggestedChangesPanel
             uid={auth.currentUser?.uid}
-            // collapsed by default on Home; you can set false if you want it open
             collapsedDefault={true}
-          // For Phase 2 (weather), pass a forecast prop when you wire weather in
-          // forecast={yourForecastObject}
           />
         </View>
 
@@ -144,6 +227,7 @@ export default function HomeScreen() {
             alignSelf: "stretch",
           }}
         />
+
         <PrimaryButton
           title="🤖 Suggested Outfits"
           onPress={() => navigation.navigate("OutfitSuggestions")}
@@ -166,12 +250,19 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("CalendarPlanner")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
+
+        {/* ✅ Virtual Try-On entry point (Pro gated) */}
+        <SecondaryButton
+          title="🪞 Virtual Try-On"
+          onPress={handleOpenVirtualTryOn}
+          style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
+        />
+
         <SecondaryButton
           title="📊 Wardrobe Insights"
           onPress={() => navigation.navigate("WardrobeInsights")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-        {/* ✅ Budget Tracker */}
         <SecondaryButton
           title="💸 Budget Tracker"
           onPress={() => navigation.navigate("BudgetTracker")}
@@ -182,7 +273,6 @@ export default function HomeScreen() {
           onPress={() => navigation.navigate("Favorites")}
           style={{ marginBottom: t.spacing(4), alignSelf: "stretch" }}
         />
-        {/* ✅ Profile routes */}
         <SecondaryButton
           title="🏅 Profile & Badges"
           onPress={() => navigation.navigate("Profile")}
@@ -204,6 +294,7 @@ export default function HomeScreen() {
             alignSelf: "stretch",
           }}
         />
+
         <PrimaryButton
           title={loading ? "Logging Out..." : "🚪 Logout"}
           onPress={handleLogout}
@@ -216,7 +307,11 @@ export default function HomeScreen() {
         {/* ===== Footer Links ===== */}
         <View style={{ marginTop: t.spacing(8), alignItems: "center" }}>
           <Text
-            style={[t.textStyles.small, styles.link, { color: t.colors.textSecondary }]}
+            style={[
+              t.textStyles.small,
+              styles.link,
+              { color: t.colors.textSecondary },
+            ]}
             onPress={() =>
               Linking.openURL(
                 "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
@@ -226,6 +321,7 @@ export default function HomeScreen() {
           >
             Terms of Use
           </Text>
+
           <Text
             style={[
               t.textStyles.small,

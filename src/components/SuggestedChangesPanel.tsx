@@ -18,10 +18,13 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+
 import { useTheme } from "../context/ThemeContext.tsx";
 import TipCard from "./TipCard.tsx";
 import PrimaryButton from "./PrimaryButton.tsx";
 import SecondaryButton from "./SecondaryButton.tsx";
+
 import AsyncStorage from "../utils/storage.ts";
 import { auth, db } from "../firebase.ts";
 import {
@@ -29,17 +32,21 @@ import {
   onSnapshot,
   orderBy,
   query,
+  where,
   DocumentData,
 } from "firebase/firestore";
 
-import type { WardrobeItem } from "../navigation/types.ts";
+import type { RootStackParamList, WardrobeItem } from "../navigation/types.ts";
 import type { SuggestionListItem } from "../types/suggestions.ts";
 import { SUGGESTION_MAX_TIPS } from "../types/suggestions.ts";
 import { useSuggestions } from "../hooks/useSuggestions.ts";
 import type { SimpleForecast } from "../utils/suggestions.ts";
 
 // Enable LayoutAnimation on Android
-if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
+if (
+  Platform.OS === "android" &&
+  UIManager.setLayoutAnimationEnabledExperimental
+) {
   try {
     UIManager.setLayoutAnimationEnabledExperimental(true);
   } catch {
@@ -67,7 +74,8 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
   testIDPrefix = "suggested-changes",
 }) => {
   const t = useTheme();
-  const navigation = useNavigation<any>();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   // If parent didn't provide items, subscribe to wardrobe.
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
@@ -85,14 +93,19 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
   useEffect(() => {
     let mounted = true;
     (async () => {
-      if (typeof collapsedDefault === "boolean") {
-        setCollapsed(collapsedDefault);
-        await AsyncStorage.setItem(COLLAPSE_KEY, String(collapsedDefault));
-        return;
+      try {
+        if (typeof collapsedDefault === "boolean") {
+          setCollapsed(collapsedDefault);
+          await AsyncStorage.setItem(COLLAPSE_KEY, String(collapsedDefault));
+          return;
+        }
+        const raw = await AsyncStorage.getItem(COLLAPSE_KEY);
+        if (!mounted) return;
+        setCollapsed(raw === "true");
+      } catch {
+        if (!mounted) return;
+        setCollapsed(!!collapsedDefault);
       }
-      const raw = await AsyncStorage.getItem(COLLAPSE_KEY);
-      if (!mounted) return;
-      setCollapsed(raw === "true");
     })();
     return () => {
       mounted = false;
@@ -108,16 +121,20 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
   }, []);
 
   // Live wardrobe subscription if items not supplied
+  // ✅ Updated to match your app’s actual wardrobe collection: "clothes" where uid == user uid
   useEffect(() => {
     if (items) return;
     if (!uid) {
       setWardrobe([]);
       return;
     }
+
     const qRef = query(
-      collection(db, "users", uid, "wardrobeItems"),
+      collection(db, "clothes"),
+      where("uid", "==", uid),
       orderBy("createdAt", "desc")
     );
+
     const unsub = onSnapshot(
       qRef,
       (snap) => {
@@ -125,9 +142,9 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
           const data = d.data() as DocumentData;
           return {
             id: d.id,
-            category: data.category,
-            color: data.color,
-            imageUrl: data.imageUrl,
+            category: data.category ?? "unknown",
+            color: data.color ?? "unknown",
+            imageUrl: data.imageUrl || data.downloadUrl || data.photoUrl || "",
             lastWornAt: data.lastWornAt ?? null,
             timesWorn: data.timesWorn ?? 0,
             inFavorites: data.inFavorites ?? false,
@@ -137,37 +154,29 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
       },
       () => setWardrobe([])
     );
+
     return () => unsub();
   }, [uid, items]);
 
   // Suggestions hook
-  const {
-    suggestions,
-    loading,
-    error,
-    refresh,
-    dismiss,
-    clear,
-    performPrimaryAction,
-    reloadFromServer,
-    lastUpdated,
-  } = useSuggestions({
-    uid: uid ?? undefined,
-    items: itemsSource,
-    forecast,
-    maxTips: limit,
-    autoRefreshOnMount: false,
-    liveSubscribe: true,
-  });
+  const { suggestions, loading, error, refresh, dismiss, clear, performPrimaryAction, lastUpdated } =
+    useSuggestions({
+      uid: uid ?? undefined,
+      items: itemsSource,
+      forecast,
+      maxTips: limit,
+      autoRefreshOnMount: false,
+      liveSubscribe: true,
+    });
 
-  // Kick off compute on first open
+  // Kick off compute on first mount (best-effort)
   const firedOnce = useRef(false);
   useEffect(() => {
     if (!uid) return;
     if (firedOnce.current) return;
     firedOnce.current = true;
     refresh().catch(() => {});
-  }, [uid, itemsSource.length, refresh]);
+  }, [uid, refresh]);
 
   const headerLine = useMemo(() => {
     const count = suggestions.length || 0;
@@ -208,12 +217,19 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
     <Text
       style={[
         t.textStyles.small,
-        { color: t.colors.textSecondary, textAlign: "left", marginTop: t.spacing(1) },
+        {
+          color: t.colors.textSecondary,
+          textAlign: "left",
+          marginTop: t.spacing(1),
+        },
       ]}
     >
       {text}
     </Text>
   );
+
+  const cardBg =
+    (t.colors as any).cardBackground ?? (t.colors as any).white ?? t.colors.background;
 
   return (
     <View
@@ -221,12 +237,11 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
         styles.container,
         {
           borderColor: withAlpha(t.colors.muted, 0.6),
-          backgroundColor: t.colors.cardBackground,
+          backgroundColor: cardBg,
         },
-        t.shadow.card,
+        (t as any)?.shadow?.card,
       ]}
       testID={`${testIDPrefix}-panel`}
-      accessibilityRole="summary"
       accessibilityLabel="Suggested Changes"
     >
       {/* Header */}
@@ -241,6 +256,7 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
           },
         ]}
         testID={`${testIDPrefix}-header`}
+        accessibilityRole="button"
       >
         <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
           <Ionicons
@@ -264,14 +280,15 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
           {lastUpdated ? (
             <Text
               style={[
-                t.textStyles.small, // was tiny: theme doesn't define it, use small
+                t.textStyles.small,
                 { color: t.colors.textSecondary, marginRight: 8 },
               ]}
               numberOfLines={1}
             >
-              Updated {formatRelative(lastUpdated)}
+              Updated {formatRelative(lastUpdated as any)}
             </Text>
           ) : null}
+
           <Ionicons
             name={collapsed ? "chevron-down" : "chevron-up"}
             size={18}
@@ -282,7 +299,12 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
 
       {/* Content */}
       {!collapsed && (
-        <View style={{ paddingHorizontal: t.spacing(3), paddingBottom: t.spacing(2.5) }}>
+        <View
+          style={{
+            paddingHorizontal: t.spacing(3),
+            paddingBottom: t.spacing(2.5),
+          }}
+        >
           {/* Top controls */}
           <View
             style={{
@@ -307,7 +329,9 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
               }}
               textStyle={{ color: t.colors.textPrimary, fontWeight: "700" }}
             />
-            {loading && <ActivityIndicator size="small" color={t.colors.primary} />}
+            {loading && (
+              <ActivityIndicator size="small" color={t.colors.primary} />
+            )}
           </View>
 
           {/* Error */}
@@ -349,7 +373,7 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
           {/* Small print */}
           <Text
             style={[
-              t.textStyles.small, // was tiny: theme doesn't define it, use small
+              t.textStyles.small,
               {
                 color: t.colors.textSecondary,
                 marginTop: t.spacing(1),
@@ -357,8 +381,8 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
               },
             ]}
           >
-            Tips may be based on unused items (e.g., 60–90 days) and, if enabled,
-            local weather. Dismiss hides a tip for 14 days.
+            Tips may be based on unused items and, if enabled, local weather.
+            Dismiss hides a tip for 14 days.
           </Text>
         </View>
       )}
@@ -388,7 +412,16 @@ function withAlpha(hexOrRgba: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function formatRelative(d: Date): string {
+function formatRelative(input: Date | number | { toDate?: () => Date }): string {
+  const d =
+    input instanceof Date
+      ? input
+      : typeof input === "number"
+      ? new Date(input)
+      : input?.toDate
+      ? input.toDate()
+      : new Date();
+
   const now = Date.now();
   const ts = d.getTime();
   const diffSec = Math.max(0, Math.floor((now - ts) / 1000));

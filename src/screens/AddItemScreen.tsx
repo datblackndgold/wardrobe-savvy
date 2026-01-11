@@ -30,8 +30,8 @@ import {
   getDocs,
   Timestamp,
   serverTimestamp,
-  doc, // XP write
-  increment, // XP write
+  doc,
+  increment,
 } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { analyzeImage } from "../utils/analyzeImage.ts";
@@ -45,6 +45,9 @@ import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { FREE_LIMITS } from "../utils/proLimits.ts";
 
+// ✅ IMPORTANT: casing must match the actual file name exactly on Windows + TS
+import { removeBackgroundForWardrobeItem } from "../utils/tryOn/removeBackground.ts";
+
 // Budget Tracker fields UI
 import PurchaseFields, { PurchaseFieldsValue } from "../components/PurchaseFields.tsx";
 
@@ -54,6 +57,9 @@ const categories: string[] = Object.values(categoryMap);
 // For picker media type (SDK compat)
 const MEDIA_IMAGES =
   (ImagePicker as any).MediaType?.Images ?? (ImagePicker as any).MediaTypeOptions?.Images;
+
+type ImageSourceMode = "photo" | "product";
+type ImageOrigin = "camera" | "gallery" | "product_url";
 
 // ---------- Helpers ----------
 function safeUpper(s?: string) {
@@ -166,7 +172,7 @@ function logStorageError(e: any) {
     console.log("[Storage] name:", e?.name);
     console.log("[Storage] serverResponse:", e?.serverResponse);
     console.log("[Storage] customData:", e?.customData);
-  } catch { }
+  } catch {}
 }
 
 // —— Visual helpers for grid overlay
@@ -199,6 +205,18 @@ function inferImageContentType(uri: string, fallback = "image/jpeg"): string {
   if (u.endsWith(".heif")) return "image/heif";
   if (u.endsWith(".avif")) return "image/avif";
   return fallback;
+}
+
+function isProbablyImageUrl(url: string) {
+  const u = (url || "").trim();
+  if (!/^https?:\/\//i.test(u)) return false;
+  return true;
+}
+
+function guessExtFromUrl(url: string): "jpg" | "png" {
+  const u = (url || "").toLowerCase();
+  if (u.includes(".png")) return "png";
+  return "jpg";
 }
 
 // ---------- Header ----------
@@ -240,7 +258,7 @@ function Header({ onBack }: { onBack: () => void }) {
           Add New Wardrobe Item
         </Text>
         <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 2 }]}>
-          Snap or pick a photo • Let AI prefill details
+          Snap/pick a photo OR paste a product image • Let AI prefill details
         </Text>
       </View>
 
@@ -262,6 +280,11 @@ export default function AddItemScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
 
+  const [imageMode, setImageMode] = useState<ImageSourceMode>("photo");
+  const [imageOrigin, setImageOrigin] = useState<ImageOrigin>("gallery");
+  const [productImageUrl, setProductImageUrl] = useState<string>("");
+  const [loadingProduct, setLoadingProduct] = useState<boolean>(false);
+
   const [image, setImage] = useState<string | null>(null);
   const [category, setCategory] = useState<string>("");
   const [color, setColor] = useState<string>("");
@@ -271,6 +294,9 @@ export default function AddItemScreen() {
   const [aiPalette, setAiPalette] = useState<Array<{ name?: string; hex: string }>>([]);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
+
+  const [cutoutWorking, setCutoutWorking] = useState<boolean>(false);
+
   const [addSuccess, setAddSuccess] = useState<boolean>(false);
   const [wardrobeCount, setWardrobeCount] = useState<number>(0);
   const [isPro, setIsPro] = useState(false);
@@ -280,7 +306,6 @@ export default function AddItemScreen() {
   const [existingItems, setExistingItems] = useState<ExistingItem[]>([]);
   const [imageLoadError, setImageLoadError] = useState(false);
 
-  // purchase capture state
   const [purchase, setPurchase] = useState<PurchaseFieldsValue>({
     price: "",
     currency: "USD",
@@ -289,7 +314,6 @@ export default function AddItemScreen() {
     notes: "",
   });
 
-  // custom category sheet
   const [categorySheetVisible, setCategorySheetVisible] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -333,7 +357,6 @@ export default function AddItemScreen() {
 
       setWardrobeCount(snap.size);
 
-      // Cache for duplicate checks
       const items: ExistingItem[] = [];
       snap.forEach((docSnap) => {
         const d = docSnap.data() as any;
@@ -361,40 +384,51 @@ export default function AddItemScreen() {
     fetchWardrobeCountAndPro();
   }, [fetchWardrobeCountAndPro]);
 
-  // Handle onProUpgrade callback (from Subscription)
   useEffect(() => {
-    if (route.params && typeof route.params.onProUpgrade === "function") {
+    if (route.params && typeof (route.params as any).onProUpgrade === "function") {
       try {
-        route.params.onProUpgrade();
-      } catch { }
+        (route.params as any).onProUpgrade();
+      } catch {}
       navigation.setParams({ onProUpgrade: undefined });
     }
   }, [route.params, navigation]);
 
-  const resetForm = useCallback(() => {
-    setImage(null);
-    setCategory("");
-    setColor("");
-    setAiRawColor("");
-    setAiRawCategory("");
-    setAiPalette([]);
-    setConfidence(null);
-    setAddSuccess(false);
-    setShowGrid(false);
-    setHexInput("");
-    setCategorySheetVisible(false);
-    setImageLoadError(false);
+  const resetForm = useCallback(
+    (opts?: { keepMode?: boolean; keepProductUrl?: boolean }) => {
+      setImage(null);
+      setCategory("");
+      setColor("");
+      setAiRawColor("");
+      setAiRawCategory("");
+      setAiPalette([]);
+      setConfidence(null);
+      setAddSuccess(false);
+      setShowGrid(false);
+      setHexInput("");
+      setCategorySheetVisible(false);
+      setImageLoadError(false);
+      setCutoutWorking(false);
 
-    setPurchase({
-      price: "",
-      currency: "USD",
-      store: "",
-      dateISO: new Date().toISOString().slice(0, 10),
-      notes: "",
-    });
+      if (!opts?.keepMode) {
+        setImageMode("photo");
+        setImageOrigin("gallery");
+      }
+      if (!opts?.keepProductUrl) {
+        setProductImageUrl("");
+      }
 
-    fadeAnim.setValue(0);
-  }, [fadeAnim]);
+      setPurchase({
+        price: "",
+        currency: "USD",
+        store: "",
+        dateISO: new Date().toISOString().slice(0, 10),
+        notes: "",
+      });
+
+      fadeAnim.setValue(0);
+    },
+    [fadeAnim]
+  );
 
   const runAnalysis = useCallback(async (uri: string) => {
     setAnalyzing(true);
@@ -409,11 +443,9 @@ export default function AddItemScreen() {
       setAiRawColor(rawCol);
       setConfidence(conf);
 
-      // 1) try exact/fuzzy map
       let mappedCategory = fuzzyMap(rawCat, categoryMap);
       let mappedColor = fuzzyMap(rawCol, colorMap);
 
-      // 2) fallback to suggestions
       if (!mappedCategory) {
         const sugCat = suggestLikely(rawCat, categories);
         const best = pickBest(conf, sugCat);
@@ -425,26 +457,20 @@ export default function AddItemScreen() {
         if (best) mappedColor = best;
       }
 
-      // 3) set UI states (IMPORTANT: never setHexInput from category key)
       if (mappedCategory) setCategory(mappedCategory);
 
       if (mappedColor) {
         setColor(mappedColor);
-
         const sw = colorSwatchHex[mappedColor];
-        if (typeof sw === "string" && sw.length) {
-          setHexInput(safeUpper(sw));
-        }
+        if (typeof sw === "string" && sw.length) setHexInput(safeUpper(sw));
       }
 
-      // 4) Palette
       if (Array.isArray(ai?.palette)) {
         const cleaned = ai.palette
           .filter((p: any) => p && typeof p.hex === "string")
           .slice(0, 8);
         setAiPalette(cleaned);
       } else {
-        // fallback palette from names
         const fromName = suggestLikely(rawCol, colorList).slice(0, 6);
         const popularBasics = ["Black", "White", "Gray", "Navy", "Beige", "Brown"].filter(
           (n) => !fromName.includes(n)
@@ -452,14 +478,7 @@ export default function AddItemScreen() {
         const merged = [...fromName, ...popularBasics].slice(0, 8);
         setAiPalette(merged.map((n) => ({ name: n, hex: colorSwatchHex[n] || "#888888" })));
       }
-
-      // Optional: if analysis basically failed, nudge user without blocking them
-      if ((conf ?? 0) <= 0) {
-        console.log("[AddItemScreen] analyzeImage returned low confidence; user may need manual picks");
-      }
     } catch (e: any) {
-      // analyzeImage.ts now returns safe fallback and shouldn't throw,
-      // but keep this anyway in case something upstream throws.
       Alert.alert("Image analysis failed", e?.message || String(e));
     } finally {
       if (mountedRef.current) setAnalyzing(false);
@@ -467,21 +486,27 @@ export default function AddItemScreen() {
   }, []);
 
   const pickImage = async () => {
-    if (uploading || analyzing) return;
+    if (uploading || analyzing || loadingProduct) return;
+
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert("Permission required", "Please allow access to your photos.");
       return;
     }
+
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: MEDIA_IMAGES,
       allowsEditing: true,
       quality: 0.85,
     });
+
     if (!result.canceled) {
       const uri = result.assets?.[0]?.uri;
       if (!uri) return;
-      resetForm();
+
+      resetForm({ keepMode: true, keepProductUrl: true });
+      setImageMode("photo");
+      setImageOrigin("gallery");
       setImage(uri);
       setImageLoadError(false);
       await runAnalysis(uri);
@@ -489,27 +514,81 @@ export default function AddItemScreen() {
   };
 
   const takePhoto = async () => {
-    if (uploading || analyzing) return;
+    if (uploading || analyzing || loadingProduct) return;
+
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
       Alert.alert("Permission required", "Please allow camera access.");
       return;
     }
+
     const result = await ImagePicker.launchCameraAsync({
       allowsEditing: true,
       quality: 0.85,
     });
+
     if (!result.canceled) {
       const uri = result.assets?.[0]?.uri;
       if (!uri) return;
-      resetForm();
+
+      resetForm({ keepMode: true, keepProductUrl: true });
+      setImageMode("photo");
+      setImageOrigin("camera");
       setImage(uri);
       setImageLoadError(false);
       await runAnalysis(uri);
     }
   };
 
-  /** Ensure we have category & color; try auto-pick from suggestions as last resort */
+  const loadProductImage = async () => {
+    if (uploading || analyzing || loadingProduct) return;
+
+    const url = (productImageUrl || "").trim();
+    if (!isProbablyImageUrl(url)) {
+      Alert.alert("Invalid URL", "Paste a direct https:// image URL and try again.");
+      return;
+    }
+
+    const net = await NetInfo.fetch();
+    if (!net.isConnected) {
+      Alert.alert("No connection", "Connect to the internet to load product images.");
+      return;
+    }
+
+    setLoadingProduct(true);
+    try {
+      const baseDir =
+        (FileSystem as any).cacheDirectory || (FileSystem as any).documentDirectory || "file:///";
+
+      const ext = guessExtFromUrl(url);
+      const dest = `${baseDir}ws_product_${Date.now()}.${ext}`;
+
+      const dl = await (FileSystem as any).downloadAsync(url, dest);
+      const localUri = dl?.uri;
+
+      if (!localUri) {
+        throw new Error("Failed to download image. Make sure the URL is a direct image link.");
+      }
+
+      resetForm({ keepMode: true, keepProductUrl: true });
+      setImageMode("product");
+      setImageOrigin("product_url");
+      setImage(localUri);
+      setImageLoadError(false);
+
+      await runAnalysis(localUri);
+    } catch (e: any) {
+      console.log("[AddItemScreen] loadProductImage error:", e);
+      Alert.alert(
+        "Couldn’t load product image",
+        e?.message ||
+          "That link may not be a direct image. Try copying the image address (ends with .jpg/.png) and paste again."
+      );
+    } finally {
+      if (mountedRef.current) setLoadingProduct(false);
+    }
+  };
+
   function ensureSelections(): { ok: boolean; finalCategory: string; finalColor: string } {
     let finalCategory = category;
     let finalColor = color;
@@ -525,12 +604,9 @@ export default function AddItemScreen() {
       if (best) finalColor = best;
     }
 
-    if (!finalCategory || !finalColor) {
-      return { ok: false, finalCategory, finalColor };
-    }
+    if (!finalCategory || !finalColor) return { ok: false, finalCategory, finalColor };
 
     if (finalCategory !== category) setCategory(finalCategory);
-
     if (finalColor !== color) {
       setColor(finalColor);
       const sw = colorSwatchHex[finalColor];
@@ -540,7 +616,6 @@ export default function AddItemScreen() {
     return { ok: true, finalCategory, finalColor };
   }
 
-  // ---------- Duplicate detection ----------
   function findDuplicates(finalCategory: string, finalColor: string, imageHash?: string | null) {
     const byHash = imageHash
       ? existingItems.find((it) => it.imageHash && it.imageHash === imageHash)
@@ -563,7 +638,7 @@ export default function AddItemScreen() {
     if (!byHash && !byMeta) return true;
 
     const lines: string[] = [];
-    if (byHash) lines.push("• This photo matches an item you already saved.");
+    if (byHash) lines.push("• This image matches an item you already saved.");
     if (byMeta) lines.push(`• You already have a ${finalColor} ${finalCategory}.`);
 
     const message =
@@ -582,10 +657,9 @@ export default function AddItemScreen() {
     });
   }
 
-  // ---------- Light validation + derived UI state ----------
   const validationErrors = useMemo(() => {
     return {
-      image: image ? "" : "Add a photo.",
+      image: image ? "" : "Add a photo or load a product image.",
       category: category ? "" : "Select a category.",
       color: color ? "" : "Select a color.",
     };
@@ -596,11 +670,11 @@ export default function AddItemScreen() {
   }, [validationErrors]);
 
   const canSave = useMemo(() => {
-    // Also block when at free cap
-    return isValid && !atCap && !uploading && !analyzing;
-  }, [isValid, atCap, uploading, analyzing]);
+    return isValid && !atCap && !uploading && !analyzing && !loadingProduct;
+  }, [isValid, atCap, uploading, analyzing, loadingProduct]);
 
-  // helper to save initial purchase if user entered a valid price
+  const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
+
   const maybeSaveInitialPurchase = useCallback(
     async (uid: string, itemId: string, itemCategory: string) => {
       const priceNum = parseFloat(purchase.price);
@@ -632,7 +706,6 @@ export default function AddItemScreen() {
     [purchase]
   );
 
-  // ---------- Save ----------
   const handleSave = async () => {
     if (savingRef.current) return;
     savingRef.current = true;
@@ -654,17 +727,14 @@ export default function AddItemScreen() {
         return;
       }
 
-      // Hard validation guardrails
       if (!image) {
-        Alert.alert("Missing Photo", "Please add a photo of the item.");
+        Alert.alert("Missing Image", "Please add a photo or load a product image.");
         return;
       }
-      if (!category) {
-        Alert.alert("Missing Category", "Please select a category.");
-        return;
-      }
-      if (!color) {
-        Alert.alert("Missing Color", "Please select a color.");
+
+      // Keep your strict UX (must be selected) BUT still keep ensureSelections as a safety net.
+      if (!category || !color) {
+        Alert.alert("Missing Info", "Please select a category and color.");
         return;
       }
 
@@ -678,6 +748,7 @@ export default function AddItemScreen() {
       }
 
       setUploading(true);
+      setCutoutWorking(false);
       Keyboard.dismiss();
 
       const uid = auth.currentUser?.uid;
@@ -693,7 +764,6 @@ export default function AddItemScreen() {
       const net = await NetInfo.fetch();
       if (!net.isConnected) throw new Error("No network connection.");
 
-      // ---- Resize before hashing/upload so hash reflects uploaded content
       let finalUri = image;
       try {
         const manip = await ImageManipulator.manipulateAsync(
@@ -702,11 +772,8 @@ export default function AddItemScreen() {
           { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG }
         );
         finalUri = manip.uri;
-      } catch {
-        // continue with original URI
-      }
+      } catch {}
 
-      // ---- Compute MD5 hash of the local file for duplicate detection
       let imageHash: string | null = null;
       try {
         const info = await FileSystem.getInfoAsync(finalUri, { md5: true });
@@ -715,21 +782,55 @@ export default function AddItemScreen() {
         imageHash = null;
       }
 
-      // ---- Ask user if they want to proceed when duplicates are detected
       const proceed = await confirmIfDuplicate(ready.finalCategory, ready.finalColor, imageHash);
       if (!proceed) return;
 
-      // ---- Upload to Storage ----
-      const fileId = `${Date.now()}.jpg`; // safe filename
-      const storagePath = `wardrobeItems/${uid}/${fileId}`;
-      const refPath = storageRef(storage, storagePath);
+      const itemRef = doc(collection(db, "users", uid, "wardrobeItems"));
+      const itemId = itemRef.id;
+
+      const colorHex = normalizeHex(hexInput) || null;
+
+      await setDoc(
+        itemRef,
+        {
+          id: itemId,
+          uid,
+          category: ready.finalCategory,
+          color: ready.finalColor,
+          colorHex,
+          imageUrl: null,
+          imageHash: imageHash || "",
+          confidence: confidence ?? null,
+          aiRawColor,
+          aiRawCategory,
+          imageMode,
+          imageOrigin,
+          productImageUrl: imageOrigin === "product_url" ? (productImageUrl || "").trim() : null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+
+          tryOnPngUrl: null,
+          tryOnStatus: "none",
+          tryOnError: null,
+
+          schemaVersion: 2,
+        },
+        { merge: true }
+      );
 
       const response = await fetch(finalUri);
       const blob: any = await response.blob();
+
       const typeFromUri = inferImageContentType(finalUri, "image/jpeg");
-      const contentType =
-        (blob?.type && String(blob.type).startsWith("image/") ? blob.type : typeFromUri) ||
+      const inferred =
+        (blob?.type && String(blob.type).startsWith("image/") ? String(blob.type) : typeFromUri) ||
         "image/jpeg";
+
+      const ext = inferred.includes("png") ? "png" : "jpg";
+      const contentType = ext === "png" ? "image/png" : "image/jpeg";
+
+      const storagePath = `users/${uid}/wardrobeItems/${itemId}/original.${ext}`;
+      const refPath = storageRef(storage, storagePath);
 
       console.log(
         "[UploadDebug] uid=",
@@ -738,8 +839,6 @@ export default function AddItemScreen() {
         app.options.storageBucket,
         " path=",
         storagePath,
-        " gs://",
-        `${app.options.storageBucket}/${storagePath}`,
         " bytes=",
         blob?.size,
         " type=",
@@ -749,39 +848,54 @@ export default function AddItemScreen() {
       await uploadBytes(refPath, blob, { contentType });
       const imageUrl = await getDownloadURL(refPath);
 
-      // ---- Create Firestore doc (includes imageHash; confidence may be null) ----
-      const docRef = await addDoc(collection(db, "users", uid, "wardrobeItems"), {
-        category: ready.finalCategory,
-        color: ready.finalColor,
-        imageUrl,
-        imageHash: imageHash || "",
-        confidence: confidence ?? null,
-        aiRawColor,
-        aiRawCategory,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(itemRef, { imageUrl, updatedAt: serverTimestamp() }, { merge: true });
 
-      await setDoc(docRef, { id: docRef.id }, { merge: true });
+      await maybeSaveInitialPurchase(uid, itemId, ready.finalCategory);
 
-      // initial purchase if price entered
-      await maybeSaveInitialPurchase(uid, docRef.id, ready.finalCategory);
+      try {
+        setCutoutWorking(true);
 
-      // ---- Award XP for adding an item ----
+        await setDoc(
+          itemRef,
+          { tryOnStatus: "pending", tryOnError: null, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+
+        const tryOnPngUrl = await removeBackgroundForWardrobeItem(itemId, false);
+
+        await setDoc(
+          itemRef,
+          { tryOnPngUrl, tryOnStatus: "ready", tryOnError: null, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+
+        console.log("[TryOnCutout] ready for item:", itemId);
+      } catch (cutErr: any) {
+        console.warn("[TryOnCutout] remove.bg failed (continuing):", cutErr?.message || cutErr);
+
+        await setDoc(
+          itemRef,
+          {
+            tryOnStatus: "failed",
+            tryOnError: String(cutErr?.message || cutErr || "cutout failed"),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      } finally {
+        if (mountedRef.current) setCutoutWorking(false);
+      }
+
       try {
         const userRef = doc(db, "users", uid);
         await setDoc(
           userRef,
-          {
-            xp: increment(10), // tweak XP value as you like
-            lastXpAt: serverTimestamp(),
-          },
+          { xp: increment(10), lastXpAt: serverTimestamp() },
           { merge: true }
         );
         console.log("[XP] Awarded 10 XP for adding wardrobe item");
       } catch (xpErr) {
         console.log("[XP] Failed to award XP on add item:", xpErr);
-        // don't block the user just because XP write failed
       }
 
       if (!mountedRef.current) return;
@@ -791,7 +905,7 @@ export default function AddItemScreen() {
       setExistingItems((prev) => [
         ...prev,
         {
-          id: docRef.id,
+          id: itemId,
           category: ready.finalCategory,
           color: ready.finalColor,
           imageUrl,
@@ -817,19 +931,19 @@ export default function AddItemScreen() {
   );
 
   const suggestedCol = useMemo(
-    () =>
-      ambiguousColor(aiRawColor, color, confidence) ? suggestLikely(aiRawColor, colorList) : [],
+    () => (ambiguousColor(aiRawColor, color, confidence) ? suggestLikely(aiRawColor, colorList) : []),
     [aiRawColor, color, confidence]
   );
 
-  const hexIsValid = useMemo(() => normalizeHex(hexInput) !== null, [hexInput]);
-
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.colors.background }} edges={["top", "left", "right"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: t.colors.background }}
+      edges={["top", "left", "right"]}
+    >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
+        keyboardVerticalOffset={0}
       >
         <View style={{ flex: 1, backgroundColor: t.colors.background }}>
           <Header onBack={() => navigation.goBack()} />
@@ -843,7 +957,6 @@ export default function AddItemScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Pro Cap Banner */}
             {atCap && (
               <View
                 style={{
@@ -877,17 +990,121 @@ export default function AddItemScreen() {
               </View>
             )}
 
-            {/* Image actions */}
-            <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
-              <PrimaryButton title="📁 Pick from Gallery" onPress={pickImage} disabled={uploading || analyzing} />
-              <PrimaryButton title="📷 Take a Photo" onPress={takePhoto} disabled={uploading || analyzing} />
+            <View style={{ marginBottom: t.spacing(2) }}>
+              <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "700" }]}>
+                Image source
+              </Text>
+
+              <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+                <TouchableOpacity
+                  onPress={() => setImageMode("photo")}
+                  activeOpacity={0.9}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    borderWidth: 1,
+                    borderColor: imageMode === "photo" ? t.colors.primary : t.colors.border,
+                    backgroundColor:
+                      imageMode === "photo" ? withAlpha(t.colors.primary, 0.12) : t.colors.white,
+                  }}
+                >
+                  <Text style={{ color: t.colors.textPrimary, fontWeight: "800" }}>Photo</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setImageMode("product")}
+                  activeOpacity={0.9}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 12,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    borderWidth: 1,
+                    borderColor: imageMode === "product" ? t.colors.primary : t.colors.border,
+                    backgroundColor:
+                      imageMode === "product" ? withAlpha(t.colors.primary, 0.12) : t.colors.white,
+                  }}
+                >
+                  <Text style={{ color: t.colors.textPrimary, fontWeight: "800" }}>Product image</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 8 }]}>
+                Product images work best when you paste a direct image link (not a product page).
+              </Text>
             </View>
 
-            {/* Validation tips (top-level) */}
+            {imageMode === "photo" && (
+              <View style={{ rowGap: t.spacing(1.5), marginBottom: t.spacing(2) }}>
+                <PrimaryButton
+                  title="📁 Pick from Gallery"
+                  onPress={pickImage}
+                  disabled={uploading || analyzing || loadingProduct}
+                />
+                <PrimaryButton
+                  title="📷 Take a Photo"
+                  onPress={takePhoto}
+                  disabled={uploading || analyzing || loadingProduct}
+                />
+              </View>
+            )}
+
+            {imageMode === "product" && (
+              <View
+                style={{
+                  backgroundColor: t.colors.cardBackground,
+                  borderRadius: t.radius.lg,
+                  padding: t.spacing(2),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: t.colors.border,
+                  marginBottom: t.spacing(2),
+                }}
+              >
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary, fontWeight: "700" }]}>
+                  Paste product image URL
+                </Text>
+                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 6 }]}>
+                  Tip: copy the image address (ends with .jpg/.png) from the product page.
+                </Text>
+
+                <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+                  <TextInput
+                    value={productImageUrl}
+                    onChangeText={setProductImageUrl}
+                    placeholder="https://.../image.jpg"
+                    placeholderTextColor={t.colors.placeholder}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    style={{
+                      flex: 1,
+                      height: 46,
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      borderWidth: 1,
+                      borderColor: t.colors.inputBorder,
+                      backgroundColor: t.colors.inputBackground,
+                      color: t.colors.textPrimary,
+                    }}
+                  />
+                  <PrimaryButton
+                    title={loadingProduct ? "Loading…" : "Load"}
+                    onPress={loadProductImage}
+                    disabled={loadingProduct || uploading || analyzing}
+                    style={{ height: 46, paddingHorizontal: 14, borderRadius: 12 }}
+                  />
+                </View>
+              </View>
+            )}
+
             {!isValid && (
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!image && (
-                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>Add a photo to continue.</Text>
+                  <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
+                    Add a photo or load a product image to continue.
+                  </Text>
                 )}
                 {!!image && (!category || !color) && (
                   <Text style={[t.textStyles.small, { color: t.colors.danger }]}>
@@ -897,17 +1114,20 @@ export default function AddItemScreen() {
               </View>
             )}
 
-            {/* AI activity inline */}
-            {analyzing && (
+            {(analyzing || loadingProduct) && (
               <View style={{ flexDirection: "row", alignItems: "center", marginBottom: t.spacing(2) }}>
                 <ActivityIndicator />
-                <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: t.spacing(1) }]}>
-                  Analyzing image…
+                <Text
+                  style={[
+                    t.textStyles.small,
+                    { color: t.colors.textSecondary, marginLeft: t.spacing(1) },
+                  ]}
+                >
+                  {loadingProduct ? "Loading product image…" : "Analyzing image…"}
                 </Text>
               </View>
             )}
 
-            {/* Image preview card + grid toggle + retake */}
             {!!image && (
               <View
                 style={{
@@ -930,6 +1150,7 @@ export default function AddItemScreen() {
                     }}
                     onError={() => setImageLoadError(true)}
                   />
+
                   {imageLoadError && (
                     <View
                       style={{
@@ -945,19 +1166,25 @@ export default function AddItemScreen() {
                       }}
                     >
                       <Ionicons name="image-outline" size={48} color={t.colors.muted} />
-                      <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 8 }]}>
+                      <Text
+                        style={[
+                          t.textStyles.small,
+                          { color: t.colors.textSecondary, marginTop: 8 },
+                        ]}
+                      >
                         Image failed to load
                       </Text>
                     </View>
                   )}
 
-                  {/* Rule-of-thirds grid overlay */}
                   {showGrid && (
-                    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
-                      {/* Vertical lines */}
+                    <View
+                      pointerEvents="none"
+                      style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+                    >
                       <View style={[gridLineStyle(), { left: "33.33%" }]} />
                       <View style={[gridLineStyle(), { left: "66.66%" }]} />
-                      {/* Horizontal lines */}
+
                       <View
                         style={[
                           {
@@ -982,11 +1209,15 @@ export default function AddItemScreen() {
                           },
                         ]}
                       />
-                      {/* Center guide */}
+
                       <View
                         style={[
                           gridDotStyle(),
-                          { left: "50%", top: "50%", transform: [{ translateX: -2 }, { translateY: -2 }] },
+                          {
+                            left: "50%",
+                            top: "50%",
+                            transform: [{ translateX: -2 }, { translateY: -2 }],
+                          },
                         ]}
                       />
                     </View>
@@ -1006,38 +1237,67 @@ export default function AddItemScreen() {
                   <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginLeft: 8 }]}>
                     Show alignment grid
                   </Text>
+
                   <View style={{ flex: 1 }} />
-                  <SecondaryButton title="Retake" onPress={takePhoto} style={{ height: 40, paddingHorizontal: t.spacing(2) }} />
+
+                  {imageMode === "photo" ? (
+                    <SecondaryButton
+                      title="Retake"
+                      onPress={takePhoto}
+                      style={{ height: 40, paddingHorizontal: t.spacing(2) }}
+                    />
+                  ) : (
+                    <SecondaryButton
+                      title="Clear"
+                      onPress={() => {
+                        setImage(null);
+                        setImageLoadError(false);
+                      }}
+                      style={{ height: 40, paddingHorizontal: t.spacing(2) }}
+                    />
+                  )}
                 </View>
 
                 {confidence !== null && (
-                  <Text style={[t.textStyles.small, { marginTop: t.spacing(1), color: t.colors.textSecondary }]}>
+                  <Text
+                    style={[
+                      t.textStyles.small,
+                      { marginTop: t.spacing(1), color: t.colors.textSecondary },
+                    ]}
+                  >
                     AI confidence: {(confidence * 100).toFixed(1)}%
                   </Text>
                 )}
               </View>
             )}
 
-            {/* AI findings */}
             {(aiRawColor || aiRawCategory) && (
               <View style={{ marginBottom: t.spacing(1) }}>
                 {!!aiRawColor && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI color: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
+                    AI color:{" "}
+                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawColor}</Text>
                   </Text>
                 )}
                 {!!aiRawCategory && (
                   <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>
-                    AI category: <Text style={{ color: t.colors.accent, fontWeight: "700" }}>{aiRawCategory}</Text>
+                    AI category:{" "}
+                    <Text style={{ color: t.colors.accent, fontWeight: "700" }}>
+                      {aiRawCategory}
+                    </Text>
                   </Text>
                 )}
               </View>
             )}
 
-            {/* Dominant Palette (from AI or fallback) */}
             {aiPalette.length > 0 && (
               <View style={{ marginBottom: t.spacing(2) }}>
-                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                <Text
+                  style={[
+                    t.textStyles.h3,
+                    { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 },
+                  ]}
+                >
                   Suggested Palette
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -1073,10 +1333,14 @@ export default function AddItemScreen() {
               </View>
             )}
 
-            {/* Extra suggestions (name-based) */}
             {suggestedCol.length > 0 && (
               <View style={{ marginBottom: t.spacing(1) }}>
-                <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 }]}>
+                <Text
+                  style={[
+                    t.textStyles.h3,
+                    { color: t.colors.textPrimary, fontWeight: "600", marginBottom: 6 },
+                  ]}
+                >
                   Quick Picks
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -1094,15 +1358,27 @@ export default function AddItemScreen() {
                         marginBottom: t.spacing(1),
                         borderColor: "transparent",
                       }}
-                      textStyle={{ color: contrastText(colorSwatchHex[col]), fontWeight: "700" }}
+                      textStyle={{
+                        color: contrastText(colorSwatchHex[col]),
+                        fontWeight: "700",
+                      }}
                     />
                   ))}
                 </View>
               </View>
             )}
 
-            {/* Category Picker (custom sheet) */}
-            <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+            <Text
+              style={[
+                t.textStyles.h3,
+                {
+                  color: t.colors.textPrimary,
+                  fontWeight: "600",
+                  marginTop: t.spacing(2),
+                  marginBottom: 6,
+                },
+              ]}
+            >
               Category
             </Text>
 
@@ -1110,7 +1386,10 @@ export default function AddItemScreen() {
               activeOpacity={0.85}
               onPress={() => {
                 if (!image) {
-                  Alert.alert("Add a photo first", "Snap or pick a photo so we can match the category.");
+                  Alert.alert(
+                    "Add an image first",
+                    "Snap/pick a photo or load a product image so we can match the category."
+                  );
                   return;
                 }
                 setCategorySheetVisible(true);
@@ -1127,18 +1406,36 @@ export default function AddItemScreen() {
                 opacity: image ? 1 : 0.6,
               }}
             >
-              <Text style={{ flex: 1, color: category ? t.colors.textPrimary : withAlpha(t.colors.textSecondary, 0.75) }}>
+              <Text
+                style={{
+                  flex: 1,
+                  color: category
+                    ? t.colors.textPrimary
+                    : withAlpha(t.colors.textSecondary, 0.75),
+                }}
+              >
                 {category || "Select Category"}
               </Text>
               <Ionicons name="chevron-down" size={18} color={t.colors.textPrimary} />
             </TouchableOpacity>
 
             {!category && !!image && (
-              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>{validationErrors.category}</Text>
+              <Text style={[t.textStyles.small, { color: t.colors.danger, marginTop: 6 }]}>
+                {validationErrors.category}
+              </Text>
             )}
 
-            {/* Color Swatches */}
-            <Text style={[t.textStyles.h3, { color: t.colors.textPrimary, fontWeight: "600", marginTop: t.spacing(2), marginBottom: 6 }]}>
+            <Text
+              style={[
+                t.textStyles.h3,
+                {
+                  color: t.colors.textPrimary,
+                  fontWeight: "600",
+                  marginTop: t.spacing(2),
+                  marginBottom: 6,
+                },
+              ]}
+            >
               Color
             </Text>
 
@@ -1167,12 +1464,16 @@ export default function AddItemScreen() {
             </View>
 
             {!color && !!image && (
-              <Text style={[t.textStyles.small, { color: t.colors.danger, marginBottom: t.spacing(1) }]}>
+              <Text
+                style={[
+                  t.textStyles.small,
+                  { color: t.colors.danger, marginBottom: t.spacing(1) },
+                ]}
+              >
                 {validationErrors.color}
               </Text>
             )}
 
-            {/* Manual HEX entry */}
             <View
               style={{
                 marginTop: t.spacing(1),
@@ -1193,7 +1494,9 @@ export default function AddItemScreen() {
                     width: 36,
                     height: 36,
                     borderRadius: 6,
-                    backgroundColor: hexIsValid ? (normalizeHex(hexInput) as string) : withAlpha("#000", 0.06),
+                    backgroundColor: hexIsValid
+                      ? (normalizeHex(hexInput) as string)
+                      : withAlpha("#000", 0.06),
                     borderWidth: StyleSheet.hairlineWidth,
                     borderColor: t.colors.border,
                     marginRight: 8,
@@ -1242,29 +1545,36 @@ export default function AddItemScreen() {
               )}
             </View>
 
-            {/* Purchase fields (Budget Tracker) */}
             <PurchaseFields value={purchase} onChange={setPurchase} showErrors />
 
-            {/* Save */}
             <PrimaryButton
-              title={uploading ? "Saving..." : canSave ? "💾 Save Item" : "Select photo, category & color"}
+              title={
+                uploading
+                  ? cutoutWorking
+                    ? "Creating cutout…"
+                    : "Saving…"
+                  : canSave
+                    ? "💾 Save Item"
+                    : "Select image, category & color"
+              }
               onPress={handleSave}
               disabled={!canSave}
               style={{ marginTop: t.spacing(2), opacity: canSave ? 1 : 0.7 }}
             />
 
-            {/* Success message */}
             {addSuccess && (
               <Animated.View style={{ opacity: fadeAnim, alignItems: "center", marginTop: t.spacing(2) }}>
                 <Text style={[t.textStyles.body, { color: t.colors.success, marginBottom: t.spacing(1) }]}>
                   Item added!
                 </Text>
-                <SecondaryButton title="Add Another" onPress={resetForm} />
+                <SecondaryButton
+                  title="Add Another"
+                  onPress={() => resetForm({ keepMode: true, keepProductUrl: true })}
+                />
               </Animated.View>
             )}
           </ScrollView>
 
-          {/* Category sheet modal */}
           <Modal
             visible={categorySheetVisible}
             transparent
@@ -1291,7 +1601,6 @@ export default function AddItemScreen() {
                   paddingBottom: t.spacing(3),
                 }}
               >
-                {/* Handle bar */}
                 <View
                   style={{
                     alignSelf: "center",
@@ -1308,17 +1617,21 @@ export default function AddItemScreen() {
                     Choose a category
                   </Text>
                   {category ? (
-                    <TouchableOpacity onPress={() => setCategory("")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                      <Text style={[t.textStyles.small, { color: t.colors.accent, fontWeight: "600" }]}>Clear</Text>
+                    <TouchableOpacity
+                      onPress={() => setCategory("")}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={[t.textStyles.small, { color: t.colors.accent, fontWeight: "600" }]}>
+                        Clear
+                      </Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
 
-                {/* Smart suggestions */}
                 {suggestedCat.length > 0 && (
                   <View style={{ marginBottom: t.spacing(1.5) }}>
                     <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginBottom: 6 }]}>
-                      Smart picks based on the photo
+                      Smart picks based on the image
                     </Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
                       {suggestedCat.slice(0, 4).map((catName) => (
@@ -1340,7 +1653,8 @@ export default function AddItemScreen() {
                   </View>
                 )}
 
-                <ScrollView showsVerticalScrollIndicator keyboardShouldPersistTaps="handled">
+                {/* ✅ FIX: showsVerticalScrollIndicator must be boolean prop */}
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                   {categories.map((catName) => {
                     const selected = catName === category;
                     return (
@@ -1379,8 +1693,7 @@ export default function AddItemScreen() {
             </TouchableOpacity>
           </Modal>
 
-          {/* Upload overlay */}
-          {uploading && (
+          {(uploading || loadingProduct) && (
             <View
               pointerEvents="none"
               style={{
@@ -1395,6 +1708,13 @@ export default function AddItemScreen() {
               }}
             >
               <ActivityIndicator size="large" color={t.colors.primary} />
+              <Text style={[t.textStyles.small, { color: t.colors.textSecondary, marginTop: 10 }]}>
+                {loadingProduct
+                  ? "Loading product image…"
+                  : cutoutWorking
+                    ? "Creating transparent cutout…"
+                    : "Saving item…"}
+              </Text>
             </View>
           )}
         </View>
@@ -1403,5 +1723,4 @@ export default function AddItemScreen() {
   );
 }
 
-// Minimal extra styles
 const styles = StyleSheet.create({});

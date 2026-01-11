@@ -1,6 +1,6 @@
 /* eslint-disable linebreak-style */
 
-import {z} from "zod";
+import { z } from "zod";
 
 /**
  * ────────────────────────────────────────────────────────────────────────────
@@ -28,15 +28,23 @@ export type Persona = z.infer<typeof PersonaSchema>;
 
 /** Minimal OpenAI response shapes */
 type OpenAIChatMessage =
-  | {role?: string; content?: string | null}
+  | { role?: string; content?: string | null }
   | null
   | undefined;
+
 type OpenAIChatResponse = {
-  choices?: Array<{message?: OpenAIChatMessage} | undefined>;
+  choices?: Array<{ message?: OpenAIChatMessage } | undefined>;
 };
+
 type OpenAIEmbeddingResponse = {
-  data?: Array<{embedding?: number[]} | undefined>;
+  data?: Array<{ embedding?: number[] } | undefined>;
 };
+
+const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions";
+const OPENAI_EMBED_URL = "https://api.openai.com/v1/embeddings";
+
+// Keep a hard timeout so nothing hangs forever
+const DEFAULT_TIMEOUT_MS = 15000;
 
 /**
  * ────────────────────────────────────────────────────────────────────────────
@@ -48,33 +56,26 @@ type OpenAIEmbeddingResponse = {
 function getOpenAIKey(): string {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (key) return key;
+
   throw new Error(
     "OPENAI_API_KEY is missing. Make sure the handler declares the " +
-      "secret and that it is set in your project or emulator.",
+      "secret and that it is set in your project or emulator."
   );
 }
 
 /** Optional project header passthrough. */
-function getProjectHeader():
-  | Record<string, string>
-  | undefined {
+function getProjectHeader(): Record<string, string> | undefined {
   const pid = process.env.OPENAI_PROJECT_ID?.trim();
-  return pid ? {"OpenAI-Project": pid} : undefined;
+  return pid ? { "OpenAI-Project": pid } : undefined;
 }
 
 /** Join Q/A into a single promptable string. */
-function answersToSingleText(
-  answers: z.infer<typeof AnswersSchema>,
-): string {
-  return answers
-    .map((a) => `Q:${a.question}\nA:${a.answer}`)
-    .join("\n\n");
+function answersToSingleText(answers: z.infer<typeof AnswersSchema>): string {
+  return answers.map((a) => `Q:${a.question}\nA:${a.answer}`).join("\n\n");
 }
 
 /** If a provider wraps JSON in prose, try to extract the first JSON object. */
-function extractFirstJSONObject(
-  text: string,
-): Record<string, unknown> {
+function extractFirstJSONObject(text: string): Record<string, unknown> {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start >= 0 && end > start) {
@@ -88,33 +89,50 @@ function extractFirstJSONObject(
   return {};
 }
 
-/** POST helper to reduce duplication. */
-async function postJSON<T>(
+async function fetchWithTimeout(
   url: string,
-  body: unknown,
-): Promise<T> {
+  options: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
+
+/** POST helper to reduce duplication. */
+async function postJSON<T>(url: string, body: unknown): Promise<T> {
   const headers: Record<string, string> = {
-    "Authorization": `Bearer ${getOpenAIKey()}`,
+    Authorization: `Bearer ${getOpenAIKey()}`,
     "Content-Type": "application/json",
     ...(getProjectHeader() ?? {}),
   };
 
-  const resp = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
+  const resp = await fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    },
+    DEFAULT_TIMEOUT_MS
+  );
 
   if (!resp.ok) {
-    const t = await resp.text();
+    const t = await resp.text().catch(() => "");
     throw new Error(`${url} -> ${resp.status}: ${t}`);
   }
+
   return (await resp.json()) as T;
 }
 
 /**
  * ────────────────────────────────────────────────────────────────────────────
- * Exported pure functions (called from onCall handlers in index.ts)
+ * Exported functions (called from onCall handlers in index.ts)
  * ────────────────────────────────────────────────────────────────────────────
  */
 
@@ -124,32 +142,32 @@ async function postJSON<T>(
  * @return { persona: Persona }
  */
 export async function analyzeOnboarding(
-  data: unknown,
-): Promise<{persona: Persona}> {
+  data: unknown
+): Promise<{ persona: Persona }> {
   const answers = AnswersSchema.parse((data as any)?.answers);
   const inputText = answersToSingleText(answers);
 
   const systemPrompt =
     "You are a fashion stylist. Produce a concise persona JSON " +
     "that matches the JSON schema. Rules:\n" +
-    "- Keep \"name\" short and brand-friendly.\n" +
+    '- Keep "name" short and brand-friendly.\n' +
     "- Tailor to climate, lifestyle, and body-confidence hints if present.\n" +
     "- Never invent facts not implied by answers.";
 
   const schema = {
     type: "object",
     properties: {
-      name: {type: "string"},
-      summary: {type: "string"},
+      name: { type: "string" },
+      summary: { type: "string" },
       stylePillars: {
         type: "array",
-        items: {type: "string"},
+        items: { type: "string" },
         minItems: 3,
         maxItems: 6,
       },
-      colorStrategy: {type: "string"},
-      shoppingGuidance: {type: "string"},
-      cadence: {type: "string"},
+      colorStrategy: { type: "string" },
+      shoppingGuidance: { type: "string" },
+      cadence: { type: "string" },
     },
     required: [
       "name",
@@ -162,31 +180,27 @@ export async function analyzeOnboarding(
     additionalProperties: false,
   };
 
-  const dataOut = await postJSON<OpenAIChatResponse>(
-    "https://api.openai.com/v1/chat/completions",
-    {
-      model: "gpt-4o-mini",
-      response_format: {
-        type: "json_schema",
-        json_schema: {name: "Persona", schema},
-      },
-      messages: [
-        {role: "system", content: systemPrompt},
-        {
-          role: "user",
-          content:
-            "Onboarding Answers:\n" +
-            inputText +
-            "\n\nReturn ONLY persona JSON.",
-        },
-      ],
-      temperature: 0.2,
+  const dataOut = await postJSON<OpenAIChatResponse>(OPENAI_CHAT_URL, {
+    model: "gpt-4o-mini",
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: "Persona", schema },
     },
-  );
+    messages: [
+      { role: "system", content: systemPrompt },
+      {
+        role: "user",
+        content:
+          "Onboarding Answers:\n" +
+          inputText +
+          "\n\nReturn ONLY persona JSON.",
+      },
+    ],
+    temperature: 0.2,
+  });
 
   const jsonStr =
-    (dataOut.choices?.[0]?.message?.content as string | undefined) ??
-    "{}";
+    (dataOut.choices?.[0]?.message?.content as string | undefined) ?? "{}";
 
   let personaUnknown: unknown;
   try {
@@ -196,7 +210,7 @@ export async function analyzeOnboarding(
   }
 
   const persona = PersonaSchema.parse(personaUnknown);
-  return {persona};
+  return { persona };
 }
 
 /**
@@ -205,21 +219,18 @@ export async function analyzeOnboarding(
  * @return { vector: number[] }
  */
 export async function embedAnswers(
-  data: unknown,
-): Promise<{vector: number[]}> {
+  data: unknown
+): Promise<{ vector: number[] }> {
   const answers = AnswersSchema.parse((data as any)?.answers);
   const inputText = answersToSingleText(answers);
 
-  const out = await postJSON<OpenAIEmbeddingResponse>(
-    "https://api.openai.com/v1/embeddings",
-    {
-      model: "text-embedding-3-small",
-      input: inputText,
-    },
-  );
+  const out = await postJSON<OpenAIEmbeddingResponse>(OPENAI_EMBED_URL, {
+    model: "text-embedding-3-small",
+    input: inputText,
+  });
 
   const vector = out.data?.[0]?.embedding ?? [];
-  return {vector};
+  return { vector };
 }
 
 /**
@@ -228,8 +239,8 @@ export async function embedAnswers(
  * @return { tips: string[] } (always length 3)
  */
 export async function generateTips(
-  data: unknown,
-): Promise<{tips: string[]}> {
+  data: unknown
+): Promise<{ tips: string[] }> {
   const persona = PersonaSchema.parse((data as any)?.persona);
 
   const systemPrompt =
@@ -243,7 +254,7 @@ export async function generateTips(
     JSON.stringify(persona, null, 2) +
     "\n\nRules:\n" +
     "- Each tip must be standalone.\n" +
-    "- Be concrete (e.g., \"Pair navy chinos + white tee + gray bomber\").\n" +
+    '- Be concrete (e.g., "Pair navy chinos + white tee + gray bomber").\n' +
     "- Avoid brand names.\n" +
     "Return ONLY JSON.";
 
@@ -252,7 +263,7 @@ export async function generateTips(
     properties: {
       tips: {
         type: "array",
-        items: {type: "string"},
+        items: { type: "string" },
         minItems: 3,
         maxItems: 3,
       },
@@ -261,25 +272,21 @@ export async function generateTips(
     additionalProperties: false,
   };
 
-  const dataOut = await postJSON<OpenAIChatResponse>(
-    "https://api.openai.com/v1/chat/completions",
-    {
-      model: "gpt-4o-mini",
-      response_format: {
-        type: "json_schema",
-        json_schema: {name: "WardrobeTips", schema: TipsSchema},
-      },
-      messages: [
-        {role: "system", content: systemPrompt},
-        {role: "user", content: userPrompt},
-      ],
-      temperature: 0.4,
+  const dataOut = await postJSON<OpenAIChatResponse>(OPENAI_CHAT_URL, {
+    model: "gpt-4o-mini",
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: "WardrobeTips", schema: TipsSchema },
     },
-  );
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    temperature: 0.4,
+  });
 
   const content =
-    (dataOut.choices?.[0]?.message?.content as string | undefined) ??
-    "{}";
+    (dataOut.choices?.[0]?.message?.content as string | undefined) ?? "{}";
 
   let parsed: Record<string, unknown> = {};
   try {
@@ -288,9 +295,9 @@ export async function generateTips(
     parsed = extractFirstJSONObject(content);
   }
 
-  const tipsRaw = Array.isArray((parsed as any)?.tips) ?
-    ((parsed as any).tips as unknown[]) :
-    [];
+  const tipsRaw = Array.isArray((parsed as any)?.tips)
+    ? ((parsed as any).tips as unknown[])
+    : [];
 
   const tips = tipsRaw
     .filter((t) => typeof t === "string" && (t as string).trim())
@@ -300,5 +307,5 @@ export async function generateTips(
     tips.push("Try a monochrome base and add one accent piece.");
   }
 
-  return {tips};
+  return { tips };
 }
