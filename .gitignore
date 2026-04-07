@@ -1,3 +1,8 @@
+# Native folders (Expo Prebuild/Config Plugins)
+/android
+/ios
+
+
 # macOS
 .DS_Store
 
@@ -50,3 +55,52 @@ Thumbs.db
 
 # Firebase emulator artifacts (if used)
 firebase-debug.log
+
+# Firebase admin service account (private!)
+/scripts/serviceAccountKey.json
+
+
+# Metro/React Native cache
+.expo/
+.expo-shared/
+metro-cache/
+.cache/
+babel-cache/
+tmp/
+temp/
+
+# Build artifacts
+dist/
+build/
+web-build/
+
+# Coverage reports
+coverage/
+
+# Mac .AppleDouble files
+.AppleDouble
+
+# Test outputs
+*.test.ts.snap
+*.test.tsx.snap
+
+# SQLite DBs, if any
+*.db
+
+# Crash/trace dumps
+*.dmp
+*.stacktrace
+
+# Optional: Ignore test results
+*.tap
+
+# Optional: Local Firebase emulators
+firebase-emulator-suite.*
+
+# Misc
+npm-package-lock.json  # ignore if you only use yarn, otherwise keep package-lock.json
+
+# Firebase emulator logs
+firebase-debug.log
+.firebaserc.local
+.firebase/

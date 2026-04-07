@@ -1,0 +1,47 @@
+[1mdiff --git a/src/screens/TestAuth.tsx b/src/screens/TestAuth.tsx[m
+[1mindex 1904b86..fa14d84 100644[m
+[1m--- a/src/screens/TestAuth.tsx[m
+[1m+++ b/src/screens/TestAuth.tsx[m
+[36m@@ -2,8 +2,10 @@[m [mimport React, { useEffect, useState } from 'react';[m
+ import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';[m
+ import { auth } from '../firebase.ts';[m
+ import { onAuthStateChanged, User } from 'firebase/auth';[m
+[32m+[m[32mimport { useTheme } from '../context/ThemeContext.tsx';[m
+ [m
+ export default function TestAuth() {[m
+[32m+[m[32m  const t = useTheme();[m
+   const [user, setUser] = useState<User | null>(null);[m
+   const [checking, setChecking] = useState(true);[m
+ [m
+[36m@@ -17,14 +19,14 @@[m [mexport default function TestAuth() {[m
+   }, []);[m
+ [m
+   return ([m
+[31m-    <View style={styles.container}>[m
+[32m+[m[32m    <View style={[styles.container, { backgroundColor: t.colors.background }]}>[m
+       {checking ? ([m
+         <>[m
+[31m-          <ActivityIndicator size="large" color="#3887fd" />[m
+[31m-          <Text style={styles.text}>Checking auth status...</Text>[m
+[32m+[m[32m          <ActivityIndicator size="large" color={t.colors.primary} />[m
+[32m+[m[32m          <Text style={[styles.text, { color: t.colors.textPrimary }]}>Checking auth status...</Text>[m
+         </>[m
+       ) : ([m
+[31m-        <Text style={styles.text}>[m
+[32m+[m[32m        <Text style={[styles.text, { color: t.colors.textPrimary }]}>[m
+           {user ? `👤 Logged in as: ${user.email}` : '🔐 User is not logged in.'}[m
+         </Text>[m
+       )}[m
+[36m@@ -37,12 +39,10 @@[m [mconst styles = StyleSheet.create({[m
+     flex: 1,[m
+     justifyContent: 'center',[m
+     alignItems: 'center',[m
+[31m-    backgroundColor: '#fff',[m
+     padding: 20,[m
+   },[m
+   text: {[m
+     marginTop: 16,[m
+     fontSize: 16,[m
+[31m-    color: '#333',[m
+   },[m
+ });[m
