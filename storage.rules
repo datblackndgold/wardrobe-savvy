@@ -1,25 +1,20 @@
 rules_version = '2';
 
-function isSignedIn() {
-  return request.auth != null;
-}
-function isOwner(uid) {
-  return isSignedIn() && request.auth.uid == uid;
-}
-
 service firebase.storage {
   match /b/{bucket}/o {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
 
     // Users store their own files under: /users/{uid}/...
     // Example app paths:
     //   users/{uid}/wardrobe/{fileName}.jpg
     //   users/{uid}/outfits/{fileName}.jpg
     match /users/{uid}/{allPaths=**} {
-      // Read & write only by the owner
-      allow read, write: if isOwner(uid)
-        // Optional: file size limit (10 MB)
+      // Reads and deletes have no incoming file (request.resource).
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
         && request.resource.size < 10 * 1024 * 1024
-        // Optional: restrict to images only
         && request.resource.contentType.matches('image/.*');
     }
 

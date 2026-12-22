@@ -50,6 +50,8 @@ import SecondaryButton from "../components/SecondaryButton.tsx";
 import { getOpenWeatherKey } from "../utils/getOpenWeatherKey.ts";
 import { saveOutfitToFavorites } from "../utils/saveOutfit.ts";
 import { awardXpSaveOutfit, awardXpFeedback } from "../utils/awardXp.ts";
+import { normalizeWardrobeItem } from "../utils/wardrobeCatalog.ts";
+import { useAuth } from "../context/AuthContext.tsx";
 
 const Toast = require("react-native-toast-message").default;
 const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
@@ -74,7 +76,8 @@ export default function OutfitSuggestionsScreen() {
   const initialSeedIds = (route.params?.seedItemIds ?? []).filter(Boolean);
   const initialReason = route.params?.reason;
 
-  const userId = auth.currentUser?.uid || undefined;
+  const { user } = useAuth();
+  const userId = user?.uid;
   const { profile, loadingProfile } = useUser();
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
@@ -255,10 +258,7 @@ export default function OutfitSuggestionsScreen() {
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const items: WardrobeItem[] = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as any),
-        }));
+        const items = snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data()));
         setWardrobe(items);
         setFirstLoad(false);
       },
@@ -276,14 +276,18 @@ export default function OutfitSuggestionsScreen() {
 
   // Feedback history re-load
   useEffect(() => {
-    fetchFeedbackHistory();
+    fetchFeedbackHistory().catch(() => {
+      Toast.show({ type: "info", text1: "Feedback history unavailable",
+        text2: "You can still generate outfits from your wardrobe." });
+    });
   }, [fetchFeedbackHistory, userId, occasion]);
 
   // Suggest outfits whenever inputs change
   const skinTone = profile?.skinTone || "";
   const bodyType = profile?.bodyType || "";
   useEffect(() => {
-    if (!userId || !skinTone || !bodyType || wardrobe.length === 0) {
+    let cancelled = false;
+    if (!userId || wardrobe.length === 0) {
       setSuggestions([]);
       setLoadingSuggestions(false);
       return;
@@ -298,19 +302,23 @@ export default function OutfitSuggestionsScreen() {
           bodyType,
           (occasion || undefined) as string | undefined,
           effectiveWeather,
-          outfitHistory
+          outfitHistory,
+          { seedItemIds: filterFocusedOnly ? focusedIds : [] },
         );
-        setSuggestions(results);
+        if (!cancelled) setSuggestions(results);
       } catch (err) {
+        if (cancelled) return;
+        setSuggestions([]);
         Toast.show({
           type: "error",
           text1: "Error generating suggestions",
           text2: String(err),
         });
       } finally {
-        setLoadingSuggestions(false);
+        if (!cancelled) setLoadingSuggestions(false);
       }
     })();
+    return () => { cancelled = true; };
   }, [
     userId,
     skinTone,
@@ -321,6 +329,8 @@ export default function OutfitSuggestionsScreen() {
     outfitHistory,
     useWeatherFilter,
     refreshTick,
+    filterFocusedOnly,
+    focusedIds,
   ]);
 
   // ----- Post-process suggestions for deep-link focus (reorder / filter) -----
@@ -356,7 +366,7 @@ export default function OutfitSuggestionsScreen() {
     const seed = outfit
       .map((i) => i?.id)
       .filter(Boolean)
-      .slice(0, 3)
+      .sort()
       .join("-");
     return seed.length ? `of-${seed}` : `of-idx-${idx}`;
   }, []);
@@ -765,28 +775,6 @@ export default function OutfitSuggestionsScreen() {
     );
   }
 
-  if (!profile?.skinTone || !profile?.bodyType) {
-    return (
-      <SafeAreaView
-        style={{ flex: 1, backgroundColor: t.colors.background }}
-        edges={["top", "left", "right", "bottom"]}
-      >
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          enabled={Platform.OS === "ios"}
-        >
-          <View style={{ flex: 1, padding: t.spacing(6) }}>
-            <BackButton />
-            <Text style={[t.textStyles.h2, { marginTop: t.spacing(10), color: t.colors.textPrimary }]}>
-              Please complete your profile (skin tone and body type) to get outfit suggestions.
-            </Text>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    );
-  }
-
   // ------------ render ------------
 
   return (
@@ -1087,7 +1075,7 @@ export default function OutfitSuggestionsScreen() {
 
               {!loadingSuggestions && processedSuggestions.length === 0 && (
                 <Text style={[t.textStyles.body, { color: t.colors.textPrimary, marginTop: t.spacing(2) }]}>
-                  No suggestions available. Try adding at least a top, bottom, and accessory.
+                  No outfits found yet. Add a top and bottom, or a dress and shoes. Try clearing focus or changing the occasion.
                 </Text>
               )}
 

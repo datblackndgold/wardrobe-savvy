@@ -10,7 +10,9 @@
  * Output: Array of outfit combos (2–5 items) where each item is augmented with a unified `score` (0–1).
  */
 
-import { embedText, computeCosineSimilarity } from "./openai.ts";
+import { embedText } from "./openai.ts";
+import { getCategoryGroup, normalizeCategory } from "./clothingCategories.ts";
+import { buildOutfitCandidates, mapWithConcurrency, createConcurrencyLimiter } from "./outfitCandidates.ts";
 
 // ---------- Types ----------
 export type WardrobeItem = {
@@ -51,125 +53,6 @@ export type OutfitHistory = {
 // Embedding dimension (text-embedding-ada-002 and text-embedding-3-small are 1536)
 const DEFAULT_EMBEDDING_DIM = 1536;
 const zeroVec = (n = DEFAULT_EMBEDDING_DIM) => Array.from({ length: n }, () => 0);
-
-// Use a widened type so .includes() accepts string safely.
-type GroupKey =
-  | "tops"
-  | "bottoms"
-  | "shoes"
-  | "outerwear"
-  | "dresses"
-  | "accessories";
-
-const CATEGORY_GROUPS: Record<GroupKey, string[]> = {
-  tops: [
-    "t-shirt",
-    "shirt",
-    "blouse",
-    "sweater",
-    "hoodie",
-    "cardigan",
-    "tank top",
-    "long sleeve",
-    "polo shirt",
-    "crop top",
-    "tube top",
-    "dress shirt",
-    "jersey",
-    "camisole",
-    "pullover",
-    "jumper",
-  ],
-  bottoms: [
-    "pants",
-    "jeans",
-    "shorts",
-    "skirt",
-    "slacks",
-    "leggings",
-    "joggers",
-    "capris",
-    "culottes",
-    "cargo shorts",
-    "mini skirt",
-    "maxi skirt",
-    "board shorts",
-    "cycling shorts",
-    "chinos",
-    "trousers",
-  ],
-  shoes: [
-    "shoes",
-    "sneakers",
-    "loafers",
-    "sandals",
-    "boots",
-    "heels",
-    "flats",
-    "running shoes",
-    "trainers",
-    "athletic shoes",
-    "tennis shoes",
-    "basketball shoes",
-    "skate shoes",
-    "cleats",
-    "flip flops",
-    "slippers",
-    "moccasins",
-    "oxfords",
-    "derby shoes",
-    "monk strap",
-    "dress shoe",
-    "platforms",
-    "wedges",
-    "ballet flats",
-    "ankle boots",
-    "combat boots",
-    "chelsea boots",
-    "work boots",
-    "cowboy boots",
-    "hiking boots",
-    "chukka boots",
-    "rain boots",
-    "wellington boots",
-  ],
-  outerwear: [
-    "jacket",
-    "blazer",
-    "coat",
-    "parka",
-    "windbreaker",
-    "denim jacket",
-    "leather jacket",
-    "bomber jacket",
-    "raincoat",
-    "trench coat",
-    "peacoat",
-    "overcoat",
-    "vest",
-    "shawl",
-    "poncho",
-    "puffer",
-  ],
-  dresses: ["dress", "gown", "romper", "jumpsuit"],
-  accessories: [
-    "belt",
-    "hat",
-    "beanie",
-    "cap",
-    "scarf",
-    "tie",
-    "watch",
-    "bracelet",
-    "necklace",
-    "earrings",
-    "gloves",
-    "sunglasses",
-    "bag",
-  ],
-};
-
-const ALL_CATEGORIES: Set<string> = new Set(Object.values(CATEGORY_GROUPS).flat());
 
 // Colors that can clash badly (exact-name pairs)
 const CLASH_COLORS: [string, string][] = [
@@ -331,14 +214,6 @@ function outfitKey(combo: WardrobeItem[]) {
 }
 
 // Get category group (for bonuses)
-function getCategoryGroup(cat: string) {
-  const lower = cat.toLowerCase();
-  for (const group of Object.keys(CATEGORY_GROUPS) as GroupKey[]) {
-    if (CATEGORY_GROUPS[group].includes(lower)) return group;
-  }
-  return "";
-}
-
 function avg(arr: number[]) {
   if (arr.length === 0) return 0;
   return arr.reduce((a, b) => a + b, 0) / arr.length;
@@ -457,7 +332,7 @@ async function getPreferredOccasionVector(
   const target = normalizeOccasion(targetOccasion);
   const relevant = history.filter(
     (h) => h.liked && normalizeOccasion(h.occasion) === target
-  );
+  ).slice(0, 10);
   if (relevant.length === 0) return null;
 
   const vectors: number[][] = [];
@@ -470,7 +345,7 @@ async function getPreferredOccasionVector(
       .map((i) => `${i.category} ${normalizeColorFamily(i.color)}`)
       .join(" ");
     try {
-      const vec = await embedText(desc);
+      const vec = await getEmbeddingCached(desc);
       if (Array.isArray(vec) && vec.length > 0) {
         vectors.push(vec);
       }
@@ -485,29 +360,25 @@ async function getPreferredOccasionVector(
   return avgVector;
 }
 
-// Simple cache to avoid repeated embeddings during one call
-const embedCache = new Map<string, number[]>();
-async function getEmbeddingCached(text: string): Promise<number[]> {
-  if (embedCache.has(text)) return embedCache.get(text)!;
-  let vec: number[] = [];
-  try {
-    vec = await embedText(text);
-  } catch {
-    vec = [];
-  }
-  if (!Array.isArray(vec) || vec.length === 0) {
-    vec = zeroVec();
-  }
-  embedCache.set(text, vec);
-  return vec;
-}
-
-/** Build a concise natural-language description for a combo for embeddings. */
-function comboDescription(combo: WardrobeItem[]) {
-  const parts = combo.map(
-    (i) => `${i.category} ${normalizeColorFamily(i.color)}`
-  );
-  return parts.join(" ");
+// Share in-flight requests as well as completed vectors; keep the cache bounded.
+const embedCache = new Map<string, Promise<number[]>>();
+const requestEmbedding = createConcurrencyLimiter(4);
+function getEmbeddingCached(text: string): Promise<number[]> {
+  const cached = embedCache.get(text);
+  if (cached) return cached;
+  const pending = requestEmbedding(() => embedText(text)).then((vector) => {
+    if (!Array.isArray(vector) || !vector.length || !vector.every(Number.isFinite)) {
+      embedCache.delete(text);
+      return zeroVec();
+    }
+    return vector;
+  }).catch(() => {
+    embedCache.delete(text);
+    return zeroVec();
+  });
+  embedCache.set(text, pending);
+  if (embedCache.size > 256) embedCache.delete(embedCache.keys().next().value!);
+  return pending;
 }
 
 /** Formality fitness (0..1) given an occasion & item formalities. */
@@ -599,6 +470,14 @@ function roleCompleteness(items: WardrobeItem[]): number {
 
 // ---------- Main Matching Logic ----------
 
+export type MatchingOptions = {
+  skipDays?: number;
+  season?: string;
+  dislikes?: string[];
+  skipPatterns?: string[];
+  seedItemIds?: string[];
+};
+
 export async function suggestOutfits(
   wardrobe: WardrobeItem[],
   skinTone: string,
@@ -606,123 +485,23 @@ export async function suggestOutfits(
   occasion?: string,
   weather?: string,
   history: OutfitHistory = [],
-  skipDays: number = 7,
-  season: string = getSeason(),
-  dislikes: string[] = [],
-  skipPatterns: string[] = ["plaid", "stripe", "animal print"]
+  options: MatchingOptions = {},
 ): Promise<WardrobeItemWithScore[][]> {
+  const { skipDays = 7, season = getSeason(), dislikes = [],
+    skipPatterns = ["plaid", "stripe", "animal print"], seedItemIds = [] } = options;
   // Normalize inputs
   const nOccasion = normalizeOccasion(occasion);
   const nWeather = normalizeWeather(weather);
   const nBody = normalizeBody(bodyType);
 
-  // Build user vector (fallback always consistent length)
-  const userText = `${skinTone} ${nBody ?? ""} ${nOccasion ?? ""} ${
-    nWeather ?? ""
-  } ${season}`.trim();
-  let userVector: number[] = [];
-  try {
-    userVector = await getEmbeddingCached(userText);
-  } catch {
-    userVector = zeroVec();
+  const uniqueItems = new Map<string, WardrobeItem>();
+  for (const item of wardrobe) {
+    if (!item || typeof item.id !== "string" || !item.id || !item.category ||
+        typeof item.color !== "string" || !item.color.trim() ||
+        typeof item.imageUrl !== "string" || !item.imageUrl.trim() || dislikes.includes(item.id)) continue;
+    uniqueItems.set(item.id, { ...item, category: normalizeCategory(item.category) });
   }
-
-  // Occasion memory vector
-  let occasionVector: number[] | null = null;
-  try {
-    occasionVector = await getPreferredOccasionVector(history, wardrobe, nOccasion);
-  } catch {
-    occasionVector = null;
-  }
-
-  // Group wardrobe (case-insensitive match)
-  const getByGroup = (group: GroupKey) =>
-    wardrobe.filter((item) =>
-      CATEGORY_GROUPS[group].includes(item.category.toLowerCase())
-    );
-
-  const tops = getByGroup("tops");
-  const bottoms = getByGroup("bottoms");
-  const shoes = getByGroup("shoes");
-  const outerwear = getByGroup("outerwear");
-  const dresses = getByGroup("dresses");
-  const accessories = getByGroup("accessories");
-
-  // --------- Build Combos (2–5 items) ---------
-  const combos: WardrobeItem[][] = [];
-  const addCombo = (items: WardrobeItem[]) => {
-    // Ensure 2–5 items, no duplicates by id
-    const uniqIds = new Set(items.map((i) => i.id));
-    if (uniqIds.size !== items.length) return;
-    if (items.length < 2 || items.length > 5) return;
-
-    // Enforce role completeness pre-check
-    if (roleCompleteness(items) < 0.6) return;
-
-    combos.push(items);
-  };
-
-  // Dresses route (dress + shoes + outerwear? + accessory?)
-  for (const dress of dresses) {
-    for (const shoe of shoes) {
-      if (shoe.id === dress.id) continue;
-
-      const base = [dress, shoe];
-      // outerwear variants
-      for (const out of outerwear) {
-        if (new Set([dress.id, shoe.id]).has(out.id)) continue;
-        // + accessory
-        for (const acc of accessories) {
-          if (new Set([dress.id, shoe.id, out.id]).has(acc.id)) continue;
-          addCombo([dress, shoe, out, acc]);
-        }
-        addCombo([dress, shoe, out]);
-      }
-
-      // accessory only
-      for (const acc of accessories) {
-        if (new Set([dress.id, shoe.id]).has(acc.id)) continue;
-        addCombo([dress, shoe, acc]);
-      }
-
-      addCombo(base);
-    }
-  }
-
-  // Separates (top + bottom (+ shoes) (+ outerwear) (+ accessory))
-  for (const top of tops) {
-    for (const bottom of bottoms) {
-      if (top.id === bottom.id) continue;
-
-      // shoes can be optional but preferred
-      const shoeOptions: (WardrobeItem | null)[] =
-        shoes.length > 0 ? shoes : [null];
-
-      for (const shoe of shoeOptions) {
-        if (shoe && (shoe.id === top.id || shoe.id === bottom.id)) continue;
-
-        const outOpts: (WardrobeItem | null)[] =
-          outerwear.length > 0 ? outerwear : [null];
-        for (const out of outOpts) {
-          if (out && new Set([top.id, bottom.id, shoe?.id]).has(out.id)) continue;
-
-          const accOpts: (WardrobeItem | null)[] =
-            accessories.length > 0 ? accessories : [null];
-          for (const acc of accOpts) {
-            if (acc && new Set([top.id, bottom.id, shoe?.id, out?.id]).has(acc.id))
-              continue;
-
-            const combo: WardrobeItem[] = [top, bottom];
-            if (shoe) combo.push(shoe);
-            if (out) combo.push(out);
-            if (acc) combo.push(acc);
-
-            addCombo(combo);
-          }
-        }
-      }
-    }
-  }
+  const candidates = buildOutfitCandidates([...uniqueItems.values()], seedItemIds);
 
   // --------- Filter: Not recently worn, not disliked, not incomplete ---------
   const today = Date.now();
@@ -742,161 +521,151 @@ export async function suggestOutfits(
     return skipPatterns.some((p) => txt.includes(p));
   };
 
-  // --------- Score all combos ---------
-  const uniqueKeysSeen = new Set<string>();
-  const scored: WardrobeItemWithScore[][] = await Promise.all(
-    combos.map(async (combo) => {
-      const key = outfitKey(combo);
-      if (uniqueKeysSeen.has(key)) return [];
-      uniqueKeysSeen.add(key);
+  const latestFeedback = new Map<string, OutfitHistory[number]>();
+  history.forEach((entry) => {
+    const key = entry.outfitIds.slice().sort().join(",");
+    const previous = latestFeedback.get(key);
+    if (!previous || Date.parse(entry.date) >= Date.parse(previous.date)) latestFeedback.set(key, entry);
+  });
+  const combos = candidates.filter((combo) => {
+    const key = outfitKey(combo);
+    return !recentKeys.has(key) && latestFeedback.get(key)?.liked !== false &&
+      combo.filter(statementPattern).length <= 1 && roleCompleteness(combo) >= 0.6;
+  });
+  if (!combos.length) return [];
 
-      // base filters
-      if (recentKeys.has(key)) return [];
-      if (combo.some((i) => dislikes.includes(i.id))) return [];
-      if (combo.some((i) => !i.id || !i.category || !i.color || !i.imageUrl))
-        return [];
-
-      // Prevent two "statement" patterns in one outfit
-      if (combo.filter(statementPattern).length > 1) return [];
-
-      // No duplicate exact categories (e.g., two "jeans")
-      const catSet = new Set(combo.map((i) => i.category.toLowerCase()));
-      if (catSet.size < combo.length) return [];
-
-      // --------- Color Harmony (strong weight) ---------
-      const harmony = colorCompatibilityScore(combo.map((i) => i.color)); // 0..1
-
-      // Shoes & outerwear situational bonuses
-      const shoesBonus = combo.some((i) => getCategoryGroup(i.category) === "shoes")
-        ? 1.08
-        : 1.0;
-      const outerwearBonus =
-        (season === "Fall" || season === "Winter") &&
-        combo.some((i) => getCategoryGroup(i.category) === "outerwear")
-          ? 1.06
-          : 1.0;
-
-      // AI item-level confidence (use lowest item to avoid weak links)
-      const minConf = Math.min(
-        ...combo.map((i) => (typeof i.confidence === "number" ? i.confidence : 0.6))
-      );
-
-      // Favorite boost
-      const favoriteBonus = combo.some((i) => i.isFavorite) ? 1.12 : 1.0;
-
-      // User feedback: outfit was liked previously? (bonus)
-      let feedbackBonus = 1.0;
-      const matchHistory = history.find(
-        (h) => h.outfitIds.slice().sort().join(",") === key
-      );
-      if (matchHistory?.liked) feedbackBonus = 1.08;
-
-      // Occasion & weather fits
-      const occFit = occasionFit(combo, nOccasion);
-      const wthrFit = weatherFit(combo, nWeather);
-
-      // --------- USER LEARNING: Vector similarity ---------
-      let vecSim = 0;
-      try {
-        // Use existing item vector if provided; otherwise use embedding of the description
-        let outfitVector: number[] | null = null;
-        const anyVector = combo.find((i) => Array.isArray(i.vector) && i.vector.length);
-        if (anyVector) {
-          // Average available item vectors to single outfit vector
-          const vectors = combo
-            .map((i) => i.vector)
-            .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
-          const dim = vectors[0]?.length || DEFAULT_EMBEDDING_DIM;
-          outfitVector = Array.from({ length: dim }, (_, idx) =>
-            vectors.reduce((s, v) => s + (v[idx] ?? 0), 0) / vectors.length
-          );
-        } else {
-          const outfitDesc = comboDescription(combo);
-          outfitVector = await getEmbeddingCached(outfitDesc);
-        }
-
-        // Call imported function for parity (result ignored in favor of safe version)
-        const _compat = computeCosineSimilarity(userVector, outfitVector!);
-        const userSim = safeCosSim(userVector, outfitVector);
-
-        let occasionSim = 0;
-        if (occasionVector) {
-          occasionSim = safeCosSim(occasionVector, outfitVector);
-        }
-        // Weighted blend: 65% user profile, 35% occasion memory
-        vecSim = occasionVector ? userSim * 0.65 + occasionSim * 0.35 : userSim;
-      } catch {
-        vecSim = 0;
-      }
-
-      // Penalties
-      let penalty = 1.0;
-
-      // Seasonal / weather soft penalty (instead of hard bans)
-      const isColdWeather =
-        nWeather === "cold" ||
-        nWeather === "cool" ||
-        (!nWeather && season === "Winter");
-      const isHotWeather =
-        nWeather === "hot" ||
-        nWeather === "warm" ||
-        (!nWeather && season === "Summer");
-
-      const hasBareLegs = combo.some((i) =>
-        ["shorts", "skirt", "mini skirt", "board shorts", "cycling shorts"].includes(
-          i.category.toLowerCase()
-        )
-      );
-      const hasHeavyOuter = combo.some((i) =>
-        ["coat", "parka", "overcoat", "puffer"].includes(i.category.toLowerCase())
-      );
-      const isDressyOccasion =
-        nOccasion === "formal" || nOccasion === "work" || nOccasion === "date";
-
-      // Cold but bare legs → nudge down, don't delete
-      if (isColdWeather && hasBareLegs) penalty *= 0.9;
-      // Very hot but heavy coat → nudge down *unless* it's a dressy event
-      if (isHotWeather && hasHeavyOuter && !isDressyOccasion) penalty *= 0.9;
-
-      // Penalize very low confidence items
-      if (minConf < 0.6) penalty *= 0.9;
-      if (minConf < 0.5) penalty *= 0.85;
-
-      // Over-accessorizing penalty (keep it clean)
-      const accCount = combo.filter(
-        (i) => getCategoryGroup(i.category) === "accessories"
-      ).length;
-      if (accCount > 1) penalty *= 0.92;
-
-      // Role completeness (enforce core structure and subtly reward)
-      const roleFit = roleCompleteness(combo);
-
-      // Final score (0..1) — tuned weights; all components clamped
-      const scoreRaw =
-        // learning
-        Math.max(0, Math.min(1, vecSim)) * 0.32 +
-        // aesthetics
-        Math.max(0, Math.min(1, harmony)) * 0.24 +
-        // context
-        Math.max(0, Math.min(1, occFit)) * 0.14 +
-        Math.max(0, Math.min(1, wthrFit)) * 0.14 +
-        // structure
-        Math.max(0, Math.min(1, roleFit)) * 0.08 +
-        // tastes & signals
-        (favoriteBonus - 1) * 0.08 +
-        (feedbackBonus - 1) * 0.06 +
-        // reliability
-        Math.max(0, Math.min(1, minConf)) * 0.04;
-
-      const safeScore = Number.isFinite(scoreRaw) ? scoreRaw : 0;
-      const finalScore = Math.max(0, Math.min(1, safeScore)) * penalty * shoesBonus * outerwearBonus;
-
-      return combo.map((item) => ({
-        ...item,
-        score: finalScore,
-      }));
-    })
+  // Embed each item once, rather than sending a request for every possible outfit.
+  const usedItems = [...new Map(combos.flat().map((item) => [item.id, item])).values()];
+  const vectors = await mapWithConcurrency(usedItems, 4, async (item) => {
+    if (Array.isArray(item.vector) && item.vector.length && item.vector.every(Number.isFinite)) return item.vector;
+    return getEmbeddingCached(`${item.category} ${normalizeColorFamily(item.color)}`);
+  });
+  const itemVectors = new Map(usedItems.map((item, index) => [item.id, vectors[index]]));
+  const userVector = await getEmbeddingCached(
+    `${skinTone} ${nBody ?? ""} ${nOccasion ?? ""} ${nWeather ?? ""} ${season}`.trim()
   );
+  const occasionVector = await getPreferredOccasionVector(history, [...uniqueItems.values()], nOccasion);
+
+  const scored: WardrobeItemWithScore[][] = combos.map((combo) => {
+    const key = outfitKey(combo);
+    // --------- Color Harmony (strong weight) ---------
+    const harmony = colorCompatibilityScore(combo.map((i) => i.color)); // 0..1
+
+    // Shoes & outerwear situational bonuses
+    const shoesBonus = combo.some((i) => getCategoryGroup(i.category) === "shoes")
+      ? 1.08
+      : 1.0;
+    const outerwearBonus =
+      (season === "Fall" || season === "Winter") &&
+      combo.some((i) => getCategoryGroup(i.category) === "outerwear")
+        ? 1.06
+        : 1.0;
+
+    // AI item-level confidence (use lowest item to avoid weak links)
+    const minConf = Math.min(
+      ...combo.map((i) => (typeof i.confidence === "number" ? i.confidence : 0.6))
+    );
+
+    // Favorite boost
+    const favoriteBonus = combo.some((i) => i.isFavorite) ? 1.12 : 1.0;
+
+    // User feedback: outfit was liked previously? (bonus)
+    let feedbackBonus = 1.0;
+    const matchHistory = latestFeedback.get(key);
+    if (matchHistory?.liked) feedbackBonus = 1.08;
+
+    // Occasion & weather fits
+    const occFit = occasionFit(combo, nOccasion);
+    const wthrFit = weatherFit(combo, nWeather);
+
+    // --------- USER LEARNING: Vector similarity ---------
+    let vecSim = 0;
+    try {
+      const available = combo.map((item) => itemVectors.get(item.id)!).filter(Boolean);
+      const dim = available[0]?.length || DEFAULT_EMBEDDING_DIM;
+      const compatible = available.filter((vector) => vector.length === dim);
+      const outfitVector = Array.from({ length: dim }, (_, index) =>
+        compatible.reduce((sum, vector) => sum + vector[index], 0) / Math.max(1, compatible.length)
+      );
+      const userSim = safeCosSim(userVector, outfitVector);
+
+      let occasionSim = 0;
+      if (occasionVector) {
+        occasionSim = safeCosSim(occasionVector, outfitVector);
+      }
+      // Weighted blend: 65% user profile, 35% occasion memory
+      vecSim = occasionVector ? userSim * 0.65 + occasionSim * 0.35 : userSim;
+    } catch {
+      vecSim = 0;
+    }
+
+    // Penalties
+    let penalty = 1.0;
+
+    // Seasonal / weather soft penalty (instead of hard bans)
+    const isColdWeather =
+      nWeather === "cold" ||
+      nWeather === "cool" ||
+      (!nWeather && season === "Winter");
+    const isHotWeather =
+      nWeather === "hot" ||
+      nWeather === "warm" ||
+      (!nWeather && season === "Summer");
+
+    const hasBareLegs = combo.some((i) =>
+      ["shorts", "skirt", "mini skirt", "board shorts", "cycling shorts"].includes(
+        i.category.toLowerCase()
+      )
+    );
+    const hasHeavyOuter = combo.some((i) =>
+      ["coat", "parka", "overcoat", "puffer"].includes(i.category.toLowerCase())
+    );
+    const isDressyOccasion =
+      nOccasion === "formal" || nOccasion === "work" || nOccasion === "date";
+
+    // Cold but bare legs → nudge down, don't delete
+    if (isColdWeather && hasBareLegs) penalty *= 0.9;
+    // Very hot but heavy coat → nudge down *unless* it's a dressy event
+    if (isHotWeather && hasHeavyOuter && !isDressyOccasion) penalty *= 0.9;
+
+    // Penalize very low confidence items
+    if (minConf < 0.6) penalty *= 0.9;
+    if (minConf < 0.5) penalty *= 0.85;
+
+    // Over-accessorizing penalty (keep it clean)
+    const accCount = combo.filter(
+      (i) => getCategoryGroup(i.category) === "accessories"
+    ).length;
+    if (accCount > 1) penalty *= 0.92;
+
+    // Role completeness (enforce core structure and subtly reward)
+    const roleFit = roleCompleteness(combo);
+
+    // Final score (0..1) — tuned weights; all components clamped
+    const scoreRaw =
+      // learning
+      Math.max(0, Math.min(1, vecSim)) * 0.32 +
+      // aesthetics
+      Math.max(0, Math.min(1, harmony)) * 0.24 +
+      // context
+      Math.max(0, Math.min(1, occFit)) * 0.14 +
+      Math.max(0, Math.min(1, wthrFit)) * 0.14 +
+      // structure
+      Math.max(0, Math.min(1, roleFit)) * 0.08 +
+      // tastes & signals
+      (favoriteBonus - 1) * 0.08 +
+      (feedbackBonus - 1) * 0.06 +
+      // reliability
+      Math.max(0, Math.min(1, minConf)) * 0.04;
+
+    const safeScore = Number.isFinite(scoreRaw) ? scoreRaw : 0;
+    const finalScore = Math.max(0, Math.min(1, safeScore * penalty * shoesBonus * outerwearBonus));
+
+    return combo.map((item) => ({
+      ...item,
+      score: finalScore,
+    }));
+  });
 
   // Remove empties & ensure completeness
   const validCombos = scored.filter(
@@ -908,55 +677,20 @@ export async function suggestOutfits(
   // Sort by avg score, highest first
   validCombos.sort((a, b) => avg(b.map((x) => x.score)) - avg(a.map((x) => x.score)));
 
-  // --------- Fallbacks ---------
-  if (validCombos.length === 0) {
-    const pairs: WardrobeItemWithScore[][] = [];
-
-    const safePick = (a: WardrobeItem, b: WardrobeItem) => {
-      const base = 0.55;
-      const harmony = colorCompatibilityScore([a.color, b.color]) * 0.25;
-      const fav = a.isFavorite || b.isFavorite ? 0.05 : 0;
-      const shoe =
-        getCategoryGroup(a.category) === "shoes" ||
-        getCategoryGroup(b.category) === "shoes"
-          ? 0.05
-          : 0;
-      const occ = occasionFit([a, b], nOccasion) * 0.05;
-      const wth = weatherFit([a, b], nWeather) * 0.05;
-
-      const score = Math.max(0, Math.min(1, base + harmony + fav + shoe + occ + wth));
-      return [{ ...a, score }, { ...b, score }];
-    };
-
-    // Prefer classic safe combos using simple family complements
-    for (const top of tops) {
-      for (const bottom of bottoms) {
-        if (top.id !== bottom.id) pairs.push(safePick(top, bottom));
-      }
-    }
-    for (const d of dresses) {
-      for (const s of shoes) {
-        if (d.id !== s.id) pairs.push(safePick(d, s));
-      }
-    }
-    for (const btm of bottoms) {
-      for (const s of shoes) {
-        if (btm.id !== s.id) pairs.push(safePick(btm, s));
-      }
-    }
-
-    // De-dup & cap 5
-    const seen = new Set<string>();
-    const uniquePairs = pairs.filter((p) => {
-      const k = outfitKey(p);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-
-    return uniquePairs.slice(0, 5);
+  // Show different core outfits before near-identical variants with another layer or accessory.
+  const selected: WardrobeItemWithScore[][] = [];
+  const coreKeys = new Set<string>();
+  for (const combo of validCombos) {
+    const core = outfitKey(combo.filter((item) =>
+      !["outerwear", "accessories"].includes(getCategoryGroup(item.category))));
+    if (coreKeys.has(core)) continue;
+    coreKeys.add(core);
+    selected.push(combo);
+    if (selected.length === 5) return selected;
   }
-
-  // cap results at 5
-  return validCombos.slice(0, 5);
+  for (const combo of validCombos) {
+    if (!selected.includes(combo)) selected.push(combo);
+    if (selected.length === 5) break;
+  }
+  return selected;
 }

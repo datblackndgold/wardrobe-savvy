@@ -41,17 +41,7 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(false);
 
   // Snackbar-safe helper
-  const snackbar = useSnackbar();
-  const safeSnack = (msg: string) => {
-    try {
-      (snackbar as any)?.show?.(msg) ||
-        (snackbar as any)?.showSnackbar?.(msg) ||
-        (snackbar as any)?.notify?.(msg) ||
-        Alert.alert("Info", msg);
-    } catch {
-      Alert.alert("Info", msg);
-    }
-  };
+  const { showSnack: safeSnack } = useSnackbar();
 
   // ✅ DEV BYPASS so you can test Try-On without Pro while developing
   // Set to false when you want to test the paywall flow in dev.
@@ -128,8 +118,7 @@ export default function HomeScreen() {
   // ✅ Virtual Try-On button handler (Pro gate)
   const handleOpenVirtualTryOn = useCallback(async () => {
     // 1) Dev bypass (lets you test the feature in Expo Go/dev builds)
-    const env = (process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
-    if ((env !== "production" || __DEV__) && BYPASS_VTO_PAYWALL_IN_DEV) {
+    if (__DEV__ && BYPASS_VTO_PAYWALL_IN_DEV) {
       navigation.navigate("VirtualTryOn");
       return;
     }
@@ -162,7 +151,7 @@ export default function HomeScreen() {
       safeSnack("You need Pro to use Virtual Try-On.");
       navigation.navigate("Subscription", {} as any);
     }
-  }, [navigation]);
+  }, [navigation, safeSnack]);
 
   return (
     <SafeAreaView

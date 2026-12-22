@@ -6,13 +6,17 @@ import {
   doc,
   serverTimestamp,
   setDoc,
+  getDocFromServer,
   type Timestamp,
 } from "firebase/firestore";
 import {
   ref as storageRef,
   uploadBytes,
   getDownloadURL,
+  deleteObject,
+  type StorageReference,
 } from "firebase/storage";
+import { serializeTryOnItems } from "./serialize.ts";
 
 /**
  * ---------- Types exported for navigation + screens ----------
@@ -74,20 +78,27 @@ async function uploadImageToStorage(params: {
   tryOnId: string;
   localUri: string;
   filename: string; // e.g. "base.jpg" / "composite.jpg"
+  uploads: StorageReference[];
 }): Promise<string> {
-  const { uid, tryOnId, localUri, filename } = params;
+  const { uid, tryOnId, localUri, filename, uploads } = params;
 
   // Storage path
   const path = `users/${uid}/tryOns/${tryOnId}/${filename}`;
   const r = storageRef(storage, path);
 
   const blob = await uriToBlob(localUri);
+  uploads.push(r);
 
   // Best-effort content type by extension
   const lower = filename.toLowerCase();
-  const contentType = lower.endsWith(".png") ? "image/png" : "image/jpeg";
+  const contentType = blob.type?.startsWith("image/") ? blob.type
+    : lower.endsWith(".png") ? "image/png" : "image/jpeg";
 
-  await uploadBytes(r, blob, { contentType });
+  try {
+    await uploadBytes(r, blob, { contentType });
+  } finally {
+    (blob as Blob & { close?: () => void }).close?.();
+  }
   return await getDownloadURL(r);
 }
 
@@ -104,50 +115,70 @@ export async function saveTryOnToCloud(input: SaveTryOnInput): Promise<SaveTryOn
 
   if (!uid) throw new Error("Missing uid.");
   if (!basePhotoUri) throw new Error("Missing base photo.");
-  if (!items?.length) throw new Error("Pick at least one item.");
+  const snapshots = serializeTryOnItems(items);
 
   // Create Firestore doc ref first so we can use its ID in Storage paths
   const tryOnRef = doc(collection(db, "users", uid, "tryOns"));
   const tryOnId = tryOnRef.id;
-
-  // Upload images
-  const basePhotoUrl = await uploadImageToStorage({
-    uid,
-    tryOnId,
-    localUri: basePhotoUri,
-    filename: "base.jpg",
-  });
-
-  const compositeUrl = compositeUri
-    ? await uploadImageToStorage({
-        uid,
-        tryOnId,
-        localUri: compositeUri,
-        filename: "composite.jpg",
-      })
-    : null;
-
-  // Save metadata to Firestore
-  await setDoc(tryOnRef, {
-    uid,
-    mood: mood ?? null,
-    note: note ?? null,
-
-    // ✅ items now include per-item transforms
-    items: Array.isArray(items) ? items : [],
-
-    basePhotoUrl,
-    compositeUrl,
-    createdAt: serverTimestamp(),
-    platform: Platform.OS,
-
-    schemaVersion: 2,
-  });
-
-  return {
-    tryOnId,
-    basePhotoUrl,
-    compositeUrl,
-    createdAt: null,
+  const uploads: StorageReference[] = [];
+  let metadataWriteStarted = false;
+  const result: SaveTryOnResult = {
+    tryOnId, basePhotoUrl: "", compositeUrl: null, createdAt: null,
   };
+
+  try {
+    // Upload images
+    const basePhotoUrl = await uploadImageToStorage({
+      uid,
+      tryOnId,
+      localUri: basePhotoUri,
+      filename: "base.jpg",
+      uploads,
+    });
+
+    const compositeUrl = compositeUri
+      ? await uploadImageToStorage({
+          uid,
+          tryOnId,
+          localUri: compositeUri,
+          filename: "composite.jpg",
+          uploads,
+        })
+      : null;
+    result.basePhotoUrl = basePhotoUrl;
+    result.compositeUrl = compositeUrl;
+
+    // Save metadata to Firestore
+    metadataWriteStarted = true;
+    await setDoc(tryOnRef, {
+      uid,
+      mood: mood ?? null,
+      note: note ?? null,
+
+      // ✅ items now include per-item transforms
+      items: snapshots,
+
+      basePhotoUrl,
+      compositeUrl,
+      createdAt: serverTimestamp(),
+      platform: Platform.OS,
+
+      schemaVersion: 2,
+    });
+
+    return result;
+  } catch (error) {
+    if (metadataWriteStarted) {
+      // A lost response can follow a successful write. Never delete photos for that save.
+      let confirmed;
+      try {
+        confirmed = await getDocFromServer(tryOnRef);
+      } catch {
+        throw new Error("We couldn't confirm this save. Check Try-On History before trying again.");
+      }
+      if (confirmed.exists()) return result;
+    }
+    await Promise.allSettled(uploads.map((image) => deleteObject(image)));
+    throw error;
+  }
 }
