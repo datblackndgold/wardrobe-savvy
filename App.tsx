@@ -58,6 +58,14 @@ import { UserProvider } from "./src/context/UserContext.tsx";
 // Screens / Nav
 import AuthStack from "./src/navigation/AuthStack.tsx";
 import HomeScreen from "./src/screens/HomeScreen.tsx";
+import WearDiaryScreen from "./src/screens/WearDiaryScreen.tsx";
+import WardrobeCareScreen from "./src/screens/WardrobeCareScreen.tsx";
+import CollectionsScreen from "./src/screens/CollectionsScreen.tsx";
+import CollectionDetailScreen from "./src/screens/CollectionDetailScreen.tsx";
+import ShoppingListScreen from "./src/screens/ShoppingListScreen.tsx";
+import WardrobeExportScreen from "./src/screens/WardrobeExportScreen.tsx";
+import BulkImportScreen from "./src/screens/BulkImportScreen.tsx";
+import { StudioProvider } from "./src/features/studio/StudioProvider.tsx";
 import AddItemScreen from "./src/screens/AddItemScreen.tsx";
 import WardrobeScreen from "./src/screens/WardrobeScreen.tsx";
 import ProfileSetupScreen from "./src/screens/ProfileSetupScreen.tsx";
@@ -561,6 +569,7 @@ function AuthGate() {
   return (
     <>
       <EphemeralSessionGuard />
+      <StudioProvider>
       <OnboardingSwitch>
         <Stack.Navigator
           screenOptions={{
@@ -574,11 +583,18 @@ function AuthGate() {
           }}
           initialRouteName="Home"
         >
-          <Stack.Screen name="Home" component={HomeScreen} />
+          <Stack.Screen name="Home" component={HomeScreen} options={{ title: "Wardrobe Savvy" }} />
+          <Stack.Screen name="WearDiary" component={WearDiaryScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="WardrobeCare" component={WardrobeCareScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="Collections" component={CollectionsScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="CollectionDetail" component={CollectionDetailScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="ShoppingList" component={ShoppingListScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="WardrobeExport" component={WardrobeExportScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="BulkImport" component={BulkImportScreen} options={{ headerShown: false }} />
           <Stack.Screen name="Settings" component={SettingsScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
           <Stack.Screen name="AddItem" component={AddItemScreen} />
-          <Stack.Screen name="Wardrobe" component={WardrobeScreen} />
+          <Stack.Screen name="Wardrobe" component={WardrobeScreen} options={{ headerShown: false }} />
           <Stack.Screen name="ProfileSetup" component={ProfileSetupScreen} />
           <Stack.Screen
             name="OutfitSuggestions"
@@ -633,6 +649,7 @@ function AuthGate() {
           />
         </Stack.Navigator>
       </OnboardingSwitch>
+      </StudioProvider>
     </>
   );
 }

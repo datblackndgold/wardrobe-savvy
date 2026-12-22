@@ -322,7 +322,7 @@ export default function EditItemScreen() {
         const contentType =
           blob?.type && String(blob.type).startsWith("image/") ? blob.type : "image/jpeg";
 
-        const path = `wardrobeItems/${uid}/${item.id}-${Date.now()}.jpg`;
+        const path = `users/${uid}/wardrobeItems/${item.id}/edited-${Date.now()}.jpg`;
         const r = storageRef(storage, path);
         await uploadBytes(r, blob, { contentType });
         updatedImageUrl = await getDownloadURL(r);

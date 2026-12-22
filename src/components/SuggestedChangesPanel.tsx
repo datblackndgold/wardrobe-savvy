@@ -130,8 +130,7 @@ const SuggestedChangesPanel: React.FC<SuggestedChangesPanelProps> = ({
     }
 
     const qRef = query(
-      collection(db, "clothes"),
-      where("uid", "==", uid),
+      collection(db, "users", uid, "wardrobeItems"),
       orderBy("createdAt", "desc")
     );
 

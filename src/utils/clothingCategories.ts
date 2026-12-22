@@ -151,3 +151,7 @@ export function getCategoryGroup(value: unknown): CategoryGroup | "unknown" {
   }
   return "unknown";
 }
+
+export function isAvailableItem(item: { status?: unknown; careStatus?: unknown; [key: string]: unknown }): boolean {
+  return (!item.status || item.status === "active") && (!item.careStatus || item.careStatus === "clean");
+}

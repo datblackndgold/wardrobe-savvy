@@ -111,7 +111,12 @@ function notify(msg: string) {
   }
 }
 
+import { useStudio } from "../features/studio/StudioProvider.tsx";
+import { itemUsage } from "../features/studio/model.ts";
+
 export default function BudgetTrackerScreen() {
+  const studio = useStudio();
+  const wearsById = useMemo(() => new Map(studio.items.map((item) => [item.id, itemUsage(item, studio.usageLogs).wears])), [studio.items, studio.usageLogs]);
   const uid = auth.currentUser?.uid;
   const insets = useSafeAreaInsets();
 
@@ -347,7 +352,7 @@ export default function BudgetTrackerScreen() {
 
   function cpwFor(p: PurchaseDoc): string {
     const item = itemsCache[p.itemId || ""];
-    const wears = item?.wearCount ?? undefined;
+    const wears = wearsById.get(p.itemId || "") ?? item?.wearCount ?? undefined;
     if (!wears || wears <= 0) return "—";
     const cpw = (p.priceCents || 0) / wears;
     return fmtMoney(Math.round(cpw), (p.currency || "USD").toUpperCase());

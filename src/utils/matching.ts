@@ -11,7 +11,7 @@
  */
 
 import { embedText } from "./openai.ts";
-import { getCategoryGroup, normalizeCategory } from "./clothingCategories.ts";
+import { getCategoryGroup, normalizeCategory, isAvailableItem } from "./clothingCategories.ts";
 import { buildOutfitCandidates, mapWithConcurrency, createConcurrencyLimiter } from "./outfitCandidates.ts";
 
 // ---------- Types ----------
@@ -476,6 +476,8 @@ export type MatchingOptions = {
   dislikes?: string[];
   skipPatterns?: string[];
   seedItemIds?: string[];
+  styleBrief?: string;
+  preferUnderused?: boolean;
 };
 
 export async function suggestOutfits(
@@ -488,7 +490,7 @@ export async function suggestOutfits(
   options: MatchingOptions = {},
 ): Promise<WardrobeItemWithScore[][]> {
   const { skipDays = 7, season = getSeason(), dislikes = [],
-    skipPatterns = ["plaid", "stripe", "animal print"], seedItemIds = [] } = options;
+    skipPatterns = ["plaid", "stripe", "animal print"], seedItemIds = [], styleBrief = "", preferUnderused = true } = options;
   // Normalize inputs
   const nOccasion = normalizeOccasion(occasion);
   const nWeather = normalizeWeather(weather);
@@ -496,7 +498,7 @@ export async function suggestOutfits(
 
   const uniqueItems = new Map<string, WardrobeItem>();
   for (const item of wardrobe) {
-    if (!item || typeof item.id !== "string" || !item.id || !item.category ||
+    if (!item || !isAvailableItem(item) || typeof item.id !== "string" || !item.id || !item.category ||
         typeof item.color !== "string" || !item.color.trim() ||
         typeof item.imageUrl !== "string" || !item.imageUrl.trim() || dislikes.includes(item.id)) continue;
     uniqueItems.set(item.id, { ...item, category: normalizeCategory(item.category) });
@@ -542,7 +544,7 @@ export async function suggestOutfits(
   });
   const itemVectors = new Map(usedItems.map((item, index) => [item.id, vectors[index]]));
   const userVector = await getEmbeddingCached(
-    `${skinTone} ${nBody ?? ""} ${nOccasion ?? ""} ${nWeather ?? ""} ${season}`.trim()
+    `${skinTone} ${nBody ?? ""} ${nOccasion ?? ""} ${nWeather ?? ""} ${season} ${styleBrief.slice(0, 500)}`.trim()
   );
   const occasionVector = await getPreferredOccasionVector(history, [...uniqueItems.values()], nOccasion);
 
@@ -642,7 +644,8 @@ export async function suggestOutfits(
     const roleFit = roleCompleteness(combo);
 
     // Final score (0..1) — tuned weights; all components clamped
-    const scoreRaw =
+    const rotationBonus = preferUnderused ? avg(combo.map((item) => 1 / (1 + Math.max(0, Number(item.wearCount ?? item.timesWorn ?? 0) || 0)))) * 0.04 : 0;
+    const scoreRaw = rotationBonus +
       // learning
       Math.max(0, Math.min(1, vecSim)) * 0.32 +
       // aesthetics

@@ -121,6 +121,7 @@ export function useSuggestions({
 
   const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
@@ -233,10 +234,7 @@ export function useSuggestions({
             showSnack("Navigation unavailable.");
             return;
           }
-          navigation.navigate("Wardrobe", {
-            preselectItemIds: s.itemIds || [],
-            mode: "bulkArchive",
-          });
+          navigation.navigate("WardrobeCare", { itemId: s.itemIds?.[0] });
           break;
         }
         case "donate_remove": {
@@ -244,10 +242,7 @@ export function useSuggestions({
             showSnack("Navigation unavailable.");
             return;
           }
-          navigation.navigate("Wardrobe", {
-            preselectItemIds: s.itemIds || [],
-            mode: "bulkRemove",
-          });
+          navigation.navigate("WardrobeCare", { itemId: s.itemIds?.[0] });
           break;
         }
         case "add_to_rotation": {

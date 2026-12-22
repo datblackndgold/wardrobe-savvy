@@ -111,15 +111,20 @@ function Header({ onBack }: { onBack: () => void }) {
   );
 }
 
+import { useStudio } from "../features/studio/StudioProvider.tsx";
+import { timestampMillis } from "../features/studio/model.ts";
+import { localDateKey } from "../utils/dateKey.ts";
+
 export default function WardrobeInsightsScreen() {
   const theme = useTheme();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
 
   // ---- State
-  const [loading, setLoading] = useState(true);
-  const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [logs, setLogs] = useState<UsageLog[]>([]);
+  const studio = useStudio();
+  const loading = studio.loading;
+  const wardrobe: WardrobeItem[] = useMemo(() => studio.items.map((item) => ({ ...item, uid: auth.currentUser?.uid || "" })), [studio.items]);
+  const logs: UsageLog[] = useMemo(() => studio.usageLogs.map((log) => ({ uid: auth.currentUser?.uid || "", itemId: log.itemId, timestamp: new Date(timestampMillis(log.timestamp)) })), [studio.usageLogs]);
   const [isPro, setIsPro] = useState(false);
 
   const H_PAD = isTablet ? theme.spacing(4) : theme.spacing(2);
@@ -155,60 +160,6 @@ export default function WardrobeInsightsScreen() {
     fetchProStatus();
   }, [fetchProStatus]);
 
-  // ---- Fetch wardrobe + logs (user-scoped to satisfy Firestore rules)
-  useEffect(() => {
-    async function fetchData() {
-      const uid = auth.currentUser?.uid;
-      if (!uid) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-
-      try {
-        // ✅ Wardrobe items for this user:
-        //    /users/{uid}/wardrobeItems
-        const clothesSnap = await getDocs(
-          collection(db, "users", uid, "wardrobeItems")
-        );
-        const clothes: WardrobeItem[] = [];
-        clothesSnap.forEach((docSnap) => {
-          const data: any = docSnap.data();
-          clothes.push({
-            id: docSnap.id,
-            uid,
-            category: data.category,
-            color: data.color,
-          });
-        });
-
-        // ✅ Usage logs for this user:
-        //    /users/{uid}/usageLogs
-        const logsSnap = await getDocs(
-          collection(db, "users", uid, "usageLogs")
-        );
-        const usage: UsageLog[] = [];
-        logsSnap.forEach((docSnap) => {
-          const data: any = docSnap.data();
-          usage.push({
-            uid,
-            itemId: data.itemId,
-            timestamp: data.timestamp,
-          });
-        });
-
-        setWardrobe(clothes);
-        setLogs(usage);
-      } catch (e: any) {
-        Alert.alert("Error", e?.message || "Failed to load insights.");
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchData();
-  }, []);
-
   // --------- Build heatmap/under-used data ----------
   const { weeks, monthLabels, underUsed, visibleUnderused, atFreeLimit } = useMemo(() => {
     if (loading) {
@@ -231,7 +182,7 @@ export default function WardrobeInsightsScreen() {
           ? log.timestamp.toDate()
           : new Date(log.timestamp as Date);
 
-      const dayKey = startOfDay(dt).toISOString().slice(0, 10);
+      const dayKey = localDateKey(startOfDay(dt));
       counts[dayKey] = (counts[dayKey] || 0) + 1;
 
       if (!lastUsed[log.itemId] || dt > lastUsed[log.itemId]) {
@@ -264,7 +215,7 @@ export default function WardrobeInsightsScreen() {
 
     type DayHeat = { date: Date; heat: number };
     const heatDays: DayHeat[] = days.map((date) => {
-      const key = date.toISOString().slice(0, 10);
+      const key = localDateKey(date);
       const count = counts[key] || 0;
       const heat = count === 0 ? 0 : count < 2 ? 1 : count < 4 ? 2 : count < 6 ? 3 : 4;
       return { date, heat };
