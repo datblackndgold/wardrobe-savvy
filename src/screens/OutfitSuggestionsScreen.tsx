@@ -52,6 +52,8 @@ import { saveOutfitToFavorites } from "../utils/saveOutfit.ts";
 import { awardXpSaveOutfit, awardXpFeedback } from "../utils/awardXp.ts";
 import { normalizeWardrobeItem } from "../utils/wardrobeCatalog.ts";
 import { useAuth } from "../context/AuthContext.tsx";
+import { useStudio } from "../features/studio/StudioProvider.tsx";
+import { itemUsage, parseStyleBrief } from "../features/studio/model.ts";
 
 const Toast = require("react-native-toast-message").default;
 const EXPLAIN_LAUNCH_COUNT_KEY = "ws_explain_launch_count";
@@ -61,6 +63,8 @@ type DeepLinkReason = "unused" | "weather";
 type OutfitSuggestionsRouteParams = {
   seedItemIds?: string[];
   reason?: DeepLinkReason;
+  allowedItemIds?: string[];
+  collectionName?: string;
 };
 
 type OccValue = "" | "Casual" | "Formal" | "Business" | "Athletic" | "Party";
@@ -80,8 +84,17 @@ export default function OutfitSuggestionsScreen() {
   const userId = user?.uid;
   const { profile, loadingProfile } = useUser();
 
-  const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [firstLoad, setFirstLoad] = useState(true);
+  const studio = useStudio();
+  const firstLoad = studio.loading;
+  const wardrobe = useMemo(() => {
+    const allowed = route.params?.allowedItemIds;
+    return studio.items.filter((item) => !allowed || allowed.includes(item.id)).map((item) => ({
+      ...item, wearCount: itemUsage(item, studio.usageLogs).wears,
+    }));
+  }, [studio.items, studio.usageLogs, route.params?.allowedItemIds]);
+  const [briefInput, setBriefInput] = useState("");
+  const [styleBrief, setStyleBrief] = useState("");
+  const [preferUnderused, setPreferUnderused] = useState(true);
   const [suggestions, setSuggestions] = useState<WardrobeItemWithScore[][]>([]);
   const [occasion, setOccasion] = useState<OccValue>("");
   const [weather, setWeather] = useState<string | undefined>();
@@ -196,7 +209,7 @@ export default function OutfitSuggestionsScreen() {
       liked: d.data().liked,
       occasion: d.data().occasion,
     }));
-    setOutfitHistory(history);
+    if (auth.currentUser?.uid === userId) setOutfitHistory(history);
   }, [userId]);
 
   // When route params change (e.g., user taps a tip again), refresh focus
@@ -210,33 +223,6 @@ export default function OutfitSuggestionsScreen() {
 
   // ------------ effects ------------
 
-  // Auto-detect city using device location (for label only)
-  useEffect(() => {
-    (async () => {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== "granted") return;
-        const loc = await Location.getCurrentPositionAsync({});
-        await new Promise((r) => setTimeout(r, 50));
-        const geocode = await Location.reverseGeocodeAsync({
-          latitude: loc.coords.latitude,
-          longitude: loc.coords.longitude,
-        });
-        if (geocode.length > 0) {
-          const detectedCity =
-            geocode[0].city ||
-            geocode[0].district ||
-            geocode[0].subregion ||
-            geocode[0].region ||
-            "";
-          if (detectedCity) setCity((prev) => prev || detectedCity);
-        }
-      } catch (e) {
-        console.warn("Location lookup failed:", e);
-      }
-    })();
-  }, []);
-
   // Pro status refresh on mount
   useEffect(() => {
     fetchProStatus();
@@ -247,35 +233,9 @@ export default function OutfitSuggestionsScreen() {
     ensureExplainOpenForFirstRuns();
   }, [ensureExplainOpenForFirstRuns]);
 
-  // Live wardrobe subscription (inject Firestore doc id)
-  useEffect(() => {
-    if (!userId) {
-      setWardrobe([]);
-      setFirstLoad(false);
-      return;
-    }
-    const q = query(collection(db, "users", userId, "wardrobeItems"), orderBy("createdAt", "desc"));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const items = snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data()));
-        setWardrobe(items);
-        setFirstLoad(false);
-      },
-      (err) => {
-        Toast.show({
-          type: "error",
-          text1: "Error loading wardrobe",
-          text2: String(err),
-        });
-        setFirstLoad(false);
-      }
-    );
-    return () => unsub();
-  }, [userId]);
-
   // Feedback history re-load
   useEffect(() => {
+    setOutfitHistory([]);
     fetchFeedbackHistory().catch(() => {
       Toast.show({ type: "info", text1: "Feedback history unavailable",
         text2: "You can still generate outfits from your wardrobe." });
@@ -303,7 +263,7 @@ export default function OutfitSuggestionsScreen() {
           (occasion || undefined) as string | undefined,
           effectiveWeather,
           outfitHistory,
-          { seedItemIds: filterFocusedOnly ? focusedIds : [] },
+          { seedItemIds: filterFocusedOnly ? focusedIds : [], styleBrief, preferUnderused },
         );
         if (!cancelled) setSuggestions(results);
       } catch (err) {
@@ -329,6 +289,8 @@ export default function OutfitSuggestionsScreen() {
     outfitHistory,
     useWeatherFilter,
     refreshTick,
+    styleBrief,
+    preferUnderused,
     filterFocusedOnly,
     focusedIds,
   ]);
@@ -802,6 +764,25 @@ export default function OutfitSuggestionsScreen() {
             <View>
               <BackButton />
 
+              {!!route.params?.collectionName && <View style={{ padding: 16, marginVertical: 12, borderRadius: 16, backgroundColor: "#eaf3ff" }}>
+                <Text style={[t.textStyles.body, { color: t.colors.textPrimary }]}>Styling your {route.params.collectionName} collection</Text>
+                <SecondaryButton title="Show entire wardrobe" onPress={() => navigation.setParams({ allowedItemIds: undefined, collectionName: undefined })} />
+              </View>}
+              <Text style={[t.textStyles.h2, { marginVertical: 12, color: t.colors.textPrimary }]}>Your style brief</Text>
+              <TextInput accessibilityLabel="Describe the outfit you want" value={briefInput} onChangeText={setBriefInput}
+                maxLength={500} multiline placeholder="A business outfit for a cold workday…"
+                placeholderTextColor={t.colors.textSecondary} style={{ padding: 14, minHeight: 88, borderWidth: 1,
+                  borderColor: t.colors.inputBorder, borderRadius: 14, backgroundColor: t.colors.white, color: t.colors.textPrimary }} />
+              <SecondaryButton title="Apply style brief" onPress={() => {
+                const parsed = parseStyleBrief(briefInput); setStyleBrief(parsed.brief);
+                if (parsed.occasion) setOccasion(parsed.occasion);
+                if (parsed.weather) { setWeather(parsed.weather); setWeatherInfo(null); setUseWeatherFilter(true); }
+              }} style={{ marginVertical: 12 }} />
+              {!!styleBrief && <Text style={[t.textStyles.small, { color: t.colors.textSecondary }]}>Using your brief: {styleBrief}</Text>}
+              <View style={{ flexDirection: "row", alignItems: "center", marginVertical: 12 }}>
+                <Switch value={preferUnderused} onValueChange={setPreferUnderused} trackColor={{ false: t.colors.muted, true: t.colors.primary }} />
+                <Text style={[t.textStyles.body, { marginLeft: 8, color: t.colors.textPrimary }]}>Rediscover underused pieces</Text>
+              </View>
               {/* Focus banner from Suggested Changes deep-link */}
               {focusedIds.length > 0 && (
                 <View
@@ -1151,6 +1132,8 @@ export default function OutfitSuggestionsScreen() {
                   <SecondaryButton title="👎 Dislike" onPress={() => submitFeedback(outfit, false)} />
                   <PrimaryButton title="💾 Save" onPress={() => saveOutfit(outfit)} />
                 </View>
+                <SecondaryButton title="Log this outfit in my wear diary" onPress={() => navigation.push("WearDiary", { itemIds: outfit.map((item) => item.id) })}
+                  style={{ marginTop: t.spacing(2) }} />
               </View>
             );
           }}

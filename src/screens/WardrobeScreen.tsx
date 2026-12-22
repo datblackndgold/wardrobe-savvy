@@ -20,7 +20,7 @@ import {
   onSnapshot,
   deleteDoc,
   doc,
-  getDocs,
+  getDocsFromServer,
 } from "firebase/firestore";
 import { deleteObject, ref as storageRef } from "firebase/storage";
 import { auth, db, storage } from "../firebase.ts";
@@ -34,6 +34,10 @@ import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
 import { useAuth } from "../context/AuthContext.tsx";
+import { useStudio } from "../features/studio/StudioProvider.tsx";
+import { itemUsage, availableForStyling } from "../features/studio/model.ts";
+import { dateFromKey } from "../utils/dateKey.ts";
+import { Choices } from "../features/studio/ui.tsx";
 import {
   filterWardrobe, normalizeWardrobeItem, wardrobeFilterFor, WARDROBE_FILTERS,
   type WardrobeFilter, type WardrobeSort,
@@ -254,11 +258,12 @@ export default function WardrobeScreen() {
   const isTablet = availableWidth >= 768;
   const numColumns = isTablet ? 3 : 2;
   const { user } = useAuth();
+  const studio = useStudio();
   const uid = user?.uid;
   const isGuest = !!user?.isAnonymous;
 
-  const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
-  const [firstLoad, setFirstLoad] = useState(true);
+  const wardrobe = studio.items;
+  const firstLoad = studio.loading;
   const [refreshing, setRefreshing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [imgLoadingMap, setImgLoadingMap] = useState<Record<string, boolean>>(
@@ -266,23 +271,30 @@ export default function WardrobeScreen() {
   );
   const [isPro, setIsPro] = useState(false);
   const [search, setSearch] = useState("");
+  const [careView, setCareView] = useState("all");
   const [filter, setFilter] = useState<WardrobeFilter>("All");
   const [sort, setSort] = useState<WardrobeSort>("recent");
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshError, setLoadError] = useState<string | null>(null);
+  const loadError = refreshError || studio.error;
 
+  const careWardrobe = useMemo(() => wardrobe.filter((item) => careView === "all" || (careView === "ready" ? availableForStyling(item)
+    : careView === "archived" ? item.status && item.status !== "active" : item.careStatus === "laundry")), [wardrobe, careView]);
+  const panelItems = useMemo(() => wardrobe.map((item) => {
+    const usage = itemUsage(item, studio.usageLogs);
+    return { ...item, timesWorn: usage.wears, lastWornAt: usage.lastWorn ? dateFromKey(usage.lastWorn) : item.lastWornAt || null };
+  }), [wardrobe, studio.usageLogs]);
   const visibleWardrobe = useMemo(
-    () => filterWardrobe(wardrobe, search, filter, sort),
-    [wardrobe, search, filter, sort]
+    () => filterWardrobe(careWardrobe, search, filter, sort), [careWardrobe, search, filter, sort]
   );
   const categoryCounts = useMemo(() => {
-    const counts = new Map<WardrobeFilter, number>([["All", wardrobe.length]]);
-    wardrobe.forEach((item) => {
+    const counts = new Map<WardrobeFilter, number>([["All", careWardrobe.length]]);
+    careWardrobe.forEach((item) => {
       const group = wardrobeFilterFor(item);
       counts.set(group, (counts.get(group) || 0) + 1);
     });
     return counts;
-  }, [wardrobe]);
-  const clearFilters = () => { setSearch(""); setFilter("All"); };
+  }, [careWardrobe]);
+  const clearFilters = () => { setSearch(""); setFilter("All"); setCareView("all"); };
 
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -318,36 +330,12 @@ export default function WardrobeScreen() {
     }, [])
   );
 
-  // Live wardrobe subscription
   useEffect(() => {
-    setWardrobe([]);
-    setSelectedIds([]);
-    setImgLoadingMap({});
-    setLoadError(null);
-    setFirstLoad(!!uid);
-    if (!uid) {
-      return;
-    }
-    // Sort locally so legacy items without createdAt are still included.
-    const unsub = onSnapshot(
-      collection(db, "users", uid, "wardrobeItems"),
-      (snapshot) => {
-        const items = snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data()));
-        setWardrobe(items);
-        setSelectedIds((ids) => ids.filter((id) => items.some((item) => item.id === id)));
-        setLoadError(null);
-        setFirstLoad(false);
-        setRefreshing(false);
-      },
-      (err) => {
-        setLoadError("We couldn't load your wardrobe. Pull down to try again.");
-        setFirstLoad(false);
-        setRefreshing(false);
-      }
-    );
-
-    return () => unsub();
+    setSelectedIds([]); setImgLoadingMap({}); setLoadError(null);
   }, [uid]);
+  useEffect(() => {
+    setSelectedIds((ids) => ids.filter((id) => wardrobe.some((item) => item.id === id)));
+  }, [wardrobe]);
 
   const handleSelect = (id: string) => {
     setSelectedIds((ids) =>
@@ -494,9 +482,8 @@ export default function WardrobeScreen() {
     if (!uid) return;
     setRefreshing(true);
     try {
-      const snapshot = await getDocs(collection(db, "users", uid, "wardrobeItems"));
+      await getDocsFromServer(collection(db, "users", uid, "wardrobeItems"));
       if (auth.currentUser?.uid !== uid) return;
-      setWardrobe(snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data())));
       setLoadError(null);
     } catch {
       setLoadError("Refresh failed. Your last loaded items are still here.");
@@ -545,7 +532,7 @@ export default function WardrobeScreen() {
             marginBottom: t.spacing(1),
           }}
         >
-          <SuggestedChangesPanel uid={uidForPanel} collapsedDefault={true} />
+          {!firstLoad && !studio.loading && <SuggestedChangesPanel uid={uidForPanel} items={panelItems} collapsedDefault={true} />}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <Text style={[t.textStyles.small, { color: t.colors.textSecondary, flex: 1 }]}>
@@ -567,7 +554,7 @@ export default function WardrobeScreen() {
     t,
     horizontalPadding,
     uidForPanel,
-    loadError, onRefresh, visibleWardrobe.length, wardrobe.length, sort,
+    loadError, onRefresh, visibleWardrobe.length, wardrobe.length, sort, firstLoad, studio.loading, panelItems,
   ]);
 
   return (
@@ -589,6 +576,7 @@ export default function WardrobeScreen() {
               <Ionicons name="close-circle" size={20} color={t.colors.textSecondary} />
             </TouchableOpacity>}
           </View>
+          <Choices options={["all", "ready", "laundry", "archived"]} value={careView} onChange={setCareView} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ gap: 8 }}>
             {WARDROBE_FILTERS.filter((value) => value === "All" || value === filter || categoryCounts.has(value)).map((value) => (

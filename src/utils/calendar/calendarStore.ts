@@ -1,5 +1,6 @@
 // src/utils/calendar/calendarStore.ts
 import { auth, db } from "../../firebase.ts";
+import { localDateKey } from "../dateKey.ts";
 import {
   addDoc,
   collection,
@@ -66,7 +67,7 @@ export type CreateCalendarEntryInput = {
 };
 
 function toDateKey(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return localDateKey(d);
 }
 
 function assertUid() {

@@ -43,7 +43,14 @@ export type RootStackParamList = {
   /** Style preferences onboarding */
   ProfileSetup: undefined;
 
-  OutfitSuggestions: undefined;
+  OutfitSuggestions: { seedItemIds?: string[]; reason?: "unused" | "weather"; allowedItemIds?: string[]; collectionName?: string } | undefined;
+  WearDiary: { itemIds?: string[] } | undefined;
+  WardrobeCare: { itemId?: string } | undefined;
+  Collections: { kind?: "capsule" | "trip"; editId?: string; itemIds?: string[] } | undefined;
+  CollectionDetail: { collectionId: string };
+  ShoppingList: undefined;
+  WardrobeExport: undefined;
+  BulkImport: undefined;
 
   /**
    * Favorites can receive an optional onProUpgrade callback (sync or async)

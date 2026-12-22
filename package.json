@@ -9,8 +9,9 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "test": "node --test tests/matching.test.cjs tests/try-on.test.cjs tests/wardrobe.test.cjs",
+    "test": "node --test tests/matching.test.cjs tests/try-on.test.cjs tests/wardrobe.test.cjs tests/studio.test.cjs tests/studio-provider.test.cjs",
     "test:rules": "node --test tests/storage.rules.cjs",
+    "test:emulators": "node --test tests/storage.rules.cjs tests/studio.firestore.cjs",
     "typecheck": "tsc --noEmit",
     "seed": "ts-node --project tsconfig.json scripts/seedWardrobe.ts",
     "seed:embeddings": "ts-node --project tsconfig.json scripts/seedEmbeddings.ts"
@@ -90,6 +91,7 @@
     "@types/react": "~19.1.10",
     "dotenv-cli": "^8.0.0",
     "firebase-admin": "^13.4.0",
+    "react-test-renderer": "19.1.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
   },

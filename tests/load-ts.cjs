@@ -12,7 +12,7 @@ module.exports = function loadTs(relativePath, mocks = {}) {
     cache.set(filename, module);
     const { outputText } = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
       fileName: filename,
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true },
     });
     const nativeRequire = createRequire(filename);
     const localRequire = (specifier) => {

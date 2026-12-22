@@ -2,6 +2,8 @@
 
 An Expo and React Native wardrobe app with Firebase-backed clothing catalogs, outfit suggestions, and virtual try-on.
 
+The expanded dashboard adds wear tracking, clothing care, capsules, travel packing, wishlist analysis, batch import, offline browsing and wardrobe exports. See [features and release notes](docs/FEATURES_AND_RELEASE.md) for behavior, test instructions and rollout requirements.
+
 Use Node 22 or newer and the project's existing Firebase/EAS environment configuration.
 
 ```sh
@@ -25,7 +27,7 @@ The regression tests exercise the actual TypeScript helpers with service doubles
 Storage rules have a separate integration suite. With Java 21+ installed, run:
 
 ```sh
-npx --yes --package firebase-tools@14 firebase emulators:exec --only storage --project demo-wardrobe-savvy "npm run test:rules"
+npx --yes --package firebase-tools@14 firebase emulators:exec --only firestore,storage --project demo-wardrobe-savvy "npm run test:emulators"
 ```
 
 This uses a local demo project and tests owner access, cross-user isolation, image types, file sizes, and deletion. Deploy the reviewed `storage.rules` with the app release so the corrected photo permissions take effect.

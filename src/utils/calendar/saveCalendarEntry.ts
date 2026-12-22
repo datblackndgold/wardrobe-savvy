@@ -1,5 +1,6 @@
 // src/utils/calendar/saveCalendarEntry.ts
 import { auth } from "../../firebase.ts";
+import { localDateKey } from "../dateKey.ts";
 import {
   outfitCalendarCollectionRef,
   type OutfitCalendarDoc,
@@ -9,7 +10,7 @@ import {
 import { addDoc, serverTimestamp, Timestamp } from "firebase/firestore";
 
 export function toDateKey(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return localDateKey(d);
 }
 
 export async function saveCalendarEntry(params: {
