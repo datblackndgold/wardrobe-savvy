@@ -79,8 +79,7 @@ export default function VirtualTryOnScreen() {
   // ✅ DEV BYPASS so you can test this screen in Expo Go without RevenueCat blocking you
   const BYPASS_VTO_PAYWALL_IN_DEV = true;
 
-  const env = (process.env.EXPO_PUBLIC_ENV || "").toLowerCase();
-  const isDevEnv = __DEV__ || env !== "production";
+  const isDevEnv = __DEV__;
 
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid ?? null);
 
@@ -119,6 +118,7 @@ export default function VirtualTryOnScreen() {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const viewShotRef = useRef<any>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     const show = Keyboard.addListener("keyboardDidShow", (e) => {
@@ -234,7 +234,7 @@ export default function VirtualTryOnScreen() {
               const tryOnStatus = data?.tryOnStatus ?? (tryOnPngUrl ? "ready" : "none");
 
               return {
-                id: data?.id ?? d.id,
+                id: d.id,
                 imageUrl,
                 tryOnPngUrl,
                 tryOnStatus,
@@ -276,7 +276,7 @@ export default function VirtualTryOnScreen() {
               const tryOnStatus = data?.tryOnStatus ?? (tryOnPngUrl ? "ready" : "none");
 
               return {
-                id: data?.id ?? d.id,
+                id: d.id,
                 imageUrl,
                 tryOnPngUrl,
                 tryOnStatus,
@@ -511,6 +511,7 @@ export default function VirtualTryOnScreen() {
   );
 
   async function saveTryOn() {
+    if (savingRef.current) return;
     if (!uid) {
       Toast.show({ type: "error", text1: "Not signed in" });
       return;
@@ -531,9 +532,13 @@ export default function VirtualTryOnScreen() {
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
+      // Let React hide editing controls before capturing the final composition.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       const compositeUri: string | undefined = await viewShotRef.current?.capture?.();
+      if (!compositeUri) throw new Error("The preview isn't ready. Please try saving again.");
 
       const result = await saveTryOnToCloud({
         uid,
@@ -557,6 +562,7 @@ export default function VirtualTryOnScreen() {
         text2: e?.message || "Please try again.",
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -754,6 +760,7 @@ export default function VirtualTryOnScreen() {
                   activeId={activeId}
                   onSetActive={(id) => setActiveId(id)}
                   onChangeItemTransform={onChangeItemTransform}
+                  isExporting={saving}
                 />
               </ViewShot>
             )}

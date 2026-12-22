@@ -9,8 +9,10 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
-  Dimensions,
+  useWindowDimensions,
   RefreshControl,
+  TextInput,
+  ScrollView,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -19,8 +21,6 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  query,
-  orderBy,
 } from "firebase/firestore";
 import { deleteObject, ref as storageRef } from "firebase/storage";
 import { auth, db, storage } from "../firebase.ts";
@@ -33,6 +33,11 @@ import { FREE_LIMITS } from "../utils/proLimits.ts";
 import { useTheme } from "../context/ThemeContext.tsx";
 import PrimaryButton from "../components/PrimaryButton.tsx";
 import SecondaryButton from "../components/SecondaryButton.tsx";
+import { useAuth } from "../context/AuthContext.tsx";
+import {
+  filterWardrobe, normalizeWardrobeItem, wardrobeFilterFor, WARDROBE_FILTERS,
+  type WardrobeFilter, type WardrobeSort,
+} from "../utils/wardrobeCatalog.ts";
 
 // ✅ Snackbar + XP
 import { useSnackbar } from "../components/SnackbarProvider.tsx";
@@ -40,11 +45,6 @@ import { awardXp } from "../utils/awardXp.ts";
 
 // ✅ Suggested Changes Panel (Phase 1)
 import SuggestedChangesPanel from "../components/SuggestedChangesPanel.tsx";
-
-// ---------- Responsive ----------
-const screenWidth = Dimensions.get("window").width;
-const isTablet = screenWidth >= 768;
-const numColumns = isTablet ? 3 : 2;
 
 // Utility to add alpha to a hex color (#RRGGBB)
 function withAlpha(hex: string, alpha: number) {
@@ -74,6 +74,7 @@ async function deleteImageIfOwned(imageUrl?: string) {
 // ---------- Header ----------
 function Header({ count, onBack }: { count: number; onBack: () => void }) {
   const t = useTheme();
+  const isTablet = useWindowDimensions().width >= 768;
   return (
     <View
       style={{
@@ -112,7 +113,7 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
             { color: t.colors.textPrimary, fontWeight: "700" },
           ]}
         >
-          Wardrobe
+          Your wardrobe
         </Text>
         <Text
           style={[
@@ -120,7 +121,7 @@ function Header({ count, onBack }: { count: number; onBack: () => void }) {
             { color: t.colors.textSecondary, marginTop: 2 },
           ]}
         >
-          {count} item{count === 1 ? "" : "s"}
+          {count} piece{count === 1 ? "" : "s"} to make your own
         </Text>
       </View>
 
@@ -150,7 +151,7 @@ const WardrobeCard = memo(function WardrobeCard({
   onImageLoadEnd: () => void;
 }) {
   const t = useTheme();
-  const CARD_IMAGE_HEIGHT = isTablet ? 200 : 160;
+  const CARD_IMAGE_HEIGHT = Math.min(220, Math.max(140, cardWidth * 1.05));
 
   return (
     <TouchableOpacity
@@ -175,6 +176,8 @@ const WardrobeCard = memo(function WardrobeCard({
       ]}
       accessibilityLabel={`${item.category} ${item.color}`}
       accessibilityHint="Tap to edit. Long-press to select."
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
     >
       <View
         style={{
@@ -193,7 +196,7 @@ const WardrobeCard = memo(function WardrobeCard({
               : // @ts-ignore
               require("../../assets/placeholder.png")
           }
-          style={{ width: "100%", height: "100%", resizeMode: "cover" }}
+          style={{ width: "100%", height: "100%", resizeMode: "contain" }}
           onLoadStart={onImageLoadStart}
           onLoadEnd={onImageLoadEnd}
         />
@@ -204,6 +207,13 @@ const WardrobeCard = memo(function WardrobeCard({
             size="small"
             color={t.colors.textSecondary}
           />
+        )}
+        {(selected || item.isFavorite) && (
+          <View style={{ position: "absolute", top: 8, right: 8, padding: 6,
+            borderRadius: t.radius.full, backgroundColor: t.colors.white }}>
+            <Ionicons name={selected ? "checkmark-circle" : "heart"} size={22}
+              color={selected ? t.colors.primary : t.colors.accent} />
+          </View>
         )}
       </View>
 
@@ -218,7 +228,6 @@ const WardrobeCard = memo(function WardrobeCard({
           },
         ]}
       >
-        {selected ? "✅ " : ""}
         {item.category.charAt(0).toUpperCase() + item.category.slice(1)}
       </Text>
 
@@ -240,8 +249,12 @@ export default function WardrobeScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { showSnack } = useSnackbar();
-
-  const user = auth.currentUser || null;
+  const { width: screenWidth } = useWindowDimensions();
+  const availableWidth = screenWidth - insets.left - insets.right;
+  const isTablet = availableWidth >= 768;
+  const numColumns = isTablet ? 3 : 2;
+  const { user } = useAuth();
+  const uid = user?.uid;
   const isGuest = !!user?.isAnonymous;
 
   const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
@@ -252,6 +265,24 @@ export default function WardrobeScreen() {
     {}
   );
   const [isPro, setIsPro] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<WardrobeFilter>("All");
+  const [sort, setSort] = useState<WardrobeSort>("recent");
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const visibleWardrobe = useMemo(
+    () => filterWardrobe(wardrobe, search, filter, sort),
+    [wardrobe, search, filter, sort]
+  );
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<WardrobeFilter, number>([["All", wardrobe.length]]);
+    wardrobe.forEach((item) => {
+      const group = wardrobeFilterFor(item);
+      counts.set(group, (counts.get(group) || 0) + 1);
+    });
+    return counts;
+  }, [wardrobe]);
+  const clearFilters = () => { setSearch(""); setFilter("All"); };
 
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -261,10 +292,10 @@ export default function WardrobeScreen() {
 
   const cardWidth = useMemo(() => {
     return (
-      (screenWidth - horizontalPadding * 2 - gap * (numColumns - 1)) /
+      (availableWidth - horizontalPadding * 2 - gap * (numColumns - 1)) /
       numColumns
     );
-  }, [gap, horizontalPadding]);
+  }, [gap, horizontalPadding, availableWidth, numColumns]);
 
   // ✅ Robust Pro check:
   // - Handles "pro" vs "Pro"
@@ -289,46 +320,34 @@ export default function WardrobeScreen() {
 
   // Live wardrobe subscription
   useEffect(() => {
-    const uid = auth.currentUser?.uid;
+    setWardrobe([]);
+    setSelectedIds([]);
+    setImgLoadingMap({});
+    setLoadError(null);
+    setFirstLoad(!!uid);
     if (!uid) {
-      setWardrobe([]);
-      setFirstLoad(false);
       return;
     }
-
-    const qRef = query(
-      collection(db, "users", uid, "wardrobeItems"),
-      orderBy("createdAt", "desc")
-    );
-
+    // Sort locally so legacy items without createdAt are still included.
     const unsub = onSnapshot(
-      qRef,
+      collection(db, "users", uid, "wardrobeItems"),
       (snapshot) => {
-        const items: WardrobeItem[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data() as any;
-          return {
-            id: docSnap.id,
-            category: data.category,
-            color: data.color,
-            imageUrl: data.imageUrl,
-          };
-        });
-
+        const items = snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data()));
         setWardrobe(items);
-        setSelectedIds([]);
-        setImgLoadingMap({});
+        setSelectedIds((ids) => ids.filter((id) => items.some((item) => item.id === id)));
+        setLoadError(null);
         setFirstLoad(false);
         setRefreshing(false);
       },
       (err) => {
-        Alert.alert("Error", err?.message || "Failed to load wardrobe.");
+        setLoadError("We couldn't load your wardrobe. Pull down to try again.");
         setFirstLoad(false);
         setRefreshing(false);
       }
     );
 
     return () => unsub();
-  }, []);
+  }, [uid]);
 
   const handleSelect = (id: string) => {
     setSelectedIds((ids) =>
@@ -375,8 +394,8 @@ export default function WardrobeScreen() {
 
             await Promise.all(
               selectedItems.map(async (w) => {
-                await deleteImageIfOwned(w.imageUrl);
                 await deleteDoc(doc(db, "users", uid, "wardrobeItems", w.id));
+                await deleteImageIfOwned(w.imageUrl);
               })
             );
           } catch (e) {
@@ -450,7 +469,7 @@ export default function WardrobeScreen() {
         selected={selected}
         loading={imgLoading}
         cardWidth={cardWidth}
-        onPress={() => navigation.navigate("EditItem", { item })}
+        onPress={() => selectionActive ? handleSelect(item.id) : navigation.navigate("EditItem", { item })}
         onLongPress={() => handleSelect(item.id)}
         onImageLoadStart={() =>
           setImgLoadingMap((m) => ({ ...m, [item.id]: true }))
@@ -472,30 +491,38 @@ export default function WardrobeScreen() {
 
   // Pull-to-refresh (doesn’t break subscription; just provides user feedback)
   const onRefresh = useCallback(async () => {
-    const uid = auth.currentUser?.uid;
     if (!uid) return;
     setRefreshing(true);
     try {
-      await getDocs(collection(db, "users", uid, "wardrobeItems"));
+      const snapshot = await getDocs(collection(db, "users", uid, "wardrobeItems"));
+      if (auth.currentUser?.uid !== uid) return;
+      setWardrobe(snapshot.docs.map((d) => normalizeWardrobeItem(d.id, d.data())));
+      setLoadError(null);
     } catch {
-      // ignore
+      setLoadError("Refresh failed. Your last loaded items are still here.");
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [uid]);
 
   // ✅ Make Suggested Changes part of FlatList scroll (fixes “card doesn’t scroll”)
   // ✅ Also: do NOT depend on auth.currentUser?.uid directly (it’s not stable for memo deps)
-  const uidForPanel = auth.currentUser?.uid;
+  const uidForPanel = uid;
 
   const ListHeader = useMemo(() => {
     return (
       <View style={{ paddingTop: t.spacing(1) }}>
+        {loadError && (
+          <View accessibilityRole="alert" style={{ padding: t.spacing(2), borderRadius: t.radius.md,
+            backgroundColor: withAlpha(t.colors.danger, 0.08) }}>
+            <Text style={[t.textStyles.small, { color: t.colors.danger }]}>{loadError}</Text>
+            <SecondaryButton title="Try again" onPress={onRefresh} />
+          </View>
+        )}
         {/* Guest banner */}
         {isGuest ? (
           <View
             style={{
-              marginHorizontal: horizontalPadding,
               marginTop: t.spacing(1),
               padding: t.spacing(1.25),
               borderRadius: t.radius.md,
@@ -514,12 +541,24 @@ export default function WardrobeScreen() {
         {/* Suggested Changes Panel (now scrolls with the list) */}
         <View
           style={{
-            marginHorizontal: horizontalPadding,
             marginTop: t.spacing(2),
             marginBottom: t.spacing(1),
           }}
         >
           <SuggestedChangesPanel uid={uidForPanel} collapsedDefault={true} />
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={[t.textStyles.small, { color: t.colors.textSecondary, flex: 1 }]}>
+            {visibleWardrobe.length} of {wardrobe.length} pieces
+          </Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Change wardrobe sort order"
+            style={styles.sortButton} onPress={() => setSort((value) =>
+              value === "recent" ? "category" : value === "category" ? "favorites" : "recent")}>
+            <Ionicons name="swap-vertical" size={16} color={t.colors.textSecondary} />
+            <Text style={[t.textStyles.small, { color: t.colors.textPrimary }]}>
+              {sort === "recent" ? "Newest first" : sort === "category" ? "Category A–Z" : "Favorites first"}
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -528,6 +567,7 @@ export default function WardrobeScreen() {
     t,
     horizontalPadding,
     uidForPanel,
+    loadError, onRefresh, visibleWardrobe.length, wardrobe.length, sort,
   ]);
 
   return (
@@ -538,9 +578,36 @@ export default function WardrobeScreen() {
     >
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         <Header count={wardrobe.length} onBack={() => navigation.goBack()} />
+        <View style={{ paddingHorizontal: horizontalPadding, paddingTop: t.spacing(2), gap: t.spacing(1) }}>
+          <View style={[styles.searchBox, { backgroundColor: t.colors.cardBackground, borderColor: t.colors.inputBorder }]}>
+            <Ionicons name="search-outline" size={20} color={t.colors.textSecondary} />
+            <TextInput value={search} onChangeText={setSearch} placeholder="Search color, category or brand"
+              placeholderTextColor={t.colors.textSecondary} accessibilityLabel="Search your wardrobe"
+              autoCorrect={false} returnKeyType="search" style={[t.textStyles.body, { flex: 1, color: t.colors.textPrimary, minHeight: 48 }]} />
+            {!!search && <TouchableOpacity onPress={() => setSearch("")} accessibilityRole="button"
+              accessibilityLabel="Clear search" style={styles.clearSearch}>
+              <Ionicons name="close-circle" size={20} color={t.colors.textSecondary} />
+            </TouchableOpacity>}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 8 }}>
+            {WARDROBE_FILTERS.filter((value) => value === "All" || value === filter || categoryCounts.has(value)).map((value) => (
+              <TouchableOpacity key={value} accessibilityRole="button" accessibilityState={{ selected: value === filter }}
+                onPress={() => setFilter(value)} style={[styles.filterChip, {
+                  backgroundColor: value === filter ? t.colors.textPrimary : t.colors.cardBackground,
+                  borderColor: value === filter ? t.colors.textPrimary : t.colors.inputBorder,
+                }]}>
+                <Text style={[t.textStyles.small, { color: value === filter ? t.colors.white : t.colors.textPrimary, fontWeight: "600" }]}>
+                  {value} {categoryCounts.get(value) || 0}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
 
         <FlatList
-          data={wardrobe}
+          key={numColumns}
+          data={visibleWardrobe}
           keyExtractor={keyExtractor}
           renderItem={renderItem}
           numColumns={numColumns}
@@ -586,7 +653,7 @@ export default function WardrobeScreen() {
                     { color: t.colors.textPrimary, fontWeight: "700" },
                   ]}
                 >
-                  No wardrobe items yet
+                  {wardrobe.length ? "No matching pieces" : loadError ? "Wardrobe unavailable" : "Your style starts here"}
                 </Text>
                 <Text
                   style={[
@@ -598,9 +665,11 @@ export default function WardrobeScreen() {
                     },
                   ]}
                 >
-                  Add your first item to start building outfits.
+                  {wardrobe.length ? "Try another search or clear your category filter."
+                    : loadError ? "Try loading your wardrobe again." : "Add your first piece, then build outfits from what you own."}
                 </Text>
-                <PrimaryButton title="Add Item" onPress={handleAddItem} />
+                <PrimaryButton title={wardrobe.length ? "Clear filters" : loadError ? "Try again" : "Add your first piece"}
+                  onPress={wardrobe.length ? clearFilters : loadError ? onRefresh : handleAddItem} />
               </View>
             ) : (
               <View style={{ paddingTop: t.spacing(2) }} />
@@ -614,6 +683,7 @@ export default function WardrobeScreen() {
             />
           }
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           removeClippedSubviews={false}
         />
 
@@ -746,4 +816,9 @@ export default function WardrobeScreen() {
 }
 
 // Keeping StyleSheet minimal; most styles are inline via theme tokens.
-const styles = StyleSheet.create({});
+const styles = StyleSheet.create({
+  searchBox: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, borderWidth: 1, borderRadius: 16 },
+  clearSearch: { minWidth: 44, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  filterChip: { minHeight: 44, paddingHorizontal: 16, justifyContent: "center", borderRadius: 24, borderWidth: 1 },
+  sortButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 },
+});

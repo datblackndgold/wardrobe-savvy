@@ -10,16 +10,9 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({ user: null });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(auth.currentUser);
 
-  useEffect(() => {
-  const timeout = setTimeout(() => {
-    const unsubscribe = onAuthStateChanged(auth, setUser);
-    return unsubscribe;
-  }, 500); // 🕒 Delay 500ms
-
-  return () => clearTimeout(timeout);
-}, []);
+  useEffect(() => onAuthStateChanged(auth, setUser), []);
 
 
   return <AuthContext.Provider value={{ user }}>{children}</AuthContext.Provider>;

@@ -9,6 +9,9 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "test": "node --test tests/matching.test.cjs tests/try-on.test.cjs tests/wardrobe.test.cjs",
+    "test:rules": "node --test tests/storage.rules.cjs",
+    "typecheck": "tsc --noEmit",
     "seed": "ts-node --project tsconfig.json scripts/seedWardrobe.ts",
     "seed:embeddings": "ts-node --project tsconfig.json scripts/seedEmbeddings.ts"
   },
@@ -83,6 +86,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@firebase/rules-unit-testing": "4.0.1",
     "@types/react": "~19.1.10",
     "dotenv-cli": "^8.0.0",
     "firebase-admin": "^13.4.0",
